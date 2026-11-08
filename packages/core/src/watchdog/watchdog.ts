@@ -26,6 +26,11 @@ export interface WatchdogPolicy {
 
 /** What the sweep decided to do. Returned rather than performed, so it is testable. */
 export type WatchdogAction =
+  /**
+   * Something worth seeing in the log, with nothing done about it. Silence from
+   * a worker is not evidence of a wedge — a worker that is busy does not talk.
+   */
+  | { readonly kind: 'note'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'interrupt-worker'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'fail-ticket'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'demote'; readonly ticketId: string; readonly to: 'review' | 'dropped'; readonly reason: string }
@@ -85,18 +90,8 @@ export class Watchdog {
   private inspectTicket(ticket: Ticket, now: number): WatchdogAction | undefined {
     const running = ticket.assignment?.status === 'running'
 
-    // 1. A running worker that stopped reporting. Its session is interrupted
-    //    first — the ticket is not failed, because a wedged turn is often
-    //    recoverable and the worker may still hold useful context.
-    if (running && now - ticket.heartbeatAt > this.policy.heartbeatTimeoutMs) {
-      return {
-        kind: 'interrupt-worker',
-        ticketId: ticket.id,
-        reason: `no heartbeat for ${now - ticket.heartbeatAt}ms`,
-      }
-    }
-
-    // 2. A worker turn that ran past its wall clock. Same reasoning as above.
+    // 1. The wall clock is the only honest limit this system has: a worker's
+    //    liveness is invisible from here, so the length of its turn decides.
     if (running && ticket.assignment?.startedAt !== undefined) {
       const elapsed = now - ticket.assignment.startedAt
       if (elapsed > this.policy.workerTurnTimeoutMs) {
@@ -106,6 +101,18 @@ export class Watchdog {
           reason: `worker turn ran ${elapsed}ms, over the ${this.policy.workerTurnTimeoutMs}ms limit`,
         }
       }
+    }
+
+    // 2. Silence is reported, never punished.
+    //
+    //    `heartbeatAt` only moves when a worker reports, and a worker doing a
+    //    long job is silent by construction — there is no progress channel from
+    //    a subagent back to this board. Interrupting on that silence cancelled
+    //    real work in production: a research task that needed three minutes was
+    //    aborted at sixty seconds, twice, and each abort looked like a bug in
+    //    the worker.
+    if (running && now - ticket.heartbeatAt > this.policy.heartbeatTimeoutMs) {
+      return { kind: 'note', ticketId: ticket.id, reason: `no report for ${now - ticket.heartbeatAt}ms` }
     }
 
     // 3. A ticket that ran out of the budget it was given. Reaching a limit is
@@ -126,6 +133,10 @@ export class Watchdog {
   private apply(ticket: Ticket, action: WatchdogAction, now: number): void {
     const { board, spawner } = this.deps
     switch (action.kind) {
+      case 'note':
+        // Nothing to do: the sweep's caller logs it. Touching the ticket here
+        // would be a fake heartbeat.
+        return
       case 'interrupt-worker':
         if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
         board.report(ticket.id, { kind: 'progress', text: `watchdog: ${action.reason}`, at: now }, now)

@@ -113,6 +113,17 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 
 ## 四、起
 
+开发时用启动器，别手打密钥——它从 `<DSH_HOME>/.credentials.yaml` 的 `refs:` 读，转成环境变量再拉起实例：
+
+```sh
+node scripts/dev-run.mjs                  # 后台，日志在 <DSH_HOME>/dev.out.log
+node scripts/dev-run.mjs --foreground     # 前台
+```
+
+`refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY` / `SUPER110_IMAGE_API_KEY`），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
+
+生产则直接：
+
 ```sh
 dsh --profile prod --no-open
 ```

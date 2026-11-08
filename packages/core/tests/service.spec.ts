@@ -182,7 +182,7 @@ describe('Super110 ingest', () => {
     const { service, record } = makeService()
     await service.start()
     expect([...record.tools].sort()).toEqual(
-      ['super110_cancel', 'super110_dispatch', 'super110_reply', 'super110_status', 'super110_wait'].sort(),
+      ['super110_cancel', 'super110_dispatch', 'super110_reply', 'super110_retry', 'super110_status', 'super110_wait'].sort(),
     )
     // Nothing that would let Super do the work itself: the only "send" tool is
     // reply, and the only "work" tools hand the work to someone else.

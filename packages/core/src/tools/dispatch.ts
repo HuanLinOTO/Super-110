@@ -110,6 +110,37 @@ export function statusTool(options: DispatchToolOptions) {
   })
 }
 
+export function retryTool(options: DispatchToolOptions) {
+  return defineTool({
+    name: 'super110_retry',
+    description:
+      '把一张出了问题的票按原任务重跑一次。下属挂了（启动失败、被中断、跑超时）而这件事还得做的时候用它 —— 不要另派一张新票，那会丢掉原来的票据号、历史回报和跟这个会话的关联。',
+    parameters: {
+      ticket_id: { type: 'string', required: true, description: '要重跑的票据号。' },
+      reason: { type: 'string', description: '可选。为什么要重跑，一句话，会记在票上。' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const id = args.ticket_id.trim()
+      if (id === '') return { ok: false, reason: 'empty-id', message: 'ticket_id 不能为空。' }
+      const reason = (args.reason ?? '').trim()
+      const ticket = await options.dispatcher.retry(id, reason === '' ? '重试：按原任务再跑一次' : reason)
+      if (ticket === undefined) {
+        return { ok: false, reason: 'not-retryable', message: '这张票不存在或已经结束了，没法重跑。' }
+      }
+      return {
+        ok: true,
+        ticket_id: ticket.id,
+        stage: options.stageOf(ticket.id) ?? null,
+        status: ticket.status,
+      } as unknown as JsonValue
+    },
+  })
+}
+
 export function cancelTool(options: DispatchToolOptions) {
   return defineTool({
     name: 'super110_cancel',

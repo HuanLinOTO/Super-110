@@ -207,6 +207,11 @@ export class Dispatcher {
     } catch (error: unknown) {
       // A worker that never started is a failed ticket, not a queued one: the
       // slot is released and the reason is recorded.
+      //
+      // Its controller goes too. Leaving it behind made every later retry look
+      // like a duplicate of a live run, so a ticket whose first start failed
+      // could never be restarted — the exact case retry exists for.
+      this.controllers.delete(ticketId)
       this.deps.pool.release(ticketId)
       board.report(
         ticketId,

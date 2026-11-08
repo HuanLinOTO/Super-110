@@ -37,7 +37,7 @@ import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
 import { TicketBoard } from './dispatch/tickets.ts'
-import { cancelTool, dispatchTool, statusTool } from './tools/dispatch.ts'
+import { cancelTool, dispatchTool, retryTool, statusTool } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
 import { replyTool } from './tools/reply.ts'
@@ -254,6 +254,7 @@ export class Orchestrator {
         agentCtx.tools.register(dispatchTool(shared))
         agentCtx.tools.register(statusTool(shared))
         agentCtx.tools.register(cancelTool(shared))
+        agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         for (const install of this.externalTools) install(agentCtx)
       },

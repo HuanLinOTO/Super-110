@@ -178,6 +178,40 @@ describe('Dispatcher settlement', () => {
   })
 })
 
+describe('Dispatcher retry', () => {
+  it('runs the same task again after a worker failed to start', async () => {
+    const h = harness()
+    h.spawner.failNext = true
+    const first = await h.dispatcher.dispatch(request())
+    expect(first.ticket.status).toBe('open')
+    expect(h.board.get(first.ticket.id)?.reports.at(-1)?.kind).toBe('failed')
+    expect(h.spawner.jobs).toHaveLength(0)
+
+    // The bug this covers: the resident session could cancel a broken ticket but
+    // had no way to run it again, so a transient start failure lost the work.
+    const back = await h.dispatcher.retry(first.ticket.id, '重试：按原任务再跑一次')
+    expect(back?.assignment?.status).toBe('running')
+    expect(h.spawner.jobs).toHaveLength(1)
+    // Same task text as the first attempt, not a reconstruction.
+    expect(h.spawner.jobs[0]?.task).toBe(h.board.get(first.ticket.id)?.plan)
+  })
+
+  it('refuses to retry a ticket that is already closed', async () => {
+    const h = harness()
+    const first = await h.dispatcher.dispatch(request())
+    await h.dispatcher.cancel(first.ticket.id, '不用了')
+    expect(await h.dispatcher.retry(first.ticket.id)).toBeUndefined()
+    expect(h.spawner.jobs).toHaveLength(1)
+  })
+
+  it('does not start a second worker beside a live one', async () => {
+    const h = harness()
+    const first = await h.dispatcher.dispatch(request())
+    await h.dispatcher.retry(first.ticket.id)
+    expect(h.spawner.jobs).toHaveLength(1)
+  })
+})
+
 describe('Dispatcher cancel', () => {
   it('aborts the ticket controller, disposes the worker and ends the ticket', async () => {
     const h = harness()

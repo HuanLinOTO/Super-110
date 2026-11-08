@@ -134,6 +134,23 @@ dsh --profile prod --no-open
 2. `$DSH_HOME/sessions/` 下有 `session.v4.jsonl.zstd`（Super 会话持久化）
 3. `http://127.0.0.1:3080/super110` 打得开（票据面板）
 
+## 四¾、两个预设都是 PTC
+
+`@super110/core` 的 bundle patch 里定义了两个 `@deepseek-ai/dsh-agent-preset` 行，都挂 `@deepseek-ai/dsh-tool-executor-ptc`：
+
+- `super110-router`（`superAgentPreset`，默认）：只读文件、检索、召回、出图、出卡片；**没有 shell，没有写文件**；
+- `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图；**没有任何发送工具**。
+
+md2img / image-gen 由这两个预设挂载，不进 profile 的 bundles——但**必须留着 profile 的 dependency**，否则 preset 解析不到包名。image-gen 的 endpoint 走环境变量：
+
+```yaml
+refs:
+  SUPER110_IMAGE_API_KEY: '...'
+  SUPER110_IMAGE_ENDPOINT: 'https://your-image-host/v1'
+```
+
+**预设绑定在会话创建时**：换 `superAgentPreset` 只对之后新建的会话生效，已有会话保留它出生时的组装。要强制切换就换 `SUPER_SESSION_ID` 或删掉那个会话。
+
 ## 五、和同一个 QQ 号上的其他机器人共存
 
 同一个 OneBot 账号可以被多个客户端连接，但**两个机器人都监听同一个群就会各回一次**。

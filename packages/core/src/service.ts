@@ -235,6 +235,7 @@ export class Orchestrator {
       owners: config.owners,
       persona: config.persona,
       permissionPreset: config.permissionPreset,
+      agentPreset: config.superAgentPreset,
       situationalContext: () => this.situationalContext(),
       installTools: (agentCtx) => {
         this.applySupervisorBoundary(agentCtx)
@@ -329,15 +330,27 @@ export class Orchestrator {
     // What the deployment actually offers, so an operator can see whether the
     // boundary was drawn where they think it was. Diagnostic only: a registry
     // without `definitions()` still gets the restriction below.
-    const definitions = (tools as unknown as { definitions?: () => readonly { name?: string }[] }).definitions
+    const definitions = (tools as unknown as { definitions?: (scope?: unknown) => readonly { name?: string }[] })
+      .definitions
     let visible: string[] = []
     if (typeof definitions === 'function') {
+      // The agent's own view first. After the presets took over the assembly the
+      // global list is nearly empty (it is a different world), so reporting that
+      // one would describe a tool set this agent cannot touch.
       try {
-        visible = definitions.call(agentCtx.tools).map((definition) => definition.name ?? '?')
-        this.hostLog('info', 'tools available in this deployment: ' + visible.join(', '))
-      } catch (error: unknown) {
-        this.hostLog('warn', 'could not list the tools: ' + (error instanceof Error ? error.message : String(error)))
+        visible = definitions.call(agentCtx.tools, agentCtx as unknown as never).map((entry) => entry.name ?? '?')
+      } catch {
+        try {
+          visible = definitions.call(agentCtx.tools).map((entry) => entry.name ?? '?')
+        } catch (error: unknown) {
+          this.hostLog('warn', 'could not list the tools: ' + (error instanceof Error ? error.message : String(error)))
+        }
       }
+      // Deliberately not "Super's tools": with presets in play the assembly owns
+      // the tool set, and what a plugin can see from inside `setup` is only the
+      // global layer. The preset's own tools mount after this point, so listing
+      // them here would print a half-built world.
+      this.hostLog('info', 'super sees ' + String(visible.length) + ' global tool(s): ' + visible.join(', '))
     }
 
     const denied: string[] = []

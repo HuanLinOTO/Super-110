@@ -56,6 +56,11 @@ export interface SuperSessionOptions {
   readonly persona?: string
   readonly permissionPreset: string
   /**
+   * Preset this session is created with. Empty means "inherit the host's
+   * default assembly", which is how a deployment without our bundles runs.
+   */
+  readonly agentPreset?: string
+  /**
    * Install the agent-scoped tools. Called inside `setup`, so a registration
    * lives exactly as long as this session does and a re-open installs a fresh
    * set instead of stacking a second one.
@@ -140,10 +145,11 @@ export class SuperSession {
       // A resumed session keeps its history; only the first boot creates one.
       handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
     } catch {
+      const preset = (this.options.agentPreset ?? '').trim()
       handle = await ctx.agents.create({
         sessionId,
         agentOptions,
-        meta: { cwd: workspace.path },
+        meta: { cwd: workspace.path, ...(preset === '' ? {} : { agentPreset: preset }) },
         setup,
       })
     }

@@ -1,0 +1,265 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { SUPER_SESSION_ID, SUPER_SESSION_TITLE, SuperSession } from '../src/agent/super-session.ts'
+
+interface Harness {
+  ctx: Context
+  calls: string[]
+  sections: { name: string; order: number; text: string }[]
+  created: number
+  resumed: number
+  resumedIds: string[]
+  disposed: number
+  resumeBehaviour: () => Promise<never> | Promise<unknown>
+  createBehaviour: () => Promise<unknown>
+  attached: string[]
+  permissions: { session: unknown; preset: string }[]
+  titles: { session: unknown; title: string }[]
+}
+
+/**
+ * A fake context carrying only the five seams the resident session touches.
+ * Everything is recorded, so a test asserts what the world saw rather than what
+ * the class reports about itself.
+ */
+function harness(): Harness {
+  const calls: string[] = []
+  const sections: { name: string; order: number; text: string }[] = []
+  const attached: string[] = []
+  const permissions: { session: unknown; preset: string }[] = []
+  const titles: { session: unknown; title: string }[] = []
+  const state = {
+    created: 0,
+    resumed: 0,
+    disposed: 0,
+    resumedIds: [] as string[],
+  }
+  const handle = () => ({
+    agent: { session: { id: SUPER_SESSION_ID } },
+    dispose: async () => {
+      state.disposed += 1
+    },
+  })
+
+  const h: Harness = {
+    calls,
+    sections,
+    attached,
+    permissions,
+    titles,
+    get created() {
+      return state.created
+    },
+    get resumed() {
+      return state.resumed
+    },
+    get resumedIds() {
+      return state.resumedIds
+    },
+    get disposed() {
+      return state.disposed
+    },
+    resumeBehaviour: async () => {
+      throw new Error('no persisted session')
+    },
+    createBehaviour: async () => handle(),
+    ctx: undefined as unknown as Context,
+  }
+
+  h.ctx = {
+    workspaceRegistry: {
+      create: async (path: string) => ({
+        path,
+        attachSession: async (id: string) => {
+          attached.push(id)
+          calls.push('attach')
+        },
+        detachSession: async () => {},
+      }),
+    },
+    agents: {
+      resume: async (options: { resumeSessionId: string; setup?: (c: Context) => void }) => {
+        state.resumed += 1
+        state.resumedIds.push(options.resumeSessionId)
+        calls.push('resume')
+        await h.resumeBehaviour()
+        options.setup?.(h.ctx)
+        return handle()
+      },
+      create: async (options: { setup?: (c: Context) => void }) => {
+        state.created += 1
+        calls.push('create')
+        const value = await h.createBehaviour()
+        options.setup?.(h.ctx)
+        return value
+      },
+    },
+    permissionPresets: {
+      set: (session: unknown, preset: string) => {
+        permissions.push({ session, preset })
+        calls.push('permission')
+      },
+    },
+    sessionTitle: {
+      rename: (session: unknown, title: string) => {
+        titles.push({ session, title })
+        calls.push('title')
+      },
+    },
+    systemPrompt: {
+      getSectionOrder: () => 0,
+      getContextOrder: () => 0,
+      section: (section: { name: string; order: number; text: string }) => {
+        sections.push(section)
+      },
+      context: () => () => {},
+    },
+  } as unknown as Context
+
+  return h
+}
+
+function session(h: Harness, owners: string[] = []): SuperSession {
+  return new SuperSession({
+    ctx: h.ctx,
+    stateDir: '/tmp/super110',
+    llmProvider: 'super110-gateway',
+    llmModel: 'GLM5.2N',
+    reasoningEffort: 'off',
+    maxTokens: 32_768,
+    owners,
+    permissionPreset: 'workspace-write',
+  })
+}
+
+describe('SuperSession', () => {
+  it('falls back to creating a session the first time, because nothing is persisted yet', async () => {
+    const h = harness()
+    await session(h).ensure()
+    expect(h.resumed).toBe(1)
+    expect(h.created).toBe(1)
+    expect(h.resumedIds).toEqual([SUPER_SESSION_ID])
+  })
+
+  it('resumes the persisted session instead of recreating it, which is what keeps the shared context', async () => {
+    const h = harness()
+    let resolved = false
+    h.resumeBehaviour = async () => {
+      resolved = true
+      return {}
+    }
+    await session(h).ensure()
+    expect(resolved).toBe(true)
+    expect(h.resumed).toBe(1)
+    expect(h.created).toBe(0)
+  })
+
+  it('opens once no matter how many callers race at startup', async () => {
+    const h = harness()
+    const s = session(h)
+    await Promise.all([s.ensure(), s.ensure(), s.ensure()])
+    expect(h.resumed).toBe(1)
+    expect(h.created).toBe(1)
+  })
+
+  it('shows the session in the WebUI: attached, permissioned and titled', async () => {
+    const h = harness()
+    await session(h).ensure()
+    expect(h.attached).toEqual([SUPER_SESSION_ID])
+    expect(h.permissions[0]?.preset).toBe('workspace-write')
+    expect(h.titles[0]?.title).toBe(SUPER_SESSION_TITLE)
+  })
+
+  it('installs the four prompt sections in order, and the owner section only when configured', async () => {
+    const withOwner = harness()
+    await session(withOwner, ['10001']).ensure()
+    expect(withOwner.sections.map((s) => s.name)).toEqual([
+      'deployment:persona-prefix',
+      'super110:send-rules',
+      'super110:identity',
+      'super110:owner',
+    ])
+    expect(withOwner.sections[3]?.text).toContain('10001')
+    // Orders are strictly increasing so the registry cannot interleave them.
+    const orders = withOwner.sections.map((s) => s.order)
+    expect([...orders].sort((a, b) => a - b)).toEqual(orders)
+
+    const withoutOwner = harness()
+    await session(withoutOwner, []).ensure()
+    expect(withoutOwner.sections.map((s) => s.name)).toEqual([
+      'deployment:persona-prefix',
+      'super110:send-rules',
+      'super110:identity',
+    ])
+  })
+
+  it('hands callers the same live session afterwards', async () => {
+    const h = harness()
+    const s = session(h)
+    const first = await s.ensure()
+    const second = await s.ensure()
+    expect(second).toBe(first)
+    expect(s.peek()).toBe(first.agent)
+  })
+
+  it('surfaces a create failure and retries on the next call', async () => {
+    const h = harness()
+    const s = session(h)
+    let attempts = 0
+    h.createBehaviour = async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('workspace unavailable')
+      return { agent: { session: {} }, dispose: async () => {} }
+    }
+    await expect(s.ensure()).rejects.toThrow(/workspace unavailable/)
+    await expect(s.ensure()).resolves.toBeDefined()
+    expect(s.peek()).toBeDefined()
+  })
+
+  it('disposes the handle and forgets it, so a later ensure opens a fresh session', async () => {
+    const h = harness()
+    const s = session(h)
+    await s.ensure()
+    await s.dispose()
+    expect(h.disposed).toBe(1)
+    expect(s.peek()).toBeUndefined()
+    await s.ensure()
+    expect(h.resumed).toBe(2)
+  })
+
+  it('disposes idempotently, because unload order is not ours to control', async () => {
+    const h = harness()
+    const s = session(h)
+    await s.ensure()
+    await Promise.all([s.dispose(), s.dispose()])
+    expect(h.disposed).toBe(1)
+  })
+
+  it('disposing before any ensure is a no-op rather than an error', async () => {
+    const h = harness()
+    await expect(session(h).dispose()).resolves.toBeUndefined()
+    expect(h.disposed).toBe(0)
+  })
+
+  it('accepts a workspace that already holds the session', async () => {
+    const h = harness()
+    ;(h.ctx as unknown as { workspaceRegistry: { create: unknown } }).workspaceRegistry.create = async (path: string) => ({
+      path,
+      attachSession: async () => {
+        throw new Error('already attached')
+      },
+      detachSession: async () => {},
+    })
+    await expect(session(h).ensure()).resolves.toBeDefined()
+    expect(h.titles[0]?.title).toBe(SUPER_SESSION_TITLE)
+  })
+
+  it('never reports itself ready before the session really exists', async () => {
+    const h = harness()
+    const s = session(h)
+    expect(s.peek()).toBeUndefined()
+    const spy = vi.fn()
+    await s.ensure().then(spy)
+    expect(spy).toHaveBeenCalledOnce()
+  })
+})

@@ -1,0 +1,41 @@
+# The @super110/bundle aggregate patch: mounts the whole Super-Agent chat stack
+# as ONE layer over an existing dsh profile.
+#
+# Every package also ships its own cordis.patch.yml, so a single package can be
+# added on its own (`dsh plugin add link:packages/core`) while developing. This
+# file is the one-shot deployment path: add this bundle and the whole stack
+# mounts, with rows addressable by `id` from the profile patch layer.
+#
+# Row order carries no load semantics — activation is service-availability
+# driven — so a consumer row may appear before the providers that fill it.
+
+- insert:
+    # Orchestration layer: ctx.super110 service, the resident Super session,
+    # worker dispatch, the ticket store, scheduling and the watchdog.
+    - id: super110-core
+      name: '@super110/core'
+
+    # Source: OneBot v11 (forward / reverse WS). Ship it disabled until a
+    # deployment fills in endpoint, token and selfId — an enabled row with an
+    # empty endpoint would sit in a reconnect loop.
+    - id: super110-onebot
+      name: '@super110/source-onebot'
+      disabled: true
+
+    # Browser half: the IM-specific panel (tickets / group policy / outbound
+    # preview). Mounted on the bare package-name row, which is the only row the
+    # client module system attaches a half-package to.
+    - id: super110-panel
+      name: '@super110/panel'
+
+    # Presenter: markdown -> one image. Router (Super) only — it is the single
+    # long-content outbound form after the process card was dropped.
+    - id: super110-md2img
+      name: '@super110/tool-md2img'
+
+    # Producer: image generation with multipart true editing
+    # (POST /v1/images/edits) first, reference mode as the fallback. Disabled
+    # until a deployment supplies its own endpoint and key.
+    - id: super110-image-gen
+      name: '@super110/tool-image-gen'
+      disabled: true

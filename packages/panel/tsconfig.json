@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // See packages/core/tsconfig.json: `paths` is emptied so `tsc -b` resolves
+    // siblings through node_modules / project references. This package has no
+    // sibling import at all — the service arrives as `ctx.super110`, typed
+    // structurally in src/contract.ts.
+    "paths": {},
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  // `src/client` is deliberately outside this project: the client half is one
+  // bundled CJS file produced by tsdown (see tsdown.config.ts), and letting
+  // `tsc -b` emit per-file ESM next to it would produce two half-packages, one
+  // of which the module loader cannot load. Type-check it with
+  // `pnpm exec tsc -p packages/panel/tsconfig.client.json`.
+  "include": ["src"],
+  "exclude": ["src/client"]
+}

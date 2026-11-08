@@ -1,0 +1,12 @@
+node_modules/
+lib/
+*.tsbuildinfo
+coverage/
+tmp-md2img/
+.dsh-tmp/
+# A dev instance of DeepSeek Harness with its own DSH_HOME, so a Super-110 run
+# never touches the operator's own profiles, credentials or state directory.
+.dsh-dev/
+.env
+.env.*
+!.env.example

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "lib-test",
+    "composite": false,
+    "noEmit": true
+  },
+  "include": ["src", "testing", "tests"]
+}

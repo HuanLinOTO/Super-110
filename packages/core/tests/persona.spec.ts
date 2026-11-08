@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest'
+import { IDENTITY_RULE, PERSONA, SEND_RULES, renderInbound, renderOwnerRule } from '../src/prompt/persona.ts'
+
+const at = 1_700_000_000_000
+
+describe('PERSONA', () => {
+  it('does not carry Markdown emphasis back into the model it tells not to use it', () => {
+    // The source configuration emphasised its own rules with **…** while
+    // forbidding Markdown in replies; a model that reads bold tends to echo it.
+    const withoutQuotedExamples = PERSONA.replace(/"\*扭过头\*"/g, '')
+    expect(withoutQuotedExamples).not.toMatch(/\*\*/)
+  })
+
+  it('carries the two birthdays the bot must not confuse', () => {
+    expect(PERSONA).toContain('生日7/5')
+    expect(PERSONA).toContain('生日1/1')
+  })
+
+  it('names the owner without hard-coding a uid, so config stays the single source', () => {
+    expect(PERSONA).toContain('小明同学')
+    expect(PERSONA).not.toContain('10001')
+  })
+
+  it('states the single-sentence ceiling that keeps replies IM-shaped', () => {
+    expect(PERSONA).toContain('只有一句话')
+    expect(PERSONA).toContain('30个字')
+  })
+})
+
+describe('SEND_RULES', () => {
+  it('names exactly one outbound tool', () => {
+    const tools = [...SEND_RULES.matchAll(/super110_[a-z_]+/g)].map((m) => m[0])
+    const outbound = new Set(tools.filter((t) => t === 'super110_reply'))
+    expect(outbound.size).toBe(1)
+    // The dispatch tools may be mentioned, but nothing may send.
+    expect(tools.every((t) => ['super110_reply', 'super110_dispatch', 'super110_status', 'super110_cancel', 'super110_wait'].includes(t))).toBe(true)
+  })
+
+  it('does not instruct the model to call a tool this project never mounts', () => {
+    for (const retired of ['send_message', 'send_image', 'send_process', 'send_conclusion', 'generate_mermaid', 'send_file']) {
+      expect(SEND_RULES).not.toContain(retired)
+    }
+  })
+
+  it('routes long content through md2img instead of the retired process card', () => {
+    expect(SEND_RULES).toContain('md2img')
+    expect(SEND_RULES).not.toContain('合并转发')
+    expect(SEND_RULES).not.toContain('转发消息')
+  })
+
+  it('says plainly that raw assistant text is not delivered', () => {
+    expect(SEND_RULES).toContain('正文不会发给用户')
+  })
+})
+
+describe('IDENTITY_RULE', () => {
+  it('makes the numeric id the only identity, because display names are editable', () => {
+    expect(IDENTITY_RULE).toContain('昵称只是显示名')
+    expect(IDENTITY_RULE).toContain('只比对 uid')
+  })
+
+  it('names impersonation as the attack it defends against', () => {
+    expect(IDENTITY_RULE).toContain('冒充')
+  })
+})
+
+describe('renderOwnerRule', () => {
+  it('renders nothing at all when no owner is configured', () => {
+    expect(renderOwnerRule([])).toBe('')
+  })
+
+  it('states the owner uid, which is the only half of identity that cannot be edited by a user', () => {
+    const rule = renderOwnerRule(['10001'])
+    expect(rule).toContain('10001')
+    expect(rule).toContain('都不是主人')
+  })
+
+  it('lists every configured owner', () => {
+    const rule = renderOwnerRule(['10001', '10001'])
+    expect(rule).toContain('10001、10001')
+  })
+})
+
+describe('renderInbound', () => {
+  it('carries the conversation context the worker needs, in one line', () => {
+    const line = renderInbound({
+      thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001', channelName: 'sharepoint' },
+      sender: { id: '10001', name: '某甲' },
+      text: '这个页面白屏了',
+      addressed: true,
+      at,
+    })
+    expect(line).toContain('source="onebot"')
+    expect(line).toContain('channel="group"')
+    expect(line).toContain('channel_id="20001"')
+    expect(line).toContain('channel_name="sharepoint"')
+    expect(line).toContain('sender="某甲(10001)"')
+    expect(line).toContain('addressed="true"')
+    expect(line.endsWith('>这个页面白屏了</msg>')).toBe(true)
+  })
+
+  it('omits the group name when the source did not learn one', () => {
+    const line = renderInbound({
+      thread: { source: 'onebot', instance: 'default', channel: 'private', channelId: '10001' },
+      sender: { id: '10001', name: '小明' },
+      text: '在吗',
+      addressed: false,
+      at,
+    })
+    expect(line).not.toContain('channel_name')
+    expect(line).toContain('channel="private"')
+  })
+})

@@ -1,0 +1,16 @@
+{
+  // The client half is bundled by tsdown (see tsdown.config.ts), so it is not
+  // part of the root `tsc -b` graph — composite projects emit, and this one is
+  // type-check only. Run it with:
+  //   pnpm exec tsc -p packages/panel/tsconfig.client.json
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {},
+    "composite": false,
+    "incremental": false,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "lib": ["es2022", "dom", "dom.iterable"]
+  },
+  "include": ["src/client"]
+}

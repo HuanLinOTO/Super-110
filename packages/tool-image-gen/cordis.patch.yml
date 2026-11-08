@@ -1,0 +1,23 @@
+# The @super110/tool-image-gen bundle patch.
+#
+# Ships disabled: it needs its own endpoint and key, which are deployment facts.
+# Note the image endpoint is usually NOT the same host as the chat gateway.
+
+- insert:
+    - id: super110-image-gen
+      name: '@super110/tool-image-gen'
+      disabled: true
+      config:
+        endpoint: ''
+        apiKeyEnv: SUPER110_IMAGE_API_KEY
+        model: gpt-image-2.5-flare
+        editMode: edits
+        timeoutMs: 600000
+        requestTimeoutMs: 240000
+        retry: 1
+        maxRefImages: 3
+        maxRefBytes: 8388608
+        refTimeoutMs: 30000
+        defaultSize: ''
+        defaultQuality: ''
+        outputDir: ''

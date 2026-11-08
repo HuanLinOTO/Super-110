@@ -1,0 +1,23 @@
+packages:
+  - 'packages/*'
+
+autoInstallPeers: false
+trustLockfile: true
+
+# pnpm >= 10 blocks install-time build scripts until allowed.
+allowBuilds:
+  esbuild: true
+
+# @deepseek-ai/* publishes releases under the `next` dist-tag while `latest`
+# still points at an old line, so freshly published versions trip the
+# minimum-release-age gate. Pin the exemptions to the versions we consume.
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/cordis@4.1.0'
+  - '@deepseek-ai/schemastery@3.19.0'
+  - '@deepseek-ai/dsh-agent@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-session@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-tools@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-subagent@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-jobs@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-storage-domain@0.2.2-rc.1'
+  - '@deepseek-ai/dsh-system-prompt@0.2.2-rc.1'

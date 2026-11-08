@@ -1,6 +1,12 @@
 node_modules/
 lib/
 *.tsbuildinfo
+# A `tsc` run without `outDir` used to emit beside the sources, and those files
+# shadow the .ts originals in bundler resolution — which silently made tests run
+# stale code. Never commit them.
+packages/*/src/**/*.js
+packages/*/src/**/*.js.map
+packages/*/src/**/*.d.ts
 coverage/
 tmp-md2img/
 .dsh-tmp/

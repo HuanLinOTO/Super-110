@@ -21,6 +21,15 @@ export interface ReplyToolOptions {
   readonly currentThread: () => ThreadRef | undefined
   /** Resolve an explicit `to` hint to a thread this session has seen. */
   readonly resolveThread: (hint: string) => ThreadRef | undefined
+  /**
+   * Threads whose message has not been answered yet, oldest first.
+   *
+   * Reported in the refusal message so the model can pick one `reply_to` value
+   * instead of guessing which conversation a sentence belongs to.
+   */
+  readonly awaiting: () => readonly ThreadRef[]
+  /** Called after a reply went out, so the conclusion can close the thread. */
+  readonly onReplied?: (thread: ThreadRef, kind: ReplyKind) => void
 }
 
 export function replyTool(options: ReplyToolOptions) {
@@ -50,9 +59,37 @@ export function replyTool(options: ReplyToolOptions) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args) {
-      const thread =
-        args.to === undefined ? options.currentThread() : (options.resolveThread(args.to) ?? undefined)
+      const waiting = options.awaiting()
+      const explicit = args.to === undefined ? undefined : options.resolveThread(args.to)
+      if (args.to !== undefined && explicit === undefined) {
+        return {
+          ok: false,
+          reason: 'unknown-target',
+          message:
+            'to="' + args.to + '" 不是一个我能发的会话。可用的：' +
+            (waiting.length === 0
+              ? '（当前没有会话在等你回话）'
+              : waiting.map((entry) => entry.channel + ':' + entry.channelId).join('、')),
+        }
+      }
+      // No `to` is only safe when exactly one conversation is waiting. With two
+      // groups in flight, "the most recent thread" is a coin flip, and a reply
+      // in the wrong group is unrecoverable — the bot has already spoken there.
+      const thread = explicit ?? (args.to === undefined ? options.currentThread() : undefined)
       if (!thread) {
+        if (waiting.length > 1) {
+          return {
+            ok: false,
+            reason: 'ambiguous-target',
+            message:
+              '现在有 ' + String(waiting.length) + ' 个会话在等你回话，必须用 to 指定其中一个（就是那条用户消息里的 reply_to）：' +
+              waiting.map((entry) => entry.channel + ':' + entry.channelId).join('、'),
+            candidates: waiting.map((entry) => ({
+              reply_to: entry.channel + ':' + entry.channelId,
+              ...(entry.channelName === undefined ? {} : { channel_name: entry.channelName }),
+            })),
+          }
+        }
         return { ok: false, reason: 'no-thread', message: '没有可发送的会话：请用 to 指定 channel:channel_id。' }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind
@@ -63,6 +100,9 @@ export function replyTool(options: ReplyToolOptions) {
         ...(args.attachments === undefined ? {} : { attachments: args.attachments.map(attachmentOf) }),
       })
       if (!result.ok) return { ok: false, reason: result.rejection.kind, message: result.message }
+      // A conclusion closes the conversation's debt; a progress line does not —
+      // a person who got "还在查" has not been answered yet.
+      options.onReplied?.(thread, kind)
       return {
         ok: true,
         kind,

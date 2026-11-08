@@ -130,6 +130,9 @@ describe('OneBot event end to end', () => {
     expect(h.followups).toHaveLength(1)
     const text = h.followups[0] ?? ''
     expect(text).toContain('channel_id="20001"')
+    // The address the model copies into super110_reply's to: without it a reply
+    // in a busy session is a guess.
+    expect(text).toContain('reply_to="group:20001"')
     expect(text).toContain('channel_name="sharepoint"')
     expect(text).toContain('sender="某甲(10001)"')
     expect(text).toContain('白屏了')

@@ -164,6 +164,14 @@ export class Orchestrator {
   private lastWakeAt: number | undefined
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
+  /**
+   * Conversations whose message has not been answered yet, keyed by thread.
+   *
+   * Super carries every group's conversation at once, so "reply to the newest
+   * message" is not a routing rule — with two groups waiting it is a coin flip.
+   * A thread stays here until a conclusion goes out for it.
+   */
+  private readonly awaitingReply = new Map<string, ThreadRef>()
   /** Per-group wake-policy overrides restored from storage. */
   private groupOverrides: Record<string, GroupPolicy> = {}
   /** Tools other packages asked to install into the resident session. */
@@ -242,8 +250,12 @@ export class Orchestrator {
         agentCtx.tools.register(
           replyTool({
             orchestrator: this.replies,
-            currentThread: () => this.lastThread,
+            currentThread: () => this.currentReplyThread(),
             resolveThread: (hint) => this.findThread(hint),
+            awaiting: () => [...this.awaitingReply.values()],
+            onReplied: (thread, kind) => {
+              if (kind === 'conclusion') this.awaitingReply.delete(threadKey(thread))
+            },
           }),
         )
         const shared = {
@@ -576,6 +588,7 @@ export class Orchestrator {
         },
       }),
     )
+    this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
     return 'woken'
   }
@@ -814,6 +827,20 @@ export class Orchestrator {
     if (level === 'error') console.error(line)
     else if (level === 'warn') console.warn(line)
     else console.log(line)
+  }
+
+  /**
+   * Where a reply with no explicit `to` should go.
+   *
+   * One waiting conversation: that one. Several: undefined, so the tool refuses
+   * and names them instead of picking. None (a session that was poked from the
+   * Web UI, say): the last thread seen.
+   */
+  private currentReplyThread(): ThreadRef | undefined {
+    const waiting = [...this.awaitingReply.values()]
+    if (waiting.length === 1) return waiting[0]
+    if (waiting.length > 1) return undefined
+    return this.lastThread
   }
 
   private remember(thread: ThreadRef): void {

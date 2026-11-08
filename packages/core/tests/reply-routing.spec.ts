@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Config } from '../src/index.ts'
+import type { ThreadRef } from '../src/domain/model.ts'
+import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source/contract.ts'
+import { Orchestrator } from '../src/service.ts'
+
+function config(): Config {
+  return {
+    stateDir: '',
+    maxWorkers: 2,
+    heartbeatTimeoutMs: 60_000,
+    workerTurnTimeoutMs: 600_000,
+    backgroundJobLimitMs: 1_800_000,
+    superTurnTimeoutMs: 900_000,
+    watchdogIntervalMs: 5000,
+    maxToolRounds: 20,
+    longDocMinChars: 200,
+    md2imgMaxMarkdownChars: 8_000,
+    replyMaxChars: 60,
+    maxOutputTokens: 32_768,
+    llmProvider: 'gw',
+    llmModel: 'm',
+    superReasoningEffort: 'off',
+    workerReasoningEffort: 'high',
+    permissionPreset: 'workspace-write',
+    workerAgentPreset: 'super110-worker',
+    superAgentPreset: 'super110-router',
+    owners: [],
+    adminOnlyGroups: [],
+    sendTargets: [],
+    persona: '',
+    allowGroups: ['100', '200'],
+    allowPrivate: ['900'],
+  }
+}
+
+interface ToolLike {
+  name: string
+  execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
+}
+
+function harness() {
+  const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
+  const definitions = new Map<string, ToolLike>()
+  const agent = {
+    status: 'idle' as 'idle' | 'running',
+    session: { id: 'super110-super' },
+    followup: () => {},
+    cancel: () => {},
+  }
+  const ctx = {
+    workspaceRegistry: { create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }) },
+    agents: {
+      resume: async (o: { setup?: (c: Context) => void }) => {
+        o.setup?.(ctx as unknown as Context)
+        return { agent, dispose: async () => {} }
+      },
+      create: async (o: { setup?: (c: Context) => void }) => {
+        o.setup?.(ctx as unknown as Context)
+        return { agent, dispose: async () => {} }
+      },
+    },
+    permissionPresets: { set: () => {} },
+    sessionTitle: { rename: () => {} },
+    systemPrompt: { getSectionOrder: () => 0, getContextOrder: () => 0, section: () => {}, context: () => () => {} },
+    tools: {
+      register: (definition: ToolLike) => {
+        definitions.set(definition.name, definition)
+        return () => {}
+      },
+      restrict: () => () => {},
+    },
+    subagents: { startActivation: async () => ({ childId: 'w', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
+    get: () => undefined,
+  } as unknown as Context
+
+  const source: SourceFactory = {
+    kind: 'mem',
+    create: (instance) => ({
+      kind: 'mem',
+      instance,
+      start: async () => {},
+      stop: async () => {},
+      deliver: async (thread, message) => {
+        delivered.push({ thread, message })
+        return { thread }
+      },
+    }),
+  }
+
+  const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
+  return { service, definitions, delivered, source }
+}
+
+function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): InboundEvent {
+  return {
+    eventId: 'm-' + thread.channelId,
+    thread,
+    sender: { id: '1', name: '某甲' },
+    text: '在吗',
+    attachments: [],
+    addressed: true,
+    origin: 'person',
+    ...overrides,
+  }
+}
+
+const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
+const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '200', channelName: '乙群' }
+
+async function ready(): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
+  const h = harness()
+  await h.service.start()
+  h.service.registerSource(h.source)
+  await h.service.startSource('mem', 'default', {}, h.source)
+  const reply = h.definitions.get('super110_reply')
+  if (reply === undefined) throw new Error('super110_reply was not registered')
+  return { ...h, reply }
+}
+
+describe('reply routing when several conversations wait', () => {
+  it('refuses a reply with no target and names the candidates', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.service.ingest('mem', 'default', event(groupB, { eventId: 'm-2' }))
+
+    const result = await h.reply.execute({ text: '好' })
+    expect(result['ok']).toBe(false)
+    expect(result['reason']).toBe('ambiguous-target')
+    // Guessing here would put one group's answer in the other group's chat.
+    expect(h.delivered).toHaveLength(0)
+    const candidates = result['candidates'] as { reply_to: string }[]
+    expect(candidates.map((entry) => entry.reply_to).sort()).toEqual(['group:100', 'group:200'])
+  })
+
+  it('sends to the named conversation, and a conclusion retires it', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.service.ingest('mem', 'default', event(groupB, { eventId: 'm-2' }))
+
+    const first = await h.reply.execute({ text: '甲群的问题', to: 'group:100' })
+    expect(first['ok']).toBe(true)
+    expect(h.delivered[0]?.thread.channelId).toBe('100')
+
+    // Only group B is still waiting, so the default is unambiguous again.
+    const second = await h.reply.execute({ text: '乙群的回答' })
+    expect(second['ok']).toBe(true)
+    expect(h.delivered[1]?.thread.channelId).toBe('200')
+  })
+
+  it('keeps a conversation pending while only a progress line went out', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.service.ingest('mem', 'default', event(groupB, { eventId: 'm-2' }))
+
+    const progress = await h.reply.execute({ text: '查着呢', kind: 'progress', to: 'group:100' })
+    expect(progress['ok']).toBe(true)
+    // "还在查" has not answered anyone, so the ambiguity must remain.
+    const stillAmbiguous = await h.reply.execute({ text: '好' })
+    expect(stillAmbiguous['reason']).toBe('ambiguous-target')
+  })
+
+  it('rejects an unknown to instead of falling back to the newest thread', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    const result = await h.reply.execute({ text: '好', to: 'group:999' })
+    expect(result['ok']).toBe(false)
+    expect(result['reason']).toBe('unknown-target')
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('still answers a single waiting conversation without a target', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    const result = await h.reply.execute({ text: '在的' })
+    expect(result['ok']).toBe(true)
+    expect(h.delivered[0]?.thread.channelId).toBe('100')
+  })
+})

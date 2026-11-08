@@ -67,6 +67,18 @@ PASS: send_group_msg → {"message_id":1856942927}
 | 召回（`session_search` 等 5 个工具） | 装 `@deepseek-ai/dsh-session-query` + `-sqlite` + `tool-session-query`，并在 profile 里用 `- insert:` 新增行。真机工具面已出现 `session_search / session_event_search / session_trace / session_event_trace / session_event_read` |
 | 压缩与 spill | 用现成的：`dsh-compaction-basic`（默认 bundle 启用）+ `dsh-output-retention`。`dsh-spill-policy` 在 0.2.2-rc.1 里不存在，plan 的包名是记错了 |
 
+## 回话发到哪个群：三个状态
+
+Super 一个会话承载所有群，所以「回给谁」不能靠猜。规则是**只在安全时给默认值**：
+
+| 待回复的会话数 | 省略 `to` 的行为 |
+|---|---|
+| 1 | 发给那一个 |
+| ≥2 | **拒绝**，返回 `ambiguous-target` 并列出候选（`group:100`、`private:900`…） |
+| 0（例如从 Web UI 戳它） | 发给最后说话的那个 |
+
+每条入站消息都带 `reply_to="channel:channel_id"` 属性，模型直接抄进 `to`。`progress` 不清账（「还在查」不算回答），只有 `conclusion` 才把一个会话从待回复里移走。`to` 指向一个它没见过的会话时返回 `unknown-target`，**绝不回落到最新那条**。
+
 ## 一处与计划的诚实偏差：`super110_wait`
 
 计划 §5.1.4 说「不自建 wait 工具，复用 `dsh-tool-jobs` 的 `job_output(wait)`」。但瘦 profile 里**根本没有 jobs 工具**，于是「等下属干完」只能靠轮询或等下一条消息——这正好是用户明确要避免的体验。
@@ -140,4 +152,5 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 32. **preset 里列插件就得给 required config**：`dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 没有默认值，漏了就 `invalid config`，worker 直接起不来（票据上只有一条 "worker failed to start"）。
 33. **从 bundles 里挪走一个包，必须留在 dependencies 里**：把 md2img / image-gen 改成「由预设挂载、不进 bundles」之后，若同时删掉 profile 的 dependency，preset 就解析不到包名。bundles 决定「谁是全局世界」，dependencies 决定「包在不在 node_modules」。
 34. **PTC 需要 `ctx.ptcRuntime`**：stock base bundle 提供；缺了不是降级，是**启动直接失败**。
-35. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
+35. **`packages/*/src` 里会有编译脏产物，且它们会遮蔽源码**：一次没有 `outDir` 的 `tsc` 把 42 个 `.js`/`.d.ts` 吐在了源码旁边，之后 vitest 解析 `@super110/core` → `src/index.js`（旧产物）而不是 `src/index.ts`，**测试一直在跑旧代码**。症状是「源码明明改了、测试还是老行为」。修法：删掉它们，并在 `.gitignore` 里挡住。
+36. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。

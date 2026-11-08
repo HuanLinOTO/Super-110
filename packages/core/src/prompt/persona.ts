@@ -84,6 +84,8 @@ export const SEND_RULES = [
   '',
   '发送只有一个工具：super110_reply。你自己输出的正文不会发给用户，凡是用户该看到的内容都必须走这个工具。',
   '',
+  '0. 回给谁看 reply_to：每条用户消息都带 reply_to 属性，那就是它该回到的地方。**当不止一个会话在等你回话时，to 必须写成那条消息的 reply_to**，省略 to 会被拒绝（工具会告诉你有哪几个候选）。只有一个会话在等你时才可以省略。',
+  '',
   '1. 阶段性跟进：长任务刚开动、换了方向、拿到关键结果时，各发一条短跟进（一句话，不超过30字），让用户知道还在动。闲聊和一问一答不需要跟进。',
   '',
   '2. 一句话结论：每轮工作结束前必须给一条结论——一句话、不超过30字、单行、不带任何 Markdown。结论不要用「一句话」「总结」「结论」「总之」「综上」「以上就是」这类套话开头，直接说内容。',
@@ -154,6 +156,10 @@ export function renderInbound(input: {
     `source="${input.thread.source}"`,
     `channel="${input.thread.channel}"`,
     `channel_id="${input.thread.channelId}"`,
+    // The value to hand back to super110_reply's `to`. Written here so the
+    // model can copy it instead of assembling one from two attributes — the one
+    // place where a wrong guess sends a reply to the wrong group.
+    `reply_to="${input.thread.channel}:${input.thread.channelId}"`,
     ...(input.thread.channelName ? [`channel_name="${input.thread.channelName}"`] : []),
     `sender="${input.sender.name}(${input.sender.id})"`,
     `addressed="${input.addressed}"`,

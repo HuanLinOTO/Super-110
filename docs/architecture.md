@@ -43,6 +43,8 @@ Follow-up 自带上下文：`<msg source=… channel_id=… sender="昵称(uid)"
 
 ## 出站的一次完整路径
 
+**发到哪个会话**不是「最后说话的那个群」这么简单：Super 一个会话同时承载多个群，两条消息并行时「最近」等于掷硬币。所以每条入站消息带 `reply_to`，reply 工具在**不止一个会话待回复时拒绝省略 `to`**，把候选列给模型。详见 [STATUS.md](STATUS.md#回话发到哪个群三个状态)。
+
 ```
 Super 调 super110_reply
   ↓ ReplyOrchestrator.inspect

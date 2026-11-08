@@ -58,6 +58,7 @@ PASS: send_group_msg → {"message_id":1000000001}
 | 契约测试套件 | `packages/core/src/testing/contract.ts` 导出 `describeSourceContract` / `describeToolContract`，并自证「会拒绝坏实现」 |
 | 打断 e2e 的 worker 半边 | `packages/core/tests/interrupt.spec.ts`：人插话 → turn 被 cancel、**worker 的 signal 仍未 abort**、worker 完成、结果进票据、`dispose` 次数为 0 |
 | panel 三块 + SSE | `packages/panel`（39 tests）：7 条路由 + 内容不变不重发的 SSE + 单页 HTML（无框架无 CDN） |
+| 两个预设都是 PTC | `super110-router` 与 `super110-worker` 都挂 `dsh-tool-executor-ptc`；真机 GUI 会话头部显示 `Super-110 Router`，Super 在 PTC 下调 `super110_status` 拿到了真实票据；worker 在 PTC 下用 pwsh 查到 Node v26.8.1 |
 | client 半包 `sidebar.panellist` | `src/client/` → tsdown 打包成 `lib/client.js`（9.4 kB，CJS + `window.__ModuleLoader__` 封装）；真机 GUI 里侧边栏出现「十一灵」入口，点开是票据页（见下「真机证据」第 7 行） |
 | md2img 内联 marked / katex / mermaid | 生成 HTML 时就渲染公式；mermaid 按需内联 5.4 MB bundle，8 s 超时**降级成代码块**而不是整卡失败；真浏览器实测**零网络请求** |
 | image-gen 参考图四来源 | 路径 / http(s) / data URL / `"session"`（经 `configureImageGen` 由 core 提供当前消息附件） |
@@ -135,4 +136,8 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 28. **长跑实例用 `Start-Process -WindowStyle Hidden`**：走 pwsh 后台 job 的话，job 一被 kill，子进程与 runner 一起没。
 29. **profile patch 顶层 `- id:` 只能覆写已存在的行，新增插件必须 `- insert:`**：写成顶层行会被静默忽略——包装了、配置写了、插件就是不加载。这一条让我误判「DSH 没有 session-query」。
 30. **subagent 的 `cwd` 必须自己建**：`startActivation({ request: { cwd } })` 的目录由 session 边界校验为「存在的绝对目录」，不建就是 `working-directory: directory does not exist`，而且失败发生在 worker 启动之前——票据上只剩一条 failed，看不出是目录问题。**第一次真机派活就踩了这个**（工单 tk-1 / tk-2 各一次）。
-31. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
+31. **preset 提供的工具在 `setup` 里查不到**：`installTools(agentCtx)` 跑的时候 preset 世界还在组装，`tools.definitions()` 只能看到全局层（瘦 profile 下就一个 `working_directory`）。同理 `tools.restrict` 只认**全局**工具名，preset 挂的 agent 级工具禁不掉——所以 PTC/预设化之后，**边界必须由预设内容决定**（`tool-fs` 的 `write:false`），restrict 只当全局兜底。
+32. **preset 里列插件就得给 required config**：`dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 没有默认值，漏了就 `invalid config`，worker 直接起不来（票据上只有一条 "worker failed to start"）。
+33. **从 bundles 里挪走一个包，必须留在 dependencies 里**：把 md2img / image-gen 改成「由预设挂载、不进 bundles」之后，若同时删掉 profile 的 dependency，preset 就解析不到包名。bundles 决定「谁是全局世界」，dependencies 决定「包在不在 node_modules」。
+34. **PTC 需要 `ctx.ptcRuntime`**：stock base bundle 提供；缺了不是降级，是**启动直接失败**。
+35. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。

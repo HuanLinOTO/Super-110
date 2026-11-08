@@ -83,6 +83,15 @@ export interface Config {
    * accepts an independent preset.
    */
   workerAgentPreset: string
+  /**
+   * Preset the resident session is created with. Both presets are PTC-shaped;
+   * they differ only in which tools exist at all.
+   *
+   * A preset is bound to a session at creation, so changing this only affects a
+   * session that is created after the change. An existing session keeps the
+   * assembly it was born with.
+   */
+  superAgentPreset: string
   /** Owner uids: privileged operations and sensitive files. */
   owners: string[]
   /** Groups where only an admin (or an owner) may wake the bot. */
@@ -122,6 +131,7 @@ export const Config: Schema<Config> = Schema.object({
   workerReasoningEffort: Schema.union(['off', 'low', 'high']).default('high'),
   permissionPreset: Schema.string().default('workspace-write'),
   workerAgentPreset: Schema.string().default('super110-worker'),
+  superAgentPreset: Schema.string().default('super110-router'),
   owners: Schema.array(Schema.string()).default([]),
   adminOnlyGroups: Schema.array(Schema.string()).default([]),
   sendTargets: Schema.array(Schema.string()).default([]),

@@ -112,14 +112,27 @@ super110_dispatch
 
 ## 能力边界不是提示词
 
-Super 与 worker 的工具面是**两套组装**，不是两段提示：
+Super 与 worker 是**两套预设组装**，不是两段提示。两个预设都是 PTC 形态（工具从程序里调，见下节），差别只在「哪些工具存在」：
 
-- worker 走 `provider:'spawn'` + `agentPreset:'super110-worker'`；
-- Super 在 `setup` 里对全局工具逐名 `ctx.tools.restrict({ deny })`：bash / pwsh / write / edit / subagent / present / todo / cordis / schedule / browser 等；读形状的工具（read / glob / grep / web / job_output）以及 md2img、generate_image 保留。
+| | `super110-router`（Super） | `super110-worker` |
+|---|---|---|
+| shell | **没有** | bash / pwsh（按平台互斥） |
+| 文件 | `tool-fs` **只读**（`write:false` `edit:false`） | `tool-fs` 全开 |
+| 检索 | `tool-fs-search` / `tool-web` | 同左 |
+| 召回 | `tool-session-query` | — |
+| 呈现 | `md2img`、`generate_image` | `generate_image`（产出，不呈现） |
+| 发信 | `super110_reply`（scoped，由 core 注册） | **没有任何发送工具** |
+| 编排 | `super110_dispatch/status/cancel/retry/wait` | — |
 
-三个约束决定了写法：`restrict` 只在 agent scope 内合法（全局调用会遮蔽所有 agent，包括 worker）；未知工具名会抛；`apply` 里任何未捕获异常都会让插件整个不激活。于是逐名 try/catch，并且只在「名字确实存在却被拒」时告警。
+**边界现在靠「装配里没有」而不是「运行期禁掉」**：router 预设根本没有 shell 插件，`tool-fs` 也关掉了写。这比 `tools.restrict` 硬，因为不需要模型配合、也不依赖工具名的字符串匹配。
 
-启动时打一行 `tools available in this deployment: …`。瘦 profile（新建 `DSH_HOME`、没有默认 agent preset）里可能一个干活工具都没有——那是**有意的空真**，不是边界失效。
+`ctx.tools.restrict({ deny })` 仍然保留，但它只对**全局注册**的工具有效：preset 挂的工具是 agent 级的，restrict 看不到它们的名字（会以「unknown global tool」被拒，代码里逐名 try/catch 吞掉）。这也是启动诊断只报全局视图的原因——从 `setup` 里看，preset 的世界还没组装完。
+
+## 两个世界都走 PTC
+
+两边都挂 `@deepseek-ai/dsh-tool-executor-ptc`：模型拿到的是**可编程的 SDK**，工具调用写在 `run_code` 程序里，而不是一次一个 round trip。worker 的活本来就是「读—搜—再读」的循环，一个程序代替二十次往返；Super 的活大多是查票和回话。
+
+代价与前提写清楚：PTC 需要 `ctx.ptcRuntime`（stock base bundle 提供），**缺了会让整个启动失败**而不是半边生效；`maxParallelSubCalls` 默认 10；一个 scope 只允许一个 executor。
 
 ## 持久化与恢复
 

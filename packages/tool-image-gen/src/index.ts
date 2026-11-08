@@ -29,6 +29,14 @@ export const inject = ['tools']
 export interface Config {
   /** Image endpoint base; a trailing `/` or `/v1` is accepted. Usually a different host from the chat gateway. */
   endpoint: string
+  /**
+   * Environment variable holding the endpoint, read when `endpoint` is empty.
+   *
+   * Endpoints belong with keys, not with an agent preset: a preset that hard
+   * codes a host cannot be shared between deployments, and the same preset is
+   * mounted by every world that needs the tool.
+   */
+  endpointEnv: string
   /** Environment variable holding the key. Never the key itself. */
   apiKeyEnv: string
   model: string
@@ -51,6 +59,7 @@ export interface Config {
 
 export const Config: Schema<Config> = Schema.object({
   endpoint: Schema.string().default(''),
+  endpointEnv: Schema.string().default('SUPER110_IMAGE_ENDPOINT'),
   apiKeyEnv: Schema.string().default('SUPER110_IMAGE_API_KEY'),
   model: Schema.string().default('gpt-image-2.5-flare'),
   editMode: Schema.union(['edits', 'reference']).default('edits'),
@@ -100,8 +109,11 @@ export function configureImageGen(options: MountOptions): void {
 }
 
 export function apply(ctx: Context, config: Config): void {
-  if (config.endpoint.trim() === '') {
-    console.warn('[super110/image-gen] endpoint is empty; generate_image will not be mounted')
+  const endpoint = config.endpoint.trim() !== '' ? config.endpoint.trim() : (process.env[config.endpointEnv] ?? '').trim()
+  if (endpoint === '') {
+    console.warn(
+      '[super110/image-gen] no endpoint: set config.endpoint or ' + config.endpointEnv + '; generate_image will not be mounted',
+    )
     return
   }
   const apiKey = (process.env[config.apiKeyEnv] ?? '').trim()
@@ -132,7 +144,7 @@ export function apply(ctx: Context, config: Config): void {
     session: () => mountOptions.sessionAttachments?.(),
   }
   const client = new ImageClient({
-    endpoint: config.endpoint,
+    endpoint,
     apiKey,
     model: config.model,
     editMode: config.editMode,

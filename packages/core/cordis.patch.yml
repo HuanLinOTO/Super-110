@@ -7,28 +7,94 @@
 #
 # stateDir stays empty so the plugin resolves <DSH_HOME>/super110 itself rather
 # than baking a machine-specific path into a shared repository.
+#
+# ### Why every preset is a PTC preset
+#
+# Both worlds mount `@deepseek-ai/dsh-tool-executor-ptc`: their tools are called
+# from programs (`run_code`), not one call per round trip. That is a good fit for
+# this pair of agents — a worker's job is a loop of reads and searches, and Super
+# mostly inspects tickets — and it makes the two assemblies diverge in exactly
+# one place: which tools exist at all.
+#
+# PTC needs `ctx.ptcRuntime`, which the stock base bundle provides. A deployment
+# that mounts these presets without it fails at startup rather than halfway.
 
 - insert:
-    # The worker preset is the ONLY reason a worker has more capability than
-    # Super. `spawn` is the only subagent provider that accepts an independent
-    # agent preset, which is what makes "Super cannot do the work" a boundary
-    # rather than a prompt instruction. It deliberately contains no sending tool:
-    # a worker produces content, Super decides what a person sees.
+    # Worker: everything that does the work. It deliberately contains no sending
+    # tool — a worker produces content, Super decides what a person sees — and no
+    # presentation tool either: rendering is the router's job.
     - id: super110-worker-preset
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: super110-worker
         name: Super-110 Worker
-        description: 执行长任务的下属代理：有工作工具，没有任何发送能力
+        description: 执行长任务的下属代理：有工作工具，没有任何发送能力（PTC）
         order: 90
         plugins:
-          - name: '@deepseek-ai/dsh-tool-bash'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
-          - name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
-          - name: '@deepseek-ai/dsh-tool-fs'
-          - name: '@deepseek-ai/dsh-tool-web'
-          - name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-image-gen
+            name: '@super110/tool-image-gen'
+          - id: tool-executor-ptc
+            name: '@deepseek-ai/dsh-tool-executor-ptc'
+            config:
+              maxParallelSubCalls: 10
+
+    # Router (Super): the same executor, the opposite toolset. Everything that
+    # could do the work is absent by construction — `tool-fs` is mounted
+    # read-only, and there is no shell, no subagent tool, no todo, no present.
+    # `tools.restrict` stays as a second line for globally registered tools, but
+    # the first line is now the assembly itself, which no prompt can talk around.
+    - id: super110-router-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: super110-router
+        name: Super-110 Router
+        description: 收消息的上级：只回话与派活，没有干活工具（PTC）
+        order: 89
+        plugins:
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: false
+              edit: false
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-session-query
+            name: '@deepseek-ai/dsh-tool-session-query'
+          - id: tool-md2img
+            name: '@super110/tool-md2img'
+          - id: tool-image-gen
+            name: '@super110/tool-image-gen'
+          - id: tool-executor-ptc
+            name: '@deepseek-ai/dsh-tool-executor-ptc'
+            config:
+              maxParallelSubCalls: 10
 
     - id: super110-core
       name: '@super110/core'
@@ -47,6 +113,7 @@
         llmProvider: super110-gateway
         llmModel: GLM5.2N
         workerAgentPreset: super110-worker
+        superAgentPreset: super110-router
         superReasoningEffort: 'off'
         workerReasoningEffort: 'high'
         owners: []

@@ -54,7 +54,7 @@ function harness(options: { superRunning?: boolean; superStartedAt?: number } = 
 }
 
 describe('Watchdog heartbeat', () => {
-  it('interrupts a running worker that stopped reporting, without failing the ticket', () => {
+  it('reports a silent worker without killing it, because silence is not a wedge', () => {
     const h = harness()
     h.board.create(draft(), T0)
     h.board.update(
@@ -65,11 +65,14 @@ describe('Watchdog heartbeat', () => {
     )
     h.advance(61_000)
     const actions = h.watchdog.sweep()
-    expect(actions[0]?.kind).toBe('interrupt-worker')
-    expect(h.interrupts).toEqual(['w-1'])
-    // The ticket stays open: a wedged turn is often recoverable.
+    // A worker doing a long job cannot report — there is no progress channel
+    // from a subagent to this board. Interrupting on that silence cancelled real
+    // work in production, so it is now only worth a log line.
+    expect(actions[0]?.kind).toBe('note')
+    expect(h.interrupts).toEqual([])
     expect(h.board.get('tk-1')?.status).toBe('open')
-    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('progress')
+    // No report written: touching the ticket here would be a fake heartbeat.
+    expect(h.board.get('tk-1')?.reports).toHaveLength(0)
   })
 
   it('leaves a healthy running worker alone', () => {

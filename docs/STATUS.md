@@ -99,6 +99,8 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 | `scripts/verify-gateway.mjs` | 网关四项能力（流式 usage / tool calling / json_schema / `off → reasoning_tokens=0`） | `SKIP` + exit 0 |
 | `scripts/verify-md2img.mjs` | 真实 Chromium 渲染一张卡片到 `tmp-md2img/`；`--smoke` 用 `scripts/fixtures/card-smoke.md` | — |
 | `scripts/verify-onebot-send.mjs` | 经真实 OneBot 发一条消息（`--group` / `--user` 必填，绝不猜目标） | 无 endpoint 或无目标时 `SKIP` + exit 0 |
+| `scripts/verify-image-gen.mjs` | 用一张参考图打真编辑接口，断言走的是 `edits` 而不是 `reference` 回退（回退时 exit 2） | 无 endpoint/key/image 时 `SKIP` + exit 0 |
+| `scripts/dev-run.mjs` | 用 `.dsh-dev` 的 `refs:` 注入环境变量后启动 dev 实例，密钥不进 shell 历史 | — |
 | `scripts/dev-link.mjs` | 把全部包链进一个 profile | — |
 
 ## 陷阱清单
@@ -132,3 +134,5 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 27. **杀 Windows 上的 dev 实例别用 `Get-CimInstance Win32_Process`**：会连带把 pwsh 的 job runner 打崩（exit 4294967295）。用 `Get-NetTCPConnection -LocalPort <port>` 取 PID 再 `Stop-Process`。
 28. **长跑实例用 `Start-Process -WindowStyle Hidden`**：走 pwsh 后台 job 的话，job 一被 kill，子进程与 runner 一起没。
 29. **profile patch 顶层 `- id:` 只能覆写已存在的行，新增插件必须 `- insert:`**：写成顶层行会被静默忽略——包装了、配置写了、插件就是不加载。这一条让我误判「DSH 没有 session-query」。
+30. **subagent 的 `cwd` 必须自己建**：`startActivation({ request: { cwd } })` 的目录由 session 边界校验为「存在的绝对目录」，不建就是 `working-directory: directory does not exist`，而且失败发生在 worker 启动之前——票据上只剩一条 failed，看不出是目录问题。**第一次真机派活就踩了这个**（工单 tk-1 / tk-2 各一次）。
+31. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。

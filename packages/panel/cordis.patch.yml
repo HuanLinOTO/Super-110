@@ -1,0 +1,17 @@
+# The @super110/panel bundle patch.
+#
+# The IM-specific panel: ticket board, group policy, outbound preview. Everything
+# else a person watches (roster, jobs, unanswered questions, goals) is a harness
+# panel and is not redrawn here.
+#
+# `path` must stay a `prefix` route the host web server can take: an absolute
+# pathname with no trailing slash. Changing it moves every API route with it —
+# the page derives its own base from the same value.
+
+- insert:
+    - id: super110-panel
+      name: '@super110/panel'
+      config:
+        path: /super110
+        sseIntervalMs: 2000
+        endedLimit: 20

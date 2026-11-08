@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import type { Config } from '../src/index.ts'
+import { Orchestrator } from '../src/service.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type { ThreadRef } from '../src/domain/model.ts'
+
+const thread: ThreadRef = {
+  source: 'onebot',
+  instance: 'default',
+  channel: 'group',
+  channelId: '747348481',
+}
+
+function config(): Config {
+  return {
+    stateDir: '',
+    maxWorkers: 3,
+    heartbeatTimeoutMs: 60_000,
+    workerTurnTimeoutMs: 600_000,
+    backgroundJobLimitMs: 1_800_000,
+    superTurnTimeoutMs: 900_000,
+    watchdogIntervalMs: 5000,
+    maxToolRounds: 20,
+    longDocMinChars: 200,
+    md2imgMaxMarkdownChars: 8_000,
+    replyMaxChars: 60,
+    maxOutputTokens: 32_768,
+    llmProvider: 'super110-gateway',
+    llmModel: 'GLM5.2N',
+    superReasoningEffort: 'off',
+    workerReasoningEffort: 'high',
+    permissionPreset: 'workspace-write',
+    workerAgentPreset: 'super110-worker',
+    owners: [],
+    adminOnlyGroups: [],
+    sendTargets: [],
+    persona: '',
+    allowGroups: ['747348481'],
+    allowPrivate: [],
+  }
+}
+
+function orchestrator(): { service: Orchestrator; contexts: { name: string; text: () => string }[] } {
+  const contexts: { name: string; text: () => string }[] = []
+  const agent = { status: 'idle' as const, session: {}, followup: () => {}, cancel: () => {} }
+  const ctx = {
+    workspaceRegistry: {
+      create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
+    },
+    agents: {
+      resume: async (o: { setup?: (c: Context) => void }) => {
+        o.setup?.(ctx as unknown as Context)
+        return { agent, dispose: async () => {} }
+      },
+      create: async (o: { setup?: (c: Context) => void }) => {
+        o.setup?.(ctx as unknown as Context)
+        return { agent, dispose: async () => {} }
+      },
+    },
+    permissionPresets: { set: () => {} },
+    sessionTitle: { rename: () => {} },
+    systemPrompt: {
+      getSectionOrder: () => 0,
+      getContextOrder: () => 0,
+      section: () => {},
+      context: (value: { name: string; text: () => string }) => {
+        contexts.push(value)
+        return () => {}
+      },
+    },
+    tools: { register: () => () => {} },
+    subagents: {},
+  } as unknown as Context
+
+  return { service: new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' }), contexts }
+}
+
+describe('situational context', () => {
+  it('is empty while nothing is running, so an idle prompt stays small', async () => {
+    const { service, contexts } = orchestrator()
+    await service.start()
+    expect(contexts).toHaveLength(1)
+    expect(contexts[0]?.text()).toBe('')
+  })
+
+  it('lists what is running, with stage and the latest word from the worker', async () => {
+    const { service, contexts } = orchestrator()
+    await service.start()
+    const dispatched = await service['dispatcher'].dispatch({
+      goal: '找到移动端白屏的根因',
+      threads: [{ key: 'onebot/default/group:747348481', thread }],
+      originTriggerId: 'super110/tool',
+    })
+    service['board'].report(dispatched.ticket.id, { kind: 'progress', text: '已经看到控制台报错', at: Date.now() })
+
+    const text = contexts[0]?.text() ?? ''
+    expect(text).toContain('【正在进行的活】')
+    expect(text).toContain(dispatched.ticket.id)
+    expect(text).toContain('找到移动端白屏的根因')
+    expect(text).toContain('已经看到控制台报错')
+    // The instruction that keeps Super from doing the work itself.
+    expect(text).toContain('super110_reply')
+  })
+
+  it('is re-evaluated per request rather than frozen at session open', async () => {
+    const { service, contexts } = orchestrator()
+    await service.start()
+    const read = contexts[0]?.text
+    expect(read?.()).toBe('')
+    await service['dispatcher'].dispatch({
+      goal: '第二件事',
+      threads: [{ key: 'onebot/default/group:747348481', thread }],
+      originTriggerId: 'super110/tool',
+    })
+    // Same registered callback, different answer.
+    expect(read?.()).toContain('第二件事')
+  })
+
+  it('caps the list and says how many it hid', async () => {
+    const { service, contexts } = orchestrator()
+    await service.start()
+    for (let i = 0; i < 10; i++) {
+      await service['dispatcher'].dispatch({
+        goal: '任务 ' + i,
+        threads: [{ key: 'onebot/default/group:747348481', thread }],
+        originTriggerId: 'super110/tool',
+      })
+    }
+    const text = contexts[0]?.text() ?? ''
+    expect(text).toMatch(/还有 [0-9]+ 件未列出/)
+  })
+})

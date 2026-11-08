@@ -1,0 +1,196 @@
+/**
+ * The one resident session that is Super-110.
+ *
+ * Everything a person says lands here, from every group on every platform, and
+ * nothing else may create a second one — that shared context is the point: the
+ * bot remembers a conversation in one group while working in another. The
+ * session is not disposable state, so it is resumed rather than recreated after
+ * a restart; identity is a fixed, durable id.
+ *
+ * @module @super110/core/agent/super-session
+ */
+
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-permission-presets'
+import type {} from '@deepseek-ai/dsh-session-title'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-workspace'
+import './message-source.ts'
+import {
+  IDENTITY_RULE,
+  PERSONA,
+  PERSONA_SECTION,
+  SEND_RULES,
+  renderOwnerRule,
+} from '../prompt/persona.ts'
+
+/** Durable identity of the resident session; stable across restarts on purpose. */
+export const SUPER_SESSION_ID = 'super110-super'
+
+/** Title shown in the WebUI session list. */
+export const SUPER_SESSION_TITLE = '十一灵'
+
+/** Section orders are absolute and spaced, so a later section can slot between. */
+const ORDER = { send: 1, identity: 2, owner: 3 } as const
+
+export interface SuperSessionOptions {
+  readonly ctx: Context
+  readonly stateDir: string
+  readonly llmProvider: string
+  readonly llmModel: string
+  readonly reasoningEffort: 'off' | 'low' | 'high'
+  readonly maxTokens: number
+  readonly owners: readonly string[]
+  /**
+   * Overrides the built-in persona when non-empty.
+   *
+   * A deployment that wants its own character should not have to publish a
+   * patched package for it: the persona is the one prompt section an operator
+   * is expected to rewrite.
+   */
+  readonly persona?: string
+  readonly permissionPreset: string
+  /**
+   * Install the agent-scoped tools. Called inside `setup`, so a registration
+   * lives exactly as long as this session does and a re-open installs a fresh
+   * set instead of stacking a second one.
+   */
+  readonly installTools?: (agentCtx: Context) => void
+  /**
+   * Rendered on every request: what the system is currently doing.
+   *
+   * One session carries every group's conversation and every ticket's progress,
+   * so without this the model would have to remember work it started hours ago
+   * in a thread it is no longer looking at. Returning an empty string omits the
+   * section entirely, which keeps an idle bot's prompt small.
+   */
+  readonly situationalContext?: () => string
+}
+
+export class SuperSession {
+  private handle: AgentHandle | undefined
+  private opening: Promise<AgentHandle> | undefined
+  private disposal: Promise<void> | undefined
+
+  constructor(private readonly options: SuperSessionOptions) {}
+
+  /** The live session, once {@link ensure} has run. */
+  peek(): Agent | undefined {
+    return this.handle?.agent
+  }
+
+  /**
+   * Open the resident session, or return the one already open.
+   *
+   * Concurrent callers share one attempt: two inbound messages racing at
+   * startup must not each create a session.
+   *
+   * @returns the live handle.
+   */
+  async ensure(): Promise<AgentHandle> {
+    if (this.handle) return this.handle
+    if (!this.opening) {
+      this.opening = this.open().finally(() => {
+        this.opening = undefined
+      })
+    }
+    return this.opening
+  }
+
+  /** Release the session. Idempotent; the next {@link ensure} opens a fresh one. */
+  async dispose(): Promise<void> {
+    if (this.disposal) return this.disposal
+    const handle = this.handle
+    this.handle = undefined
+    this.disposal = (async () => {
+      if (handle) await handle.dispose()
+    })().finally(() => {
+      this.disposal = undefined
+    })
+    return this.disposal
+  }
+
+  private async open(): Promise<AgentHandle> {
+    const { ctx, stateDir } = this.options
+    const sessionId = brandString<SessionId>(SUPER_SESSION_ID)
+    // The workspace registry resolves the path with realpath, so the directory
+    // must exist first. Creating it here keeps the guarantee local to the one
+    // place that knows the path.
+    const workspacePath = join(stateDir, 'super')
+    mkdirSync(workspacePath, { recursive: true })
+    const workspace = await ctx.workspaceRegistry.create(workspacePath)
+    const agentOptions = {
+      provider: this.options.llmProvider,
+      model: this.options.llmModel,
+      reasoningEffort: this.options.reasoningEffort as never,
+      maxTokens: this.options.maxTokens,
+    }
+    const setup = (agentCtx: Context): void => {
+      this.installPrompt(agentCtx)
+      this.options.installTools?.(agentCtx)
+    }
+
+    let handle: AgentHandle
+    try {
+      // A resumed session keeps its history; only the first boot creates one.
+      handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    } catch {
+      handle = await ctx.agents.create({
+        sessionId,
+        agentOptions,
+        meta: { cwd: workspace.path },
+        setup,
+      })
+    }
+
+    try {
+      // attachSession is how the session shows up in the WebUI sidebar. A resume
+      // may already have it attached, which is not an error.
+      await workspace.attachSession(sessionId).catch(() => undefined)
+      ctx.permissionPresets.set(handle.agent.session, this.options.permissionPreset)
+      ctx.sessionTitle.rename(handle.agent.session, SUPER_SESSION_TITLE)
+    } catch (error) {
+      await handle.dispose().catch(() => undefined)
+      throw error
+    }
+
+    this.handle = handle
+    return handle
+  }
+
+  /**
+   * Install the prompt sections on the agent's own scope.
+   *
+   * The persona section is scope-only — registering it globally collides with
+   * the prompt registry's own default — so it belongs here rather than in the
+   * plugin's `apply`.
+   */
+  private installPrompt(agentCtx: Context): void {
+    const prompt = agentCtx.systemPrompt
+    const override = (this.options.persona ?? '').trim()
+    prompt.section({
+      name: PERSONA_SECTION,
+      order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
+      text: override === '' ? PERSONA : override,
+    })
+    prompt.section({ name: 'super110:send-rules', order: ORDER.send, text: SEND_RULES })
+    prompt.section({ name: 'super110:identity', order: ORDER.identity, text: IDENTITY_RULE })
+    const owner = renderOwnerRule(this.options.owners)
+    if (owner !== '') prompt.section({ name: 'super110:owner', order: ORDER.owner, text: owner })
+
+    // A *context* rather than a section: it is re-evaluated per request, and an
+    // empty result drops out instead of leaving a stale paragraph behind.
+    if (this.options.situationalContext !== undefined) {
+      prompt.context({
+        name: 'super110:situation',
+        order: prompt.getContextOrder('SUBAGENT_DELEGATION'),
+        text: () => this.options.situationalContext?.() ?? '',
+      })
+    }
+  }
+}

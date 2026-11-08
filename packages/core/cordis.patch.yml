@@ -1,0 +1,54 @@
+# The @super110/core bundle patch.
+#
+# Mounts the orchestration layer over an existing dsh profile. Every value below
+# is a first-start seed: retune it live in Settings -> Plugins, or address this
+# row from your own profile patch (`- id: super110-core` + `config:`) — a row
+# override replaces the whole config block, so restate every key you keep.
+#
+# stateDir stays empty so the plugin resolves <DSH_HOME>/super110 itself rather
+# than baking a machine-specific path into a shared repository.
+
+- insert:
+    # The worker preset is the ONLY reason a worker has more capability than
+    # Super. `spawn` is the only subagent provider that accepts an independent
+    # agent preset, which is what makes "Super cannot do the work" a boundary
+    # rather than a prompt instruction. It deliberately contains no sending tool:
+    # a worker produces content, Super decides what a person sees.
+    - id: super110-worker-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: super110-worker
+        name: Super-110 Worker
+        description: 执行长任务的下属代理：有工作工具，没有任何发送能力
+        order: 90
+        plugins:
+          - name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - name: '@deepseek-ai/dsh-tool-fs'
+          - name: '@deepseek-ai/dsh-tool-web'
+          - name: '@deepseek-ai/dsh-tool-jobs'
+
+    - id: super110-core
+      name: '@super110/core'
+      config:
+        stateDir: ''
+        maxWorkers: 3
+        heartbeatTimeoutMs: 60000
+        workerTurnTimeoutMs: 600000
+        backgroundJobLimitMs: 1800000
+        superTurnTimeoutMs: 900000
+        maxToolRounds: 20
+        longDocMinChars: 200
+        md2imgMaxMarkdownChars: 8000
+        replyMaxChars: 60
+        maxOutputTokens: 32768
+        llmProvider: super110-gateway
+        llmModel: GLM5.2N
+        workerAgentPreset: super110-worker
+        superReasoningEffort: 'off'
+        workerReasoningEffort: 'high'
+        owners: []
+        allowGroups: []
+        allowPrivate: []

@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The base's cross-package `paths` map exists for vitest's module-singleton
+    // resolution (source-to-source). `tsc -b` must resolve siblings through the
+    // normal node_modules / project-reference route (their built `lib/*.d.ts`),
+    // or this composite project would pull another package's `src/*.ts` into its
+    // own program and violate `rootDir`.
+    "paths": {},
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"]
+}

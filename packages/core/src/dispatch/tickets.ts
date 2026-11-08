@@ -1,0 +1,156 @@
+/**
+ * The ticket board: the only place a ticket's state changes.
+ *
+ * Every mutation goes through {@link TicketBoard.update}, which increments
+ * `revision` under a compare-and-set check. That is not ceremony — a watchdog,
+ * a worker report and a person's message can all arrive for the same ticket in
+ * the same tick, and silently losing one of them is how a working system turns
+ * into a lying one.
+ *
+ * @module @super110/core/dispatch/tickets
+ */
+
+import type { NewTicket, Report, ThreadRef, Ticket } from '../domain/model.ts'
+import { threadKey } from '../domain/model.ts'
+
+export interface TicketFilter {
+  readonly status?: Ticket['status']
+  /** Only tickets following this thread. */
+  readonly thread?: ThreadRef
+}
+
+/** Called after every committed mutation, so durability cannot drift. */
+export type TicketChanged = (ticket: Ticket) => void
+
+export class TicketBoard {
+  private readonly tickets = new Map<string, Ticket>()
+  private sequence = 0
+
+  /**
+   * @param onChanged - invoked once per committed mutation. Persistence hangs
+   *   here rather than at each call site: a mutation that nobody remembered to
+   *   save is the classic way a durable board silently diverges.
+   */
+  constructor(private readonly onChanged?: TicketChanged) {}
+
+  /** Monotonic id source; the prefix keeps ids readable in a log. */
+  nextId(): string {
+    this.sequence += 1
+    return `tk-${this.sequence}`
+  }
+
+  /**
+   * Record a new ticket.
+   *
+   * @param input - the ticket minus the fields the board assigns.
+   * @param now - clock injection point, so tests are not time-dependent.
+   */
+  create(input: NewTicket, now = Date.now()): Ticket {
+    if (this.tickets.has(input.id)) throw new Error(`super110: ticket "${input.id}" already exists`)
+    const ticket: Ticket = {
+      ...input,
+      reports: input.reports ?? [],
+      revision: 1,
+      heartbeatAt: input.heartbeatAt ?? now,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.tickets.set(ticket.id, ticket)
+    this.onChanged?.(ticket)
+    return ticket
+  }
+
+  get(id: string): Ticket | undefined {
+    return this.tickets.get(id)
+  }
+
+  list(filter: TicketFilter = {}): Ticket[] {
+    const key = filter.thread === undefined ? undefined : threadKey(filter.thread)
+    return [...this.tickets.values()]
+      .filter((ticket) => (filter.status === undefined ? true : ticket.status === filter.status))
+      .filter((ticket) =>
+        key === undefined ? true : ticket.threads.some((entry) => entry.key === key),
+      )
+      .sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  /** Ids of open tickets following a thread, which is what fans a message out. */
+  followers(thread: ThreadRef): string[] {
+    const key = threadKey(thread)
+    return [...this.tickets.values()]
+      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) => entry.key === key))
+      .map((ticket) => ticket.id)
+  }
+
+  /**
+   * Apply one mutation.
+   *
+   * @param id - ticket id.
+   * @param mutate - pure-ish transformer; it must not mutate the input.
+   * @param expectedRevision - when given, the update is rejected unless the live
+   *   revision still matches, which is how a stale writer is caught.
+   * @param now - clock injection point.
+   * @returns the new ticket.
+   */
+  update(id: string, mutate: (ticket: Ticket) => Ticket, expectedRevision?: number, now = Date.now()): Ticket {
+    const current = this.tickets.get(id)
+    if (!current) throw new Error(`super110: ticket "${id}" does not exist`)
+    if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+      throw new Error(
+        `super110: ticket "${id}" moved from revision ${expectedRevision} to ${current.revision}`,
+      )
+    }
+    const next: Ticket = { ...mutate(current), revision: current.revision + 1, updatedAt: now }
+    this.tickets.set(id, next)
+    this.onChanged?.(next)
+    return next
+  }
+
+  /** Append one worker report. */
+  report(id: string, report: Report, now = Date.now()): Ticket {
+    return this.update(
+      id,
+      (ticket) => ({ ...ticket, reports: [...ticket.reports, report], heartbeatAt: report.at }),
+      undefined,
+      now,
+    )
+  }
+
+  /** Mark liveness without changing anything else. */
+  touch(id: string, now = Date.now()): Ticket {
+    return this.update(id, (ticket) => ({ ...ticket, heartbeatAt: now }), undefined, now)
+  }
+
+  /** End a ticket. Ending twice is a no-op rather than an error. */
+  end(id: string, by: 'person' | 'worker' | 'watchdog', reason: string, now = Date.now()): Ticket {
+    const current = this.tickets.get(id)
+    if (!current) throw new Error(`super110: ticket "${id}" does not exist`)
+    if (current.status === 'ended') return current
+    return this.update(
+      id,
+      (ticket) => ({ ...ticket, status: 'ended', ended: { at: now, by, reason } }),
+      undefined,
+      now,
+    )
+  }
+
+  /**
+   * Restore a board from storage without bumping sequence past what was stored.
+   *
+   * Deliberately silent on {@link TicketChanged}: replaying restored tickets
+   * back into the medium would rewrite every record on every boot.
+   */
+  hydrate(tickets: readonly Ticket[]): void {
+    this.tickets.clear()
+    for (const ticket of tickets) {
+      this.tickets.set(ticket.id, ticket)
+      const numeric = Number(ticket.id.replace(/^tk-/, ''))
+      if (Number.isFinite(numeric) && numeric > this.sequence) this.sequence = numeric
+    }
+  }
+
+  /** Everything, for persistence. */
+  snapshot(): Ticket[] {
+    return [...this.tickets.values()]
+  }
+}

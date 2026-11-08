@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest'
+import type { NewTicket } from '../src/domain/model.ts'
+import { TicketBoard } from '../src/dispatch/tickets.ts'
+import { Watchdog } from '../src/watchdog/watchdog.ts'
+
+const T0 = 1_700_000_000_000
+const policy = { heartbeatTimeoutMs: 60_000, workerTurnTimeoutMs: 600_000, superTurnTimeoutMs: 900_000 }
+
+function draft(overrides: Partial<NewTicket> = {}): NewTicket {
+  return {
+    id: 'tk-1',
+    goal: '找到根因',
+    status: 'open',
+    priority: 'normal',
+    budget: { maxTurns: 30, wallMs: 3_600_000 },
+    threads: [],
+    originTriggerId: 'super110/tool',
+    ...overrides,
+  }
+}
+
+function harness(options: { superRunning?: boolean; superStartedAt?: number } = {}) {
+  const board = new TicketBoard()
+  const interrupts: string[] = []
+  const cancelled: string[] = []
+  let clock = T0
+  const watchdog = new Watchdog(
+    {
+      board,
+      spawner: {
+        interrupt: (sessionId) => {
+          interrupts.push(sessionId)
+        },
+      },
+      superRunning: () => options.superRunning ?? false,
+      superTurnStartedAt: () => options.superStartedAt,
+      cancelSuper: (reason) => {
+        cancelled.push(reason)
+      },
+      now: () => clock,
+    },
+    policy,
+  )
+  return {
+    board,
+    watchdog,
+    interrupts,
+    cancelled,
+    advance(ms: number) {
+      clock += ms
+    },
+    at: () => clock,
+  }
+}
+
+describe('Watchdog heartbeat', () => {
+  it('interrupts a running worker that stopped reporting, without failing the ticket', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.update(
+      'tk-1',
+      (t) => ({ ...t, assignment: { status: 'running', startedAt: T0, slot: true }, workerSessionId: 'w-1' }),
+      undefined,
+      T0,
+    )
+    h.advance(61_000)
+    const actions = h.watchdog.sweep()
+    expect(actions[0]?.kind).toBe('interrupt-worker')
+    expect(h.interrupts).toEqual(['w-1'])
+    // The ticket stays open: a wedged turn is often recoverable.
+    expect(h.board.get('tk-1')?.status).toBe('open')
+    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('progress')
+  })
+
+  it('leaves a healthy running worker alone', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.update(
+      'tk-1',
+      (t) => ({ ...t, assignment: { status: 'running', startedAt: T0, slot: true }, workerSessionId: 'w-1' }),
+      undefined,
+      T0,
+    )
+    h.advance(30_000)
+    expect(h.watchdog.sweep()).toEqual([])
+    expect(h.interrupts).toEqual([])
+  })
+
+  it('ignores a queued ticket, which by definition has no heartbeat to miss', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.update('tk-1', (t) => ({ ...t, assignment: { status: 'queued', slot: false } }), undefined, T0)
+    h.advance(120_000)
+    expect(h.watchdog.sweep()).toEqual([])
+  })
+})
+
+describe('Watchdog turn limit', () => {
+  it('fails a worker turn that ran past the wall clock, and releases its assignment', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.update(
+      'tk-1',
+      (t) => ({ ...t, assignment: { status: 'running', startedAt: T0, slot: true }, workerSessionId: 'w-1' }),
+      undefined,
+      T0,
+    )
+    // Heartbeat stays fresh so only the turn limit trips.
+    for (let i = 0; i < 11; i++) {
+      h.advance(60_000)
+      h.board.touch('tk-1', h.at())
+      const actions = h.watchdog.sweep()
+      if (actions.length > 0) {
+        expect(actions[0]?.kind).toBe('fail-ticket')
+        break
+      }
+    }
+    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('failed')
+    expect(h.board.get('tk-1')?.assignment?.status).toBe('ended')
+  })
+})
+
+describe('Watchdog budget', () => {
+  it('demotes a ticket that produced something to person/review', () => {
+    const h = harness()
+    h.board.create(draft({ budget: { maxTurns: 30, wallMs: 1000 } }), T0)
+    h.board.report('tk-1', { kind: 'progress', text: '看到一个线索', at: T0 }, T0)
+    h.advance(2000)
+    const actions = h.watchdog.sweep()
+    expect(actions[0]).toMatchObject({ kind: 'demote', to: 'review' })
+    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('ready')
+  })
+
+  it('drops a ticket that produced nothing', () => {
+    const h = harness()
+    h.board.create(draft({ budget: { maxTurns: 30, wallMs: 1000 } }), T0)
+    h.advance(2000)
+    expect(h.watchdog.sweep()[0]).toMatchObject({ kind: 'demote', to: 'dropped' })
+    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('dropped')
+  })
+
+  it('demotes on a passed deadline even when the time budget is generous', () => {
+    const h = harness()
+    h.board.create(draft({ deadline: T0 + 500 }), T0)
+    h.advance(600)
+    expect(h.watchdog.sweep()[0]).toMatchObject({ kind: 'demote', reason: 'deadline passed' })
+  })
+
+  it('demotes when the report count reaches the turn budget', () => {
+    const h = harness()
+    h.board.create(draft({ budget: { maxTurns: 2, wallMs: 3_600_000 } }), T0)
+    h.board.report('tk-1', { kind: 'progress', text: '一', at: T0 }, T0)
+    h.board.report('tk-1', { kind: 'progress', text: '二', at: T0 }, T0)
+    expect(h.watchdog.sweep()[0]).toMatchObject({ kind: 'demote', reason: 'turn budget exhausted' })
+  })
+})
+
+describe('Watchdog super session', () => {
+  it('cancels a Super turn that has run too long', () => {
+    const h = harness({ superRunning: true, superStartedAt: T0 })
+    h.advance(900_001)
+    const actions = h.watchdog.sweep()
+    expect(actions.some((a) => a.kind === 'cancel-super')).toBe(true)
+    expect(h.cancelled).toHaveLength(1)
+  })
+
+  it('leaves an idle session alone and does not cancel a short turn', () => {
+    const idle = harness({ superRunning: false, superStartedAt: T0 })
+    idle.advance(1_000_000)
+    expect(idle.watchdog.sweep().filter((a) => a.kind === 'cancel-super')).toEqual([])
+
+    const quick = harness({ superRunning: true, superStartedAt: T0 })
+    quick.advance(1000)
+    expect(quick.watchdog.sweep().filter((a) => a.kind === 'cancel-super')).toEqual([])
+  })
+
+  it('never cancels a session whose turn start is unknown', () => {
+    const h = harness({ superRunning: true, superStartedAt: undefined })
+    h.advance(10_000_000)
+    expect(h.watchdog.sweep().filter((a) => a.kind === 'cancel-super')).toEqual([])
+  })
+})
+
+describe('Watchdog stability', () => {
+  it('does nothing at all when there is nothing to watch', () => {
+    expect(harness().watchdog.sweep()).toEqual([])
+  })
+
+  it('does not touch an ended ticket', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.end('tk-1', 'person', 'done', T0)
+    h.advance(10_000_000)
+    expect(h.watchdog.sweep()).toEqual([])
+  })
+})

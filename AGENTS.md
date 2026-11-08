@@ -1,0 +1,39 @@
+# AGENTS.md
+
+面向在本仓库里工作的 agent 的开发约定。人类的说明见 [README.md](README.md)。
+
+## 硬约束
+
+1. **零源码 patch**：不修改 DeepSeek Harness checkout 里的任何文件。所有扩展都发生在 `ctx.*` 注册与拦截缝上。
+2. **四件套齐全**：`typecheck` / `test` / `build` / `check` 必须能跑，PR 前 `pnpm check` 必须绿。
+3. **不导出 default**：插件导出 `name` / `inject` / `Config` / `apply`。
+4. **配置用 Schemastery schema**，默认值放在 schema 里；任何两次部署可能不同的值都必须是配置字段。
+5. **DSH 包只在 `peerDependencies` + `devDependencies` 成对出现**，加 `peerDependenciesMeta.optional: true`。不要写进 `dependencies`。
+6. **版本必须钉到运行时版本**：`@deepseek-ai/*` 发布时把新版放在 `next` dist-tag，`latest` 仍指向旧线（如 `dsh-tools` 的 latest 是 `0.0.1-rc.1`，而运行时是 `0.2.2-rc.1`）。裸写包名或用 `latest` 会装到不兼容版本，dsh 的版本门禁会直接拒绝加载。写 `^0.2.2-rc.1`（pin 到 `dsh --version` 的结果），并在 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 里给刚发布的版本开豁免。
+
+7. **本地 dev 实例必须用独立的 `DSH_HOME`**（本仓用 `.dsh-dev/`，已 gitignore）。绝不把 Super-110 的 profile、state directory、credentials 或 server 端口塞进操作员自己的 `~/.dsh`：那会和他的日常 DSH 抢 credentials、抢端口、抢 state 目录，而且他删掉自己的 profile 时不会知道里面混了别人的东西。
+
+## 每个包的骨架
+
+```
+packages/<name>/
+├── package.json        # type:module + exports + files + dsh.bundle.patch + peers
+├── tsconfig.json       # extends ../../tsconfig.base.json
+├── cordis.patch.yml    # - insert: [ {id, name, config} ]
+├── src/index.ts        # name / inject / Config / apply
+└── tests/*.spec.ts
+```
+
+`packages/bundle` 是例外：它只有 `package.json` 与 `cordis.patch.yml`，不含编译产物，通过 `workspace:^` 依赖其余包。
+
+## 测试约定
+
+- 与代码同目录的 `tests/`，文件名 `*.spec.ts`。
+- 只 mock 非确定边界（LLM、网络、时钟）。其余用真实实现。
+- 断言「世界」而不是「自报」：要验证副作用就去读文件/查事件，而不是相信返回值里的一句话。
+
+## 命名
+
+- 包：`@super110/<leaf>`。
+- patch 行的 `id`：`super110-<leaf>`。
+- 面向模型的工具：`super110_*`（Super 侧）与各工具包自己的名字（worker 侧）。

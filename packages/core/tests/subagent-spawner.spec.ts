@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { SubagentSpawner } from '../src/dispatch/subagent-spawner.ts'
+import type { WorkerJob } from '../src/dispatch/spawner.ts'
+
+interface ActivationSpec {
+  provider?: string
+  label?: string
+  delivery?: string
+  signal?: AbortSignal
+  request?: { cwd?: string; agentPreset?: string; prompt?: unknown }
+}
+
+function makeSpawner(options: { stateDir: string; parent?: boolean }) {
+  const captured: ActivationSpec[] = []
+  const ctx = {
+    subagents: {
+      startActivation: async (spec: ActivationSpec) => {
+        captured.push(spec)
+        return {
+          childId: 'worker-1',
+          result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] }),
+          dispose: async () => {},
+        }
+      },
+    },
+  } as unknown as Context
+
+  const instance = new SubagentSpawner({
+    ctx,
+    parent: () => (options.parent === false ? undefined : ({ id: 'super' } as never)),
+    agentPreset: 'super110-worker',
+    cwdFor: (ticketId) => join(options.stateDir, 'work', ticketId),
+  })
+  return { instance, captured }
+}
+
+function job(overrides: Partial<WorkerJob> = {}): WorkerJob {
+  return {
+    ticketId: 'tk-1',
+    goal: '查清楚白屏原因',
+    task: '自包含的任务书',
+    signal: new AbortController().signal,
+    ...overrides,
+  }
+}
+
+describe('SubagentSpawner', () => {
+  it('creates the worker cwd before announcing the activation', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir })
+      const expected = join(stateDir, 'work', 'tk-1')
+      // The bug this covers: the first dispatch of a deployment failed with
+      // ENOENT on the work directory because nothing created it.
+      await h.instance.spawn(job())
+      expect(statSync(expected).isDirectory()).toBe(true)
+      expect(h.captured[0]?.request?.cwd).toBe(expected)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('spawns with an independent preset and the ticket signal', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir })
+      const controller = new AbortController()
+      await h.instance.spawn(job({ signal: controller.signal }))
+      const spec = h.captured[0]
+      expect(spec?.provider).toBe('spawn')
+      expect(spec?.request?.agentPreset).toBe('super110-worker')
+      // caller keeps the outcome on the ticket instead of the Super inbox.
+      expect(spec?.delivery).toBe('caller')
+      expect(spec?.signal).toBe(controller.signal)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses to spawn without a resident session, instead of a phantom worker', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir, parent: false })
+      await expect(h.instance.spawn(job())).rejects.toThrow('resident session is not open')
+      expect(h.captured).toHaveLength(0)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('flattens the settled output into the text a person will read', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir })
+      const handle = await h.instance.spawn(job())
+      const result = await handle.result
+      expect(result.stopReason).toBe('completed')
+      expect(result.output).toBe('done')
+      expect(handle.sessionId).toBe('worker-1')
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+})

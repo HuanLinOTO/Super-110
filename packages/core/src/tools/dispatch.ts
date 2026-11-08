@@ -1,0 +1,134 @@
+/**
+ * The dispatch tools: what Super may do to a ticket after creating it.
+ *
+ * `super110_dispatch` deliberately returns as soon as the ticket exists. The
+ * whole point of this architecture is that the session answering people is never
+ * blocked by work, so no tool here waits for a worker to finish.
+ *
+ * @module @super110/core/tools/dispatch
+ */
+
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { Ticket } from '../domain/model.ts'
+import type { Dispatcher } from '../dispatch/dispatcher.ts'
+import type { TicketBoard } from '../dispatch/tickets.ts'
+import type { ThreadRef } from '../domain/model.ts'
+
+export interface DispatchToolOptions {
+  readonly dispatcher: Dispatcher
+  readonly board: TicketBoard
+  readonly currentThread: () => ThreadRef | undefined
+  readonly stageOf: (ticketId: string) => string | undefined
+}
+
+/** One-line summary a person could read. */
+function summarize(ticket: Ticket, stage: string | undefined): Record<string, unknown> {
+  const latest = ticket.reports.at(-1)
+  return {
+    ticket_id: ticket.id,
+    goal: ticket.goal,
+    status: ticket.status,
+    stage: stage ?? null,
+    priority: ticket.priority,
+    reports: ticket.reports.length,
+    latest_report: latest === undefined ? null : { kind: latest.kind, text: latest.text },
+    worker_session: ticket.workerSessionId ?? null,
+  }
+}
+
+export function dispatchTool(options: DispatchToolOptions) {
+  return defineTool({
+    name: 'super110_dispatch',
+    description:
+      '把一件需要动手的活派给下属代理去做，立刻返回票据号，不要在这里等结果。什么时候用：任务复杂、需要多轮工具交互（查资料、跨来源核对、跑命令、批量处理）时派出去，你自己继续接话；一句话就能答的闲聊不要派。派活后可以用 super110_status 看进度、super110_cancel 叫停。',
+    parameters: {
+      goal: { type: 'string', required: true, description: '这件事做完时世界应该是什么样子：一个可交付的终态，不是步骤清单。' },
+      context: { type: 'string', description: '可选的补充背景：已知信息、约束、期望的报告格式。下属看不到你们的对话。' },
+      priority: {
+        type: 'string',
+        enum: ['urgent', 'normal', 'low'],
+        description: '可选。默认 normal；用户明确催办用 urgent，可做可不做用 low。',
+      },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const thread = options.currentThread()
+      if (!thread) {
+        return { ok: false, reason: 'no-thread', message: '没有可关联的会话：先有用户消息才能派活。' }
+      }
+      const goal = args.goal.trim()
+      if (goal === '') return { ok: false, reason: 'empty-goal', message: 'goal 不能为空。' }
+      const context = args.context?.trim() ?? ''
+      const result = await options.dispatcher.dispatch({
+        goal,
+        threads: [{ key: `${thread.source}/${thread.instance}/${thread.channel}:${thread.channelId}`, thread }],
+        originTriggerId: 'super110/tool',
+        fromPerson: true,
+        ...(args.priority === undefined ? {} : { priority: args.priority }),
+        trigger: { text: context === '' ? goal : context, sender: '用户' },
+      })
+      return {
+        ok: true,
+        ticket_id: result.ticket.id,
+        stage: options.stageOf(result.ticket.id) ?? null,
+        started: result.ok,
+        ...(result.ok ? {} : { note: '没有空闲槽位，已排队；有人说话时会优先处理。' }),
+      } as unknown as JsonValue
+    },
+  })
+}
+
+export function statusTool(options: DispatchToolOptions) {
+  return defineTool({
+    name: 'super110_status',
+    description:
+      '查看票据进度。不传 ticket_id 时列出所有未结束的票据。派活之后想跟用户说进展、或者想确认某件事做完没有，用它。',
+    parameters: {
+      ticket_id: { type: 'string', description: '可选。票据号（super110_dispatch 返回的那个）。' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const id = args.ticket_id?.trim()
+      if (id === undefined || id === '') {
+        const open = options.board.list({ status: 'open' })
+        return {
+          tickets: open.map((ticket) => summarize(ticket, options.stageOf(ticket.id))),
+          count: open.length,
+        } as unknown as JsonValue
+      }
+      const ticket = options.board.get(id)
+      if (!ticket) return { ok: false, reason: 'not-found', message: `没有票据 ${id}。` }
+      return summarize(ticket, options.stageOf(id)) as unknown as JsonValue
+    },
+  })
+}
+
+export function cancelTool(options: DispatchToolOptions) {
+  return defineTool({
+    name: 'super110_cancel',
+    description:
+      '叫停一张票据，它下面的下属代理会立刻停下。用户说「别查了」「停」的时候用它，或者你发现这件事根本不用做时用。',
+    parameters: {
+      ticket_id: { type: 'string', required: true, description: '要叫停的票据号。' },
+      reason: { type: 'string', description: '为什么停，一句话。会记录下来。' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const id = args.ticket_id.trim()
+      if (id === '') return { ok: false, reason: 'empty-id', message: 'ticket_id 不能为空。' }
+      const reason = (args.reason ?? '').trim()
+      const ticket = await options.dispatcher.cancel(id, reason === '' ? 'called off by request' : reason)
+      return { ok: true, ticket_id: ticket.id, status: ticket.status, ended_by: ticket.ended?.by ?? null } as unknown as JsonValue
+    },
+  })
+}

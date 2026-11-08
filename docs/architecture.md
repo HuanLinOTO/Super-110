@@ -1,0 +1,150 @@
+# 架构
+
+## 一句话
+
+一个常驻的 **Super 会话**接所有人的话，把需要动手的活派给隔离的 **worker**，自己从不干活。
+
+## 为什么切成两条命
+
+单个 ReAct 循环撑不住「连续 / 高效 / 主动 / 持久」这四条。要同时满足它们，**及时回话的人**和**长任务执行的活**必须是两个 agent，各有自己的 turn。这不是性能优化，是能力边界：
+
+- 用户插话时，Super 的 turn 会被取消（queued 输入保留），它立刻回话；
+- 同一条消息不会取消 worker —— 派活时给 worker 的 cancel 信号是**该票据自己的 AbortController**，永远不是工具调用的 `exec.signal`。
+
+## 四个概念
+
+| 概念 | 是什么 | 关键约束 |
+|---|---|---|
+| `Trigger` | 一条归一化入站事件 | `id` 是幂等键：同一条平台消息投两次只算一次 |
+| `ThreadRef` | 会话地址，**带源身份** | `threadKey` = `source/instance/channel:id`；同一个数字 id 在群和私聊里是两回事 |
+| `Ticket` | 一张票：目标 + 状态 + 预算 + 订阅的会话 | 每次改动 `revision` +1，compare-and-set 防丢写 |
+| `Report` | worker 对票据的一次交代 | `progress/ready/blocked/failed/dropped`；「在等人」只能来自结构化字段，不从文本猜 |
+
+其余一概复用 DSH：待答问题是 `ctx.userQuestions`，后台工作是 `ctx.jobs`，长文本落盘是 `ctx.spillStore`，检索是 `ctx.sessionQuery`，压缩是 `ctx.compaction`。
+
+## 入站的一次完整路径
+
+```
+平台事件
+  ↓ source-onebot（归一化：CQ 码 → 文本 + 附件 + addressed + origin）
+  ↓ Orchestrator.ingest
+      ├─ origin === 'bot'                  → 丢（防自激）
+      ├─ 已见过的 trigger id                → 丢（重连重放）
+      ├─ 会话不在 allowGroups/allowPrivate  → 丢（不替没请它的群干活）
+      ├─ 该会话有 open 票据                 → 扇出给那个 worker（不过 gate）
+      └─ 其余
+           ├─ 没 @ 也没引用机器人            → 丢（ambient）
+           └─ Super 正在跑？
+                ├─ 是 → cancel({kind:'user'}, {keepInbox:true}) → followup
+                └─ 否 → followup
+```
+
+Follow-up 自带上下文：`<msg source=… channel_id=… sender="昵称(uid)" …>文本</msg>`。Super 共享一个会话，**这条标签是它唯一能分辨「谁在哪个群说的」的东西**。
+
+## 出站的一次完整路径
+
+```
+Super 调 super110_reply
+  ↓ ReplyOrchestrator.inspect
+      ├─ 空 → 拒
+      ├─ 超 longDocMinChars 且没附件 → 拒，要求先 md2img
+      ├─ 超 replyMaxChars → 拒
+      └─ 含换行 → 拒
+  ↓ SourceRouter.deliver（按 thread 的源身份找 Source）
+  ↓ Source.deliver（节流 + 记录自己发的 message_id）
+```
+
+模型自己输出的正文**不发**。没有「过程卡片」（合并转发节点）：长内容走 `md2img` 出图。
+
+## 派活与结算
+
+```
+super110_dispatch
+  TicketBoard.create（revision 1）
+  WorkerPool.acquire（容量 + 1 个保留给人 + priority）
+  ├─ 没槽 → assignment = queued，入队
+  └─ 有槽 → Dispatcher.launch
+        AbortController（票据自己的）
+        ctx.subagents.startActivation({ provider:'spawn', agentPreset:'super110-worker', delivery:'caller' })
+        ↓ worker 结束
+        outcomeOf(stopReason)：只有 completed 算 ready
+        TicketBoard.report + assignment = ended
+        WorkerPool.release → 顺位启动下一张
+```
+
+**为什么必须 `provider:'spawn'`**：它是唯一接受独立 `agentPreset` 的后端。`fork` 会继承父的组装，worker 就得到和 Super 一样的工具集 —— 正好反了。worker preset 里有 bash/fs/web/jobs，**没有任何发送工具**。
+
+## 调度
+
+- `maxWorkers` 个普通槽；
+- **额外 1 个保留槽**只给「人推进已有票据」的唤醒 —— 新活永远抢不走它；
+- `urgent` 可以抢占一个 `low`（`interrupt` + 释放槽，session 保留）；
+- 超 `budget.wallMs` / `maxTurns` / `deadline` → 降级成 `person/review`（有产出）或 `dropped`（没产出）。
+
+## 状态是派生的
+
+`stage` 不落库，由 `deriveStage(facts)` 现算，表驱动、自上而下第一个匹配行胜：
+
+`person/answer → person/review → person/blocked|failed → working/queued → idle → working`
+
+存 stage 就等于有两份真相，重启还能复活一份过期的。
+
+## Watchdog
+
+独立时钟（默认 5s），不在任何 agent turn 里跑 —— 能被它修的东西阻塞的回路不叫控制回路。
+
+| 检查 | 动作 |
+|---|---|
+| 运行中但心跳停 | `interrupt` worker，记 progress（不 fail，可能还活着） |
+| 单个 worker turn 超墙钟 | 记 failed + 释放槽 |
+| 超预算/截止 | 降级到 person/review 或 dropped |
+| Super turn 超时 | `cancel({kind:'hook'}, {keepInbox:true})` |
+
+## 上下文
+
+一个会话承载所有群，所以：
+
+- **每轮注入**（`systemPrompt.context`，函数形式，每请求重算）：在跑的票据摘要 + 阶段 + 最近一句回报，外加**卡在等人回答**的票据（来源是 `report.questioned` 这个结构化字段，不从散文里猜）；
+- **等下属**用 `super110_wait`：阻塞到票据出结果或超时（默认 30 s，上限 600 s），受 `exec.signal` 约束，超时也返回最新状态而不是挂死。计划原本想复用 `job_output(wait)`，但瘦部署里没有 jobs 工具，只能自己拥有这个等待；
+- **召回**用现成的 `dsh-tool-session-query`（`session_search` / `session_event_search` / `session_trace` / `session_event_trace` / `session_event_read`，背后是 `dsh-session-query-sqlite` 的 FTS5）；
+- 长历史交给 `dsh-compaction-basic`，大块输出交给 `dsh-output-retention`；
+- 不新建记忆系统：没有自建向量库，也没有自建压缩器。
+
+## 能力边界不是提示词
+
+Super 与 worker 的工具面是**两套组装**，不是两段提示：
+
+- worker 走 `provider:'spawn'` + `agentPreset:'super110-worker'`；
+- Super 在 `setup` 里对全局工具逐名 `ctx.tools.restrict({ deny })`：bash / pwsh / write / edit / subagent / present / todo / cordis / schedule / browser 等；读形状的工具（read / glob / grep / web / job_output）以及 md2img、generate_image 保留。
+
+三个约束决定了写法：`restrict` 只在 agent scope 内合法（全局调用会遮蔽所有 agent，包括 worker）；未知工具名会抛；`apply` 里任何未捕获异常都会让插件整个不激活。于是逐名 try/catch，并且只在「名字确实存在却被拒」时告警。
+
+启动时打一行 `tools available in this deployment: …`。瘦 profile（新建 `DSH_HOME`、没有默认 agent preset）里可能一个干活工具都没有——那是**有意的空真**，不是边界失效。
+
+## 持久化与恢复
+
+两个域：`super110_ticket`（per-record）与 `super110_group`（global 覆盖）。票据的每次变更经 `TicketBoard` 的 mutation hook 排队落盘，写链串行；写失败只告警，因为内存里的板子仍是被执行的那份真相。`storageDomain` 不存在时退化为纯内存，启动时告警一次。
+
+恢复不是「resume worker」：worker 是 subagent activation，活不过进程。启动时 `recover()` 读回 open 票据，用票据里保存的**原任务文本**重新派发（`Dispatcher.retry`），并记一条 progress 说明为什么重来。
+
+## 面板
+
+`@super110/panel` 是独立包，占 `/super110` 前缀：
+
+| 路由 | 用途 |
+|---|---|
+| `GET /` | 自包含单页：票据（等人 / 进行中 / 已结束）、群策略、出站预览。无框架、无 CDN、无外链 |
+| `GET /api/tickets` | 同一份数据的 JSON |
+| `GET /api/groups` · `PUT /api/groups` | 监听名单与管理员限定群 |
+| `POST /api/tickets/:id/cancel` · `/retry` | 人接管一张票 |
+| `POST /api/preview` | 出站预览：按 `replyMaxChars` / `longDocMinChars` 判断这句话会被怎么处理 |
+| `GET /api/events` | SSE，首帧立即、之后 2s 一次，**内容没变就不重发** |
+
+写操作全部先校验再落地：非法 JSON 400、超大 body 413、未知字段 400、跨站 `Origin` 403。
+
+**浏览器半包**在 `src/client/`，由 `tsdown` 打成 `lib/client.js`（CJS + `window.__ModuleLoader__.load({ id, factory })` 封装，React 与 `@deepseek-ai/dsh-client-*` 全部 external）。它注册两个插槽，同一个 id 串起来：
+
+- `sidebar.panellist`：左侧栏的图标入口（`order: 30`）；
+- `main`：点开后在主区域渲染的页面，数据直接同源 `fetch` / `EventSource` 打到上面那张 API 表——一份 API，两个视图，不是两份实现。
+
+为什么需要单独的打包器：`tsc -b` 的产物是「一源一文件 ESM」，而 DSH 的 client-modules 每个包只服务**一个**打包后的文件。所以 `src/client` 被排除在 `tsconfig.json` 之外（否则 `tsc` 会在 `lib/client/` 旁边再吐一份 loader 读不了的 ESM），改由 `tsdown.config.ts` 编，类型检查单独跑 `tsc -p packages/panel/tsconfig.client.json`。

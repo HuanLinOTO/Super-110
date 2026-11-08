@@ -1,0 +1,14 @@
+# The @super110/tool-md2img bundle patch.
+#
+# Mounted on the router side only. It is the one long-content outbound form; a
+# worker produces markdown, Super decides what a person sees.
+
+- insert:
+    - id: super110-md2img
+      name: '@super110/tool-md2img'
+      config:
+        width: 720
+        scale: 2
+        maxMarkdownChars: 8000
+        timeoutMs: 60000
+        outputDir: ''

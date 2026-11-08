@@ -1,0 +1,354 @@
+import { describe, expect, it } from 'vitest'
+import { createPanel, normalizeBase, restOf, type Panel } from '../src/routes.ts'
+import { FakeService, call, ticket } from './fake-panel.ts'
+
+const BASE = '/super110'
+
+function panelOf(service: FakeService): Panel {
+  return createPanel({ service, base: BASE, endedLimit: 20, sseIntervalMs: 2000 })
+}
+
+describe('route table', () => {
+  it('serves the page at the prefix and nothing but JSON elsewhere', async () => {
+    const panel = panelOf(new FakeService())
+    const { response } = await call((req, res) => panel.handler(req, res), { url: BASE })
+    expect(response.status).toBe(200)
+    expect(response.headers['Content-Type']).toContain('text/html')
+    expect(response.body).toContain('票据')
+    expect(response.body).toContain('群策略')
+    expect(response.body).toContain('出站预览')
+  })
+
+  it('answers 404 for a path it does not own, without leaking the page', async () => {
+    const panel = panelOf(new FakeService())
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/nope' })
+    expect(response.status).toBe(404)
+    expect(json).toEqual({ error: 'not found' })
+  })
+
+  it('refuses a write method on a read route instead of pretending it worked', async () => {
+    const panel = panelOf(new FakeService())
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets',
+      method: 'POST',
+    })
+    expect(response.status).toBe(405)
+    expect(response.headers['Allow']).toBe('GET')
+    expect(json).toEqual({ error: 'method not allowed' })
+  })
+})
+
+describe('GET /api/tickets', () => {
+  it('splits waiting, running and finished tickets into the three lanes', async () => {
+    const service = new FakeService()
+      .add(ticket({ id: 'tk-wait', goal: '等人回答' }))
+      .add(ticket({ id: 'tk-run', goal: '在跑' }))
+      .add(ticket({ id: 'tk-done', status: 'ended', ended: { at: 2, by: 'person', reason: '不要了' } }))
+    service.stages.set('tk-wait', 'person/answer')
+    const panel = panelOf(service)
+
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
+    const sections = json as Record<string, { id: string }[]>
+    expect(sections['waiting']?.map((row) => row.id)).toEqual(['tk-wait'])
+    expect(sections['working']?.map((row) => row.id)).toEqual(['tk-run'])
+    expect(sections['ended']?.map((row) => row.id)).toEqual(['tk-done'])
+  })
+
+  it('believes the live stage over the stored one, because that is the question a person asks', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1', stage: 'working' }))
+    service.stages.set('tk-1', 'person/review')
+    const panel = panelOf(service)
+
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
+    const sections = json as Record<string, { id: string; stage: string }[]>
+    expect(sections['waiting']?.map((row) => row.id)).toEqual(['tk-1'])
+    expect(sections['waiting']?.[0]?.stage).toBe('person/review')
+    expect(sections['working']).toEqual([])
+  })
+
+  it('keeps only the newest finished tickets the operator asked to see', async () => {
+    const service = new FakeService()
+    for (const [index, id] of ['a', 'b', 'c'].entries()) {
+      service.add(ticket({ id, status: 'ended', ended: { at: index, by: 'person', reason: 'x' } }))
+    }
+    const panel = createPanel({ service, base: BASE, endedLimit: 2, sseIntervalMs: 2000 })
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
+    expect((json as Record<string, { id: string }[]>)['ended']?.map((row) => row.id)).toEqual(['c', 'b'])
+  })
+
+  it('carries the heartbeat and the last worker line, which is all a board needs', async () => {
+    const service = new FakeService().add(
+      ticket({
+        id: 'tk-1',
+        heartbeatAt: 1_700_000_123_000,
+        latestReport: { kind: 'progress', text: '读完了仓库', at: 1_700_000_100_000 },
+      }),
+    )
+    const panel = panelOf(service)
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
+    const working = (json as Record<string, Record<string, unknown>[]>)['working'] ?? []
+    expect(working[0]).toMatchObject({
+      id: 'tk-1',
+      heartbeatAt: 1_700_000_123_000,
+      latestReport: { kind: 'progress', text: '读完了仓库' },
+    })
+  })
+})
+
+describe('group policy', () => {
+  it('reads the policy and keeps owners out of the patch surface', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/groups' })
+    expect(json).toEqual({
+      allowGroups: ['1001'],
+      adminOnlyGroups: ['2002'],
+      allowPrivate: ['3003'],
+      owners: ['4004'],
+    })
+  })
+
+  it('writes a patch through and answers with the state it produced', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/groups',
+      method: 'PUT',
+      body: { allowGroups: [' 5005 ', '5005'] },
+    })
+    expect(response.status).toBe(200)
+    expect(json).toMatchObject({ ok: true, groups: { allowGroups: ['5005', '5005'], owners: ['4004'] } })
+    expect(service.policy.allowGroups).toEqual(['5005', '5005'])
+  })
+
+  it('refuses an unknown field, leaving the stored policy untouched', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/groups',
+      method: 'PUT',
+      body: { owners: ['6666'] },
+    })
+    expect(response.status).toBe(400)
+    expect(String((json as { error: string }).error)).toContain('owners')
+    expect(service.policy.owners).toEqual(['4004'])
+  })
+
+  it('refuses a body that sets nothing', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/groups',
+      method: 'PUT',
+      body: {},
+    })
+    expect(response.status).toBe(400)
+  })
+
+  it('refuses a cross-origin write, because the route carries no credentials of its own', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/groups',
+      method: 'PUT',
+      body: { allowGroups: [] },
+      headers: { origin: 'http://evil.test', host: '127.0.0.1:3080' },
+    })
+    expect(response.status).toBe(403)
+    expect(service.policy.allowGroups).toEqual(['1001'])
+  })
+
+  it('accepts a write from the page it serves', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/groups',
+      method: 'PUT',
+      body: { allowGroups: [] },
+      headers: { origin: 'http://127.0.0.1:3080', host: '127.0.0.1:3080' },
+    })
+    expect(response.status).toBe(200)
+    expect(service.policy.allowGroups).toEqual([])
+  })
+})
+
+describe('ticket actions', () => {
+  it('records the trimmed reason a cancel arrived with', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-1/cancel',
+      method: 'POST',
+      body: { reason: '  换个做法  ' },
+    })
+    expect(response.status).toBe(200)
+    expect(service.cancelled).toEqual([{ id: 'tk-1', reason: '换个做法' }])
+  })
+
+  it('rejects a cancel with no reason, because the ticket has to record why', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-1/cancel',
+      method: 'POST',
+      body: { reason: '   ' },
+    })
+    expect(response.status).toBe(400)
+    expect(json).toEqual({ error: 'reason must not be empty' })
+    expect(service.cancelled).toEqual([])
+  })
+
+  it('rejects a body that is not JSON at all', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-1/cancel',
+      method: 'POST',
+      raw: '{not json',
+    })
+    expect(response.status).toBe(400)
+    expect(json).toEqual({ error: 'body must be valid JSON' })
+    expect(service.cancelled).toEqual([])
+  })
+
+  it('retries a ticket it knows and refuses one it does not', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const known = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-1/retry',
+      method: 'POST',
+    })
+    expect(known.response.status).toBe(200)
+    expect(service.retried).toEqual(['tk-1'])
+
+    const unknown = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-404/retry',
+      method: 'POST',
+    })
+    expect(unknown.response.status).toBe(404)
+    expect(service.retried).toEqual(['tk-1'])
+  })
+})
+
+describe('POST /api/preview', () => {
+  it('hands the candidate message to the router and returns its verdict', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/preview',
+      method: 'POST',
+      body: { text: '做好了', kind: 'conclusion' },
+    })
+    expect(response.status).toBe(200)
+    expect(json).toEqual({ ok: true, kind: 'conclusion', message: '→ 做好了' })
+    expect(service.previewed).toEqual([{ text: '做好了', kind: 'conclusion' }])
+  })
+
+  it('rejects a preview with nothing to send', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/preview',
+      method: 'POST',
+      body: { text: '   ' },
+    })
+    expect(response.status).toBe(400)
+    expect(service.previewed).toEqual([])
+  })
+
+  it('rejects a kind the router does not know', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/preview',
+      method: 'POST',
+      body: { text: 'x', kind: 'shout' },
+    })
+    expect(response.status).toBe(400)
+    expect(service.previewed).toEqual([])
+  })
+})
+
+describe('GET /api/events', () => {
+  it('opens a stream whose first frame already carries the whole board', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const { request, response } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/events' })
+    try {
+      expect(response.status).toBe(200)
+      expect(response.headers['Content-Type']).toContain('text/event-stream')
+      expect(response.chunks.length).toBe(1)
+      const frame = String(response.chunks[0])
+      expect(frame.startsWith('data: ')).toBe(true)
+      expect(frame.endsWith('\n\n')).toBe(true)
+      const payload = JSON.parse(frame.slice('data: '.length)) as Record<string, unknown>
+      expect(Object.keys(payload).sort()).toEqual(['groups', 'tickets'])
+      expect((payload['tickets'] as Record<string, { id: string }[]>)['working']?.map((row) => row.id)).toEqual([
+        'tk-1',
+      ])
+      expect(payload['groups']).toMatchObject({ owners: ['4004'] })
+      expect(panel.connections()).toBe(1)
+    } finally {
+      request.emit('close')
+      panel.close()
+    }
+  })
+
+  it('pushes a new frame when the board changed, and stays quiet when it did not', async () => {
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
+    const panel = panelOf(service)
+    const { request, response } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/events' })
+    try {
+      expect(response.chunks.length).toBe(1)
+      // Nothing changed: re-reading the same board must not resend it.
+      panel.notify()
+      expect(response.chunks.length).toBe(1)
+
+      service.add(ticket({ id: 'tk-2' }))
+      panel.notify()
+      expect(response.chunks.length).toBe(2)
+      const payload = JSON.parse(String(response.chunks[1]).slice('data: '.length)) as Record<string, unknown>
+      expect((payload['tickets'] as Record<string, { id: string }[]>)['working']?.map((row) => row.id)).toEqual([
+        'tk-1',
+        'tk-2',
+      ])
+    } finally {
+      request.emit('close')
+      panel.close()
+    }
+  })
+
+  it('drops the stream when the browser goes away, so an idle timer cannot pile up', async () => {
+    const panel = panelOf(new FakeService())
+    const { request } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/events' })
+    expect(panel.connections()).toBe(1)
+    request.emit('close')
+    expect(panel.connections()).toBe(0)
+    panel.close()
+  })
+})
+
+describe('prefix handling', () => {
+  it('normalizes a configured path into the form the host route takes', () => {
+    expect(normalizeBase('super110')).toBe('/super110')
+    expect(normalizeBase('/super110/')).toBe('/super110')
+    expect(normalizeBase('  /panel//  ')).toBe('/panel')
+    expect(normalizeBase('')).toBe('/super110')
+  })
+
+  it('finds the part after the prefix, and nothing outside it', () => {
+    expect(restOf('/super110', BASE)).toBe('')
+    expect(restOf('/super110/api/tickets', BASE)).toBe('/api/tickets')
+    expect(restOf('/super1100/api/tickets', BASE)).toBeUndefined()
+    expect(restOf('/other', BASE)).toBeUndefined()
+  })
+
+  it('serves under a configured prefix that is not the default', async () => {
+    const service = new FakeService()
+    const panel = createPanel({ service, base: '/ops', endedLimit: 5, sseIntervalMs: 2000 })
+    const ok = await call((req, res) => panel.handler(req, res), { url: '/ops/api/tickets' })
+    expect(ok.response.status).toBe(200)
+    const elsewhere = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
+    expect(elsewhere.response.status).toBe(404)
+  })
+})

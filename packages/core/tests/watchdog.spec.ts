@@ -149,6 +149,22 @@ describe('Watchdog budget', () => {
     expect(h.watchdog.sweep()[0]).toMatchObject({ kind: 'demote', reason: 'deadline passed' })
   })
 
+  it('does not count a previous run\'s reports against a restarted ticket', () => {
+    const h = harness()
+    h.board.create(draft({ budget: { maxTurns: 3, wallMs: 3_600_000 } }), T0)
+    // Three reports from an earlier worker that died with the process.
+    for (let i = 0; i < 3; i++) h.board.report('tk-1', { kind: 'progress', text: 'old ' + String(i), at: T0 + i }, T0 + i)
+    // Restarted afterwards: the new worker has said nothing yet.
+    h.board.update(
+      'tk-1',
+      (t) => ({ ...t, assignment: { status: 'running', startedAt: T0 + 10_000, slot: true } }),
+      undefined,
+      T0 + 10_000,
+    )
+    h.advance(20_000)
+    expect(h.watchdog.sweep()).toEqual([])
+  })
+
   it('demotes when the report count reaches the turn budget', () => {
     const h = harness()
     h.board.create(draft({ budget: { maxTurns: 2, wallMs: 3_600_000 } }), T0)

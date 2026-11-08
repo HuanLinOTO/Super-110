@@ -119,7 +119,13 @@ export class Watchdog {
     //    not a failure of the worker; it demotes to a person, who decides.
     const overTime = ticket.budget.wallMs > 0 && now - ticket.createdAt > ticket.budget.wallMs
     const overDeadline = ticket.deadline !== undefined && now > ticket.deadline
-    const overTurns = ticket.reports.length >= ticket.budget.maxTurns
+    // Counted from the current assignment, not from the ticket's whole life. A
+    // ticket that was restarted already carried 30 reports and was demoted
+    // before its new worker said anything — the budget belongs to the turn, not
+    // to the paper trail.
+    const since = ticket.assignment?.startedAt ?? ticket.createdAt
+    const turns = ticket.reports.filter((report) => report.at >= since).length
+    const overTurns = turns >= ticket.budget.maxTurns
     if (overTime || overDeadline || overTurns) {
       const latest = ticket.reports.at(-1)
       const produced = latest !== undefined && (latest.kind === 'ready' || latest.kind === 'progress')

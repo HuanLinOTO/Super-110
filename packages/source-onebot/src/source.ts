@@ -13,9 +13,9 @@
  * @module @super110/source-onebot/source
  */
 
-import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceHost, ThreadRef } from '@super110/core'
+import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, ThreadRef } from '@super110/core'
 import { OneBotClient } from './client.ts'
-import { normalizeEvent, type OneBotEvent } from './normalize.ts'
+import { historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
 import type { OneBotResponse, OneBotTransport, SocketFactory } from './transport.ts'
 
@@ -162,6 +162,24 @@ export class OneBotSource implements Source {
     const messageId = extractMessageId(response)
     if (messageId !== undefined) this.rememberOwnMessage(messageId)
     return { thread, ...(messageId === undefined ? {} : { messageId }) }
+  }
+
+  /**
+   * Read one message back by id.
+   *
+   * A reply segment carries only the id, so this is the only way a quote
+   * becomes readable. `get_msg` answers for anything the implementation still
+   * holds; a refusal is `undefined`, not an error, because the caller has a
+   * sentence for that and the person's own message must still go through.
+   *
+   * @param thread - conversation the message belongs to (unused: ids are global).
+   * @param messageId - platform id from the reply segment.
+   * @returns the message, or undefined when the platform will not give it up.
+   */
+  async message(_thread: ThreadRef, messageId: string): Promise<HistoryEntry | undefined> {
+    const response = await this.transport.call('get_msg', { message_id: Number(messageId) })
+    if (response.retcode !== 0 || response.data === undefined) return undefined
+    return historyEntryOf(response.data as unknown as OneBotEvent, this.options.selfId)
   }
 
   /** Serialize sends with a minimum gap, because OneBot implementations rate-limit. */

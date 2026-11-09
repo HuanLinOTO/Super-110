@@ -91,6 +91,21 @@ export class SourceRegistry {
     entry.instances.set(source.instance, source)
   }
 
+  /**
+   * The live instance that owns a thread, if it is running.
+   *
+   * Used by the read side (resolving a quote) rather than the write side:
+   * `deliver` goes through {@link SourceRouter}, which is a different table
+   * with a different failure mode.
+   *
+   * @param kind - registered kind name.
+   * @param instance - instance name from configuration.
+   * @returns the running source, or undefined when it is not live.
+   */
+  get(kind: string, instance: string): Source | undefined {
+    return this.entries.get(kind)?.instances.get(instance)
+  }
+
   /** Stop one instance without forgetting its kind. */
   async stop(kind: string, instance: string): Promise<void> {
     const entry = this.entries.get(kind)

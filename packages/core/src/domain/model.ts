@@ -81,6 +81,14 @@ export const triggerSchema = z.object({
   /** The message addressed the bot (an @ or a reply to it). */
   addressed: z.boolean(),
   /**
+   * Platform id of the message this one quotes.
+   *
+   * The quoted words are not here: a quote is a pointer, and only the source
+   * can resolve it. Without it the model reads "这个" with nothing attached
+   * and has to guess what it refers to — which is exactly what it did.
+   */
+  replyTo: z.string().min(1).optional(),
+  /**
    * `bot` must be dropped by the caller: a bot that answers itself is an
    * infinite loop with extra steps.
    */

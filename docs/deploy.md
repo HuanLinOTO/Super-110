@@ -70,6 +70,8 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     allowPrivate: ['你的QQ号']
     # 只有管理员（群 owner/admin 或上面的 owners）能叫醒机器人的群
     adminOnlyGroups: []
+    # 叫醒时带回前几句，0 表示不带（省一次平台往返）
+    leadUpCount: 8
     # 没有第二个发信白名单：能发到哪就是上面这两张表
     # 非空则替换内置人设
     persona: ''

@@ -19,13 +19,22 @@ export interface ReplyToolOptions {
   readonly orchestrator: ReplyOrchestrator
   /** The thread the last wake came from — where a reply goes when none is named. */
   readonly currentThread: () => ThreadRef | undefined
-  /** Resolve an explicit `to` hint to a thread this session has seen. */
+  /** Resolve an explicit `to` hint against the addressable conversations. */
   readonly resolveThread: (hint: string) => ThreadRef | undefined
+  /**
+   * Every conversation this deployment may address, seen and configured.
+   *
+   * Listed in the refusal message so a wrong `to` answers itself: this is the
+   * same set `resolveThread` searches, so the model cannot be told a name is
+   * unavailable and then offered it in the next sentence.
+   */
+  readonly addressable: () => readonly ThreadRef[]
   /**
    * Threads whose message has not been answered yet, oldest first.
    *
-   * Reported in the refusal message so the model can pick one `reply_to` value
-   * instead of guessing which conversation a sentence belongs to.
+   * Used only to explain an ambiguous no-`to` reply: "which of the people
+   * waiting is this sentence for" is a different question from "where may I
+   * speak at all", and conflating the two is what made a refusal unreadable.
    */
   readonly awaiting: () => readonly ThreadRef[]
   /** Called after a reply went out, so the conclusion can close the thread. */
@@ -62,14 +71,16 @@ export function replyTool(options: ReplyToolOptions) {
       const waiting = options.awaiting()
       const explicit = args.to === undefined ? undefined : options.resolveThread(args.to)
       if (args.to !== undefined && explicit === undefined) {
+        const known = options.addressable()
         return {
           ok: false,
           reason: 'unknown-target',
           message:
-            'to="' + args.to + '" 不是一个我能发的会话。可用的：' +
-            (waiting.length === 0
-              ? '（当前没有会话在等你回话）'
-              : waiting.map((entry) => entry.channel + ':' + entry.channelId).join('、')),
+            'to="' + args.to + '" 不是我认识的一个会话。能发的会话：' +
+            (known.length === 0
+              ? '（一个都没有：allowGroups / allowPrivate 都是空的）'
+              : known.map((entry) => entry.channel + ':' + entry.channelId).join('、')) +
+            '。省略 to 就发回最近说话的地方。',
         }
       }
       // No `to` is only safe when exactly one conversation is waiting. With two
@@ -90,7 +101,15 @@ export function replyTool(options: ReplyToolOptions) {
             })),
           }
         }
-        return { ok: false, reason: 'no-thread', message: '没有可发送的会话：请用 to 指定 channel:channel_id。' }
+        const known = options.addressable()
+        return {
+          ok: false,
+          reason: 'no-thread',
+          message: known.length === 0
+            ? '没有可发送的会话：allowGroups / allowPrivate 都是空的。'
+            : '现在没有人在等你回话，用 to 指定发给谁：' +
+              known.map((entry) => entry.channel + ':' + entry.channelId).join('、'),
+        }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind
       const result = await options.orchestrator.send({

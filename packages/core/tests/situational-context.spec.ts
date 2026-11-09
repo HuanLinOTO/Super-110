@@ -33,7 +33,6 @@ function config(): Config {
     workerAgentPreset: 'super110-worker',
     owners: [],
     adminOnlyGroups: [],
-    sendTargets: [],
     persona: '',
     allowGroups: ['747348481'],
     allowPrivate: [],

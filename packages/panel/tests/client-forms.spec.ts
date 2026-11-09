@@ -17,7 +17,6 @@ const stored = {
   allowGroups: ['111', '222'],
   permissionPolicy: { chat: 'member' },
   maxWorkers: 3,
-  sendTargets: [],
   workerReasoningEffort: 'low',
 }
 const base = initialValues(rows, stored)
@@ -25,7 +24,7 @@ const base = initialValues(rows, stored)
 describe('schema rows', () => {
   it('derives a control for every kind the core config actually uses', () => {
     expect(byPath.get('allowGroups')?.kind).toBe('stringList')
-    expect(byPath.get('sendTargets')?.kind).toBe('stringList')
+    expect(byPath.get('allowPrivate')?.kind).toBe('stringList')
     expect(byPath.get('permissionPolicy')?.kind).toBe('stringMap')
     expect(byPath.get('workerReasoningEffort')?.kind).toBe('select')
     expect(byPath.get('maxWorkers')?.kind).toBe('number')
@@ -130,7 +129,6 @@ describe('form values', () => {
     expect(base['allowGroups']).toBe('111\n222')
     expect(base['permissionPolicy']).toBe('chat=member')
     expect(base['maxWorkers']).toBe('3')
-    expect(base['sendTargets']).toBe('')
   })
 })
 

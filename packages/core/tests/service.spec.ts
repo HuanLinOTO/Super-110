@@ -28,7 +28,6 @@ function config(overrides: Partial<Config> = {}): Config {
     workerAgentPreset: 'super110-worker',
     owners: [],
     adminOnlyGroups: [],
-    sendTargets: [],
     persona: '',
     allowGroups: ['747348481'],
     allowPrivate: ['3509949348'],

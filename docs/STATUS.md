@@ -7,7 +7,7 @@
 | # | 验收项 | 状态 | 证据 |
 |---|---|---|---|
 | 1 | 仓库内 e2e | **达成** | `packages/source-onebot/tests/e2e-ingest.spec.ts` 8 项（真归一化 + 真闸门 + 真 Orchestrator + 仓库自带 MockOneBot） |
-| 1b | 真机冒烟 | **部分** | 连接 / 解码 / 归一化 / 闸门 / 丢弃可观测性已在真机验证（见下）。**尚未在真机上走通「白名单群内被 @ → 回话 → 派活」**，那一步需要真人在 `747348481` 里 @ 一次 |
+| 1b | 真机冒烟 | **部分** | 连接 / 解码 / 归一化 / 闸门 / 丢弃可观测性 / 派活 / 工人完工都已在真机验证。**「回话」这一步反而从来没走通**：那次真机请求（群 172701496，非主人）派了 tk-8、17 秒收到工人报告，然后 `super110_reply` **一次都没发出去**——`sendTargets` 与 `allowGroups` 错配，而目标解析又不认白名单里的会话（陷阱 57）。已修，待真人再 @ 一次确认消息真的到了 |
 | 2 | 真实 LLM 端到端一次 | **达成** | `packages/core/tests/real-llm.spec.ts`：带 key 实跑 **2 passed**（788 ms / 827 ms），覆盖「出文字 + usage 真实」与「能被诱导调用 super110_dispatch 并给出 goal」；无 key 时 2 skipped |
 | 3 | WebUI 面板 | **达成** | 独立包 `@super110/panel`：REST + SSE + 看板 + 设置页。看板只放一张票（状态胶囊 / 来源 / 目标 / 报告原文，整卡可点），点进去是单列全宽的票据列表，右栏群策略，底部并排模型配置与出站预览，三个计数在标题行上；真机 `GET /super110` → 200，看板与悬停态见 `.dsh-dev/shot-board-top.png` / `shot-board-hover.png`。出站预览去掉「进度/结论」下拉，固定按结论模板检查——那是没人用的旋钮 |
 | 4 | 文档 | **达成** | `architecture.md`、`cookbook-add-source.md`、`cookbook-add-tool.md`、`deploy.md`、本文件 |
@@ -52,12 +52,12 @@ PASS: send_group_msg → {"message_id":1856942927}
 | 缺口 | 落点 |
 |---|---|
 | Super 侧能力边界 | `SUPERVISOR_DENY` + 在 `setup` 内逐名 `ctx.tools.restrict({deny})`；不可用时只告警不阻拦启动 |
-| `sendTargets` 发信边界 | `resolveSendTargets()` + `ReplyOrchestrator.inspect` 的 `target-denied`；空则回落到监听名单 |
+| 发信目标 | `Orchestrator.addressable()`：见过的会话 ∪ `allowGroups` / `allowPrivate`。`findThread` 搜索它，拒绝提示也列它——一张表。`sendTargets` 已删除：两张平行表一配就错配，且它列出的目标当时根本解析不出来 |
 | `adminOnlyGroups` | `gate.maySpeak()`：仅群 owner/admin 或配置里的 owner 能唤醒；与实际 store 覆盖合并 |
 | `persona` 可覆盖 | `SuperSession` 的 `persona` 选项，空则用内置十一灵 |
 | 启动恢复 | `Orchestrator.recover()` + `Dispatcher.retry()`：按票据里保存的原任务文本重新派发（worker 是 activation，活不过进程） |
 | 票据持久化 | `BoardPersistence`（`super110_ticket` / `super110_group` 两个域，写链串行，失败只告警）；没有 storage domain 时退化为内存 |
-| 待答问题注入情境 | `situationalContext()` 新增「卡在等人回答」段，来源是票据 `report.questioned` 结构化字段 |
+| 待答问题注入情境 | `situationalContext()` 有「卡在等人回答」段，但 `report.questioned` **至今没有写入点**（工人没有回报工具，见陷阱 57），所以这段永远不会触发 |
 | 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/previewOutbound/currentAttachments/registerTool` |
 | 契约测试套件 | `packages/core/src/testing/contract.ts` 导出 `describeSourceContract` / `describeToolContract`，并自证「会拒绝坏实现」 |
 | 打断 e2e 的 worker 半边 | `packages/core/tests/interrupt.spec.ts`：人插话 → turn 被 cancel、**worker 的 signal 仍未 abort**、worker 完成、结果进票据、`dispose` 次数为 0 |
@@ -194,3 +194,4 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 54. **预设里的行只从 profile 的 node_modules 解析**：`@super110/worker-prompt` 加进 core 的 bundle patch、加进 `@super110/bundle` 的 dependencies、`pnpm install` 与 `tsc -b` 全绿——然后它的 `apply` 一次都没跑，**而且没有任何日志**。preset 的 mount 在 profile 的解析根上 import 每一行，包不在 profile 的 `dependencies` 里就 import 失败 → `mountPreset` throw → 整个 `super110-worker` 变 broken（之后每一次派单一起失败），而 `logger.warn` 不进 stdout。判定用一个便宜的三态探针（这次实测踩的是下面第二种）：在包的**模块顶层**和 `apply` 里各放一行 `console.log`——只有顶层打印 = import 到了但 inject 没满足（pending）；两行都不打印 = 包根本没加载（缺依赖）；两行都打印 = 真的激活了。修法是把包 `link:` 进 profile 的 `dependencies`，**不要**加进 `dsh.profile.bundles`（那会让它成为全局世界的一份，Super 和操作员自己的会话也会读到「只做被要求的那一件」）。与第 33 条同源：bundles 决定谁是全局世界，dependencies 决定包在不在 node_modules——预设里用的包两处都不进 bundles，但必须在 dependencies。
 55. **看板上「已结束」是真话但没有用**：stage 只说明票停了，不说明它停得好不好——七张结束的票肩并肩写着「已结束」，人还是得逐张读报告才知道哪张成了。状态胶囊在结束之后改用最后一次报告的 kind（`ready`/`failed`/`dropped` → 就绪/失败/放弃），只有进行中才说阶段。同一条经验的另外两面：**一票一卡**（挤在同一列表里，目标、来源、结果抢一行，结果永远输），**操作按钮 hover 才出现**（每张票养两个按钮，比它上面那行结论更响）——但键盘 `:focus-within` 和 `@media (hover: none)` 都要能把按钮拿回来，只认鼠标的隐藏交互等于删功能。
 56. **看板放不下「所有东西」**：一票一卡解决了「结果被挤没」，但七张票一屏放不完，看板于是又变成一张长列表——而看板要回答的只是「现在有没有要我处理的事」。所以看板只留**一张**票：等人 → 正在 → 最近结束，列表本身就是这个顺序，因此「第一张」就是全部规则。整卡可点进二级列表；列表是单列全宽、不带右栏，报告挤在 300px 的上下文列里就不叫报告了。入口提示只有 `7 ›` 两个字符——数字说明还有几条，箭头说明能点——但它随 hover 变亮：一张会动的卡不等于一张看得出来能点的卡。
+57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `allowGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `172701496` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:747348481` 和 `private:3509949348` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `allowGroups` / `allowPrivate`，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。

@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef, Ticket } from '../src/domain/model.ts'
 import type { InboundEvent } from '../src/source/contract.ts'
-import { Orchestrator, SUPERVISOR_DENY, resolveSendTargets } from '../src/service.ts'
+import { Orchestrator, SUPERVISOR_DENY } from '../src/service.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
 
@@ -29,7 +29,6 @@ function config(overrides: Partial<Config> = {}): Config {
     workerAgentPreset: 'super110-worker',
     owners: [],
     adminOnlyGroups: [],
-    sendTargets: [],
     persona: '',
     allowGroups: ['747348481'],
     allowPrivate: ['3509949348'],
@@ -258,28 +257,9 @@ describe('admin-only groups', () => {
   })
 })
 
-describe('outbound target boundary', () => {
-  it('falls back to the listening lists when nothing explicit is set', () => {
-    const targets = resolveSendTargets(config())
-    expect(targets).toContain('group:747348481')
-    expect(targets).toContain('private:3509949348')
-  })
-
-  it('lets an explicit list win over the listening lists', () => {
-    expect(resolveSendTargets(config({ sendTargets: ['group:111'] }))).toEqual(['group:111'])
-  })
-
-  it('refuses a reply outside the list and names what is allowed', async () => {
-    const h = harness({ config: { sendTargets: ['group:111'] } })
-    await h.service.ingest('onebot', 'default', event())
-    const preview = h.service.previewOutbound({ text: '好' })
-    expect(preview.ok).toBe(false)
-    expect(preview.kind).toBe('target-denied')
-    expect(preview.message).toContain('group:111')
-  })
-
-  it('allows a reply to the thread it was told about', async () => {
-    const h = harness({ config: { sendTargets: ['group:747348481'] } })
+describe('outbound preview', () => {
+  it('judges a reply against the conversation that just spoke', async () => {
+    const h = harness()
     await h.service.ingest('onebot', 'default', event())
     expect(h.service.previewOutbound({ text: '好' }).ok).toBe(true)
   })

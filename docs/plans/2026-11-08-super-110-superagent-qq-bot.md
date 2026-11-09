@@ -8,6 +8,7 @@
 > **修订说明（v2）**：v1 计划有大量与 DSH 现成能力重复的建设。本版先盘清 DSH 已有能力，再决定自建范围。包 8 → 4，领域概念 7 → 4。
 >
 > **修订说明（v3，2026-11-09）**：实现完成后按本文逐条核对，补上了 §5.1.8 的能力边界（`tools.restrict`）、§5.1.6 的启动恢复、§5.3 的独立面板包、§6 的持久化、§9 的契约套件与打断 e2e，并加了 `sendTargets` / `adminOnlyGroups` / `persona` 三个配置字段。
+> **修订说明（v4，2026-11-09）**：删掉 v3 加的 `sendTargets`。它和 `allowGroups` 是两张平行表，一配就错配；而 `findThread` 只认「这个进程见过的会话」，所以它自己列出来的目标也解析不出来。真机表现：派活成功、17 秒收到工人报告、**一个字也发不出**、日志零报错。现在只有一张表（`Orchestrator.addressable()`），听和说同源。
 > **两处与原文的偏差，都是实测推翻了假设**：
 > 1. §5.1.4 说「不自建 wait 工具」，但瘦部署里**没有 `dsh-tool-jobs`**，于是加了 `super110_wait`（有界等待，受 `exec.signal` 约束）。
 > 2. §5.1.7 的上下文接线：`dsh-spill-policy` 在 0.2.2-rc.1 里确实不存在（用 `dsh-compaction-basic` + `dsh-output-retention` 顶上）；`session-query-sqlite` 则**存在**，最初误判为缺失是因为 profile 没装包、且 patch 行写成了覆写而不是 `insert`。现已接通，Super 的工具面里有 `session_search` 等 5 个召回工具。

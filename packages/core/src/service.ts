@@ -105,27 +105,6 @@ export const SUPERVISOR_DENY = [
   'browser_use',
 ] as const
 
-/**
- * Where this deployment may send, as `channel:id`.
- *
- * An explicit `sendTargets` wins; otherwise the listening lists are the answer,
- * which is the common case: a bot that may hear a room may answer in it.
- *
- * @param config - the plugin configuration.
- * @returns the allowed targets, or an empty array when nothing is configured.
- */
-export function resolveSendTargets(config: Config): string[] {
-  // `?? []` because a stored profile patch can predate a field: the whole
-  // config block is replaced on override, so a new field arrives as undefined
-  // on an existing deployment. Refusing to start over that would be a trap.
-  const explicit = (config.sendTargets ?? []).map((entry) => entry.trim()).filter((entry) => entry !== '')
-  if (explicit.length > 0) return explicit
-  return [
-    ...(config.allowGroups ?? []).map((id) => `group:${id}`),
-    ...(config.allowPrivate ?? []).map((id) => `private:${id}`),
-  ]
-}
-
 /** What a deployment allows, as the panel edits it. */
 export interface GroupPolicyView {
   readonly allowGroups: readonly string[]
@@ -190,7 +169,6 @@ export class Orchestrator {
     this.replies = new ReplyOrchestrator(this.router, {
       replyMaxChars: config.replyMaxChars,
       longDocMinChars: config.longDocMinChars,
-      allowedTargets: resolveSendTargets(config),
     })
 
     this.spawner = new SubagentSpawner({
@@ -250,7 +228,9 @@ export class Orchestrator {
             currentThread: () => this.currentReplyThread(),
             resolveThread: (hint) => this.findThread(hint),
             awaiting: () => [...this.awaitingReply.values()],
+            addressable: () => this.addressable(),
             onReplied: (thread, kind) => {
+              this.hostLog('info', `sent ${kind} to ${thread.channel}:${thread.channelId}`)
               if (kind === 'conclusion') this.awaitingReply.delete(threadKey(thread))
             },
           }),
@@ -807,13 +787,68 @@ export class Orchestrator {
     this.threads.set(threadKey(thread), thread)
   }
 
+  /**
+   * Every conversation this deployment may address.
+   *
+   * Two sources and no third: the threads this process has actually heard from,
+   * and the listening lists in the config. The listening lists are the
+   * deployment's own statement of where the bot belongs, so a conversation on
+   * them is addressable before anyone has spoken there — without that fallback
+   * "tell the owner" is impossible on a fresh boot, because nobody has messaged
+   * this process yet, and a model told "unknown target" has no way to fix it.
+   *
+   * One list feeds both the resolver and the refusal message, so the model is
+   * never told "not allowed" and "available" about the same id.
+   *
+   * @returns the addressable threads, seen ones first.
+   */
+  private addressable(): ThreadRef[] {
+    const out = new Map<string, ThreadRef>()
+    for (const thread of this.threads.values()) out.set(threadKey(thread), thread)
+    const origin = this.sourceFor()
+    if (origin === undefined) return [...out.values()]
+    const lists: readonly (readonly [string, readonly string[]])[] = [
+      ['group', this.options.config.allowGroups ?? []],
+      ['private', this.options.config.allowPrivate ?? []],
+    ]
+    for (const [channel, ids] of lists) {
+      for (const raw of ids) {
+        const channelId = raw.trim()
+        if (channelId === '') continue
+        const thread: ThreadRef = { ...origin, channel, channelId }
+        const key = threadKey(thread)
+        if (!out.has(key)) out.set(key, thread)
+      }
+    }
+    return [...out.values()]
+  }
+
+  /**
+   * Which source owns a thread the config names but this process has not seen.
+   *
+   * The last thread is the truthful answer in every real deployment (one bot,
+   * one platform). The bound-source list is the fallback for a config-driven
+   * send from a process that has not received a single message yet.
+   *
+   * @returns the source identity, or undefined when nothing is bound.
+   */
+  private sourceFor(): { source: string; instance: string } | undefined {
+    if (this.lastThread !== undefined) {
+      return { source: this.lastThread.source, instance: this.lastThread.instance }
+    }
+    const [first] = this.router.list()
+    if (first === undefined) return undefined
+    const cut = first.indexOf('/')
+    if (cut <= 0) return undefined
+    return { source: first.slice(0, cut), instance: first.slice(cut + 1) }
+  }
+
   /** Resolve a model-supplied hint: the full key, `channel:id`, or a bare id. */
   private findThread(hint: string): ThreadRef | undefined {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
-    for (const [key, thread] of this.threads) {
-      if (key === trimmed) return thread
-      if (`${thread.source}/${thread.instance}/${thread.channel}:${thread.channelId}` === trimmed) return thread
+    for (const thread of this.addressable()) {
+      if (threadKey(thread) === trimmed) return thread
       if (`${thread.channel}:${thread.channelId}` === trimmed) return thread
       if (thread.channelId === trimmed) return thread
     }

@@ -34,6 +34,7 @@ export * from './service.ts'
 export * from './agent/super-session.ts'
 export * from './source/contract.ts'
 export * from './source/registry.ts'
+export * from './source/traffic.ts'
 export * from './testing/contract.ts'
 
 export const name = 'super110-core'

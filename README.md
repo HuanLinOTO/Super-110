@@ -3,7 +3,7 @@
 > **Super** 取自 Super Agent：不是「超级」，是**上级**——与 sub 相对，它位于调度层，负责管理与派发 SubAgent。
 > **110** 是机器人名：十一个「灵」，简称**十一灵**。
 
-一个跑在 DeepSeek Harness 上的 QQ 聊天机器人。它的核心是分工，而不是更聪明的单体：
+一个跑在 DeepSeek Harness 上的聊天机器人，先接 QQ，再接别的平台。它的核心是分工，而不是更聪明的单体：
 
 - **Super** 只做四件事：收消息、判断要不要派活、回话、兜底。它不干活。
 - **Worker** 在隔离的 SubAgent 里做长任务，上下文互不污染。
@@ -18,15 +18,35 @@
 
 ```
 packages/
-├── core/            @super110/core            编排层：ctx.super110、Super 会话、派发、票据、调度、Watchdog
-├── adaptor-onebot/   @super110/adaptor-onebot   OneBot v11（正/反向 WS）+ mock 服务端
-├── panel/           @super110/panel           WebUI 面板（票据 / 群策略 / 出站预览）
-├── tool-md2img/     @super110/tool-md2img     markdown → 图片（仅 Super）
-├── tool-image-gen/  @super110/tool-image-gen  图片生成（edits 真编辑优先）
-└── bundle/          @super110/bundle          汇总 patch，一次挂载全部
+├── core/              @super110/core              编排层：ctx.super110、Super 会话、派发、票据、调度、Watchdog
+├── adaptor-onebot/    @super110/adaptor-onebot    OneBot v11（正/反向 WS）+ mock 服务端
+├── adaptor-telegram/  @super110/adaptor-telegram  Telegram Bot API（长轮询）+ 假 Bot API 服务端
+├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
+├── tool-md2img/       @super110/tool-md2img       markdown → 图片（仅 Super）
+├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
+└── bundle/            @super110/bundle            汇总 patch，一次挂载全部
 ```
 
 DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后台任务 / 会话检索 / spill / 压缩 / 待答问题 / 定时任务 / 面板组件，全部用现成包。
+
+## 平台
+
+对平台只承诺一件事：[Source 契约](docs/cookbook-add-source.md)。收发是平台自己的能力，准入、派发、票据全在内核——所以换平台是加一个包，不是改一遍。
+
+| 平台 | 包 | 传输 |
+|---|---|---|
+| QQ | `@super110/adaptor-onebot` | OneBot v11，正向 / 反向 WebSocket |
+| Telegram | `@super110/adaptor-telegram` | Bot API，长轮询（出站，不需要公网地址） |
+
+两个可以同时挂，一个包只接一位。听力名单写成 `kind/id` 就是为这件事：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。
+
+Telegram 那边有一处诚实的缺口：Bot API 没有「按 id 读一条消息」的方法，所以引用只能读到随消息一起送来的那一份。进程启动之前的引用读不出来，内核会降级成「引用了一条读不到的消息」，而不是编一句。
+
+### 参考
+
+多平台这条路不是这条项目先走的。[**xmanrui/dsh-im**](https://github.com/xmanrui/dsh-im) 把微信 / 飞书 / 钉钉 / 企微 / QQ / Slack / Telegram / Discord / WhatsApp / iMessage / Matrix 十一个渠道装进一个 DSH 插件，是本项目判断「渠道适配器该怎么切、什么该留在内核、什么该让给平台」时最直接的一面镜子，也是「这件事值得做」的证据。
+
+代码没有复用，形态也不同。dsh-im 是一个插件管十一个内置渠道：扫码配机器人、流式过程卡片、每个机器人独立的工作区与模型。这边是一个渠道一个包，只走 Source 契约，不碰平台富文本，准入是内核一张表。同一批平台被切成两种形状——多一面镜子，就能看出哪条缝是必须的，哪条只是习惯。
 
 ## 开发
 

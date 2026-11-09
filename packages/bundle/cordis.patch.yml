@@ -22,6 +22,14 @@
       name: '@super110/adaptor-onebot'
       disabled: true
 
+    # Source: Telegram Bot API over long polling. One platform per package: the
+    # core contract is what makes a second one a row here instead of a rewrite.
+    # Also disabled: without a token it polls with a credential that will be
+    # rejected, which is worse than not polling at all.
+    - id: super110-telegram
+      name: '@super110/adaptor-telegram'
+      disabled: true
+
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the
     # client module system attaches a half-package to.

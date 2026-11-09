@@ -2,6 +2,8 @@
 
 目标：让 Feishu / GitHub / 任意平台接进来，**不改 core 一行**。
 
+已经这么加过两次：`adaptor-onebot`（WebSocket，实现端推过来）和 `adaptor-telegram`（HTTP 长轮询，自己去问）。后者可以照着抄——它比前者短，而且带一个假 Bot API 服务端。
+
 ## 契约
 
 ```ts

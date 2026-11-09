@@ -1,7 +1,7 @@
 {
   "name": "@super110/bundle",
   "version": "0.1.0",
-  "description": "Super-110 bundle: mounts the whole Super-Agent chat stack (core, OneBot source, panel, markdown-to-image, image generation) as ONE layer over an existing dsh profile",
+  "description": "Super-110 bundle: mounts the whole Super-Agent chat stack (core, OneBot and Telegram sources, panel, markdown-to-image, image generation) as ONE layer over an existing dsh profile",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -19,6 +19,7 @@
     "@super110/core": "workspace:^",
     "@super110/panel": "workspace:^",
     "@super110/adaptor-onebot": "workspace:^",
+    "@super110/adaptor-telegram": "workspace:^",
     "@super110/tool-image-gen": "workspace:^",
     "@super110/tool-md2img": "workspace:^",
     "@super110/worker-prompt": "workspace:^"

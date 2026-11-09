@@ -14,6 +14,7 @@
  */
 
 import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, SourceStatus, ThreadRef } from '@super110/core'
+import { RecentTraffic } from '@super110/core'
 import { OneBotClient } from './client.ts'
 import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
@@ -25,32 +26,6 @@ const OWN_MESSAGE_MEMORY = 512
 const GROUP_NAME_TTL_MS = 10 * 60 * 1000
 /** Milliseconds to wait between two outbound messages. */
 const DEFAULT_MIN_SEND_INTERVAL = 800
-/** How much traffic the health card counts, and how far back it looks. */
-const TRAFFIC_WINDOW_MS = 60_000
-
-/**
- * Messages per minute, over a sliding window.
- *
- * A counter that reset on the minute would keep claiming "12/min" for up to a
- * minute after the traffic stopped. The window slides, so the number falls as
- * the conversation does.
- */
-class RecentTraffic {
-  private readonly stamps: number[] = []
-
-  /** Record one message, now or at a given time. */
-  hit(now: number = Date.now()): void {
-    this.stamps.push(now)
-  }
-
-  /** How many landed inside the window. */
-  perMinute(now: number = Date.now()): number {
-    const cutoff = now - TRAFFIC_WINDOW_MS
-    while (this.stamps.length > 0 && this.stamps[0] !== undefined && this.stamps[0] < cutoff) this.stamps.shift()
-    return this.stamps.length
-  }
-}
-
 /** The avatar a QQ number publishes; the platform has no better one to offer. */
 function avatarOf(id: string): string | undefined {
   return /^\d+$/.test(id) ? 'https://q1.qlogo.cn/g?b=qq&nk=' + id + '&s=100' : undefined

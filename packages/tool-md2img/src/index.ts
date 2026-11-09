@@ -42,11 +42,32 @@ export interface Config {
 }
 
 export const Config: Schema<Config> = Schema.object({
-  width: Schema.natural().min(320).max(2000).default(720),
-  scale: Schema.natural().min(1).max(4).default(2),
-  maxMarkdownChars: Schema.natural().min(200).default(8000),
-  timeoutMs: Schema.natural().min(1000).default(60_000),
-  outputDir: Schema.string().default(''),
+  width: Schema.natural()
+    .min(320)
+    .max(2000)
+    .description('页面宽度')
+    .comment('CSS 像素')
+    .default(720),
+  scale: Schema.natural()
+    .min(1)
+    .max(4)
+    .description('像素密度')
+    .comment('截图按几倍放大，越大越清晰也越大')
+    .default(2),
+  maxMarkdownChars: Schema.natural()
+    .min(200)
+    .description('字数上限')
+    .comment('超过就拒绝，让人分节发几张图')
+    .default(8000),
+  timeoutMs: Schema.natural()
+    .min(1000)
+    .description('渲染超时')
+    .comment('毫秒')
+    .default(60_000),
+  outputDir: Schema.string()
+    .description('输出目录')
+    .comment('留空用 DSH_HOME/super110/cards')
+    .default(''),
 })
 
 function resolveOutputDir(configured: string): string {

@@ -6,10 +6,15 @@
  * parent would be a choice the new parent cannot honour, so the children reset
  * when the parent moves.
  *
+ * Drawn as the same field three lines the schema-driven form uses — name and
+ * type, control, nothing else — so the model page and the bot page read as one
+ * page with different contents.
+ *
  * @module @super110/panel/client/ModelPicker
  */
 
-import type { ReactElement } from 'react'
+import { useId } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { ModelCatalog } from './api.ts'
 import {
   effortsOf,
@@ -37,6 +42,33 @@ function keepEffort(
   return effortsOf(catalog, provider, model).some((entry) => entry.id === effort) ? effort : ''
 }
 
+/** One select with the form's field layout: name and type above, control below. */
+function SelectField({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  readonly label: string
+  readonly value: string
+  readonly onChange: (next: string) => void
+  readonly children: ReactNode
+}): ReactElement {
+  const id = useId()
+  return (
+    <div className="s110-field">
+      <div className="s110-head">
+        <label className="s110-name" htmlFor={id}>{label}</label>
+        <span className="s110-spacer" />
+        <span className="s110-type">枚举</span>
+      </div>
+      <select id={id} className="s110-input" value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+        {children}
+      </select>
+    </div>
+  )
+}
+
 /**
  * Draw the picker.
  *
@@ -44,7 +76,7 @@ function keepEffort(
  * empty select would offer a choice the model cannot take.
  *
  * @param props - catalog, the current choice, and the change sink.
- * @returns the three linked controls.
+ * @returns the linked controls.
  */
 export function ModelPicker({ catalog, value, onChange }: ModelPickerProps): ReactElement {
   const providers = catalog?.providers ?? []
@@ -53,29 +85,24 @@ export function ModelPicker({ catalog, value, onChange }: ModelPickerProps): Rea
 
   return (
     <div className="s110-form">
-      <label className="s110-field">
-        <span className="s110-label">服务商</span>
-        <select
-          className="s110-input"
+      <section className="s110-block">
+        <SelectField
+          label="服务商"
           value={value.provider}
-          onChange={(event) => {
+          onChange={(provider) => {
             // The model and its levels belong to the route, so both reset with it.
-            onChange({ provider: event.currentTarget.value, model: '', effort: '' })
+            onChange({ provider, model: '', effort: '' })
           }}
         >
           <option value="">默认</option>
           {providers.map((provider) => (
             <option key={provider.id} value={provider.id}>{providerLabel(provider)}</option>
           ))}
-        </select>
-      </label>
-      <label className="s110-field">
-        <span className="s110-label">模型</span>
-        <select
-          className="s110-input"
+        </SelectField>
+        <SelectField
+          label="模型"
           value={value.model}
-          onChange={(event) => {
-            const model = event.currentTarget.value
+          onChange={(model) => {
             onChange({
               provider: value.provider,
               model,
@@ -87,23 +114,20 @@ export function ModelPicker({ catalog, value, onChange }: ModelPickerProps): Rea
           {models.map((model) => (
             <option key={model.id} value={model.id}>{modelLabel(model)}</option>
           ))}
-        </select>
-      </label>
-      {efforts.length === 0 ? null : (
-        <label className="s110-field">
-          <span className="s110-label">思考</span>
-          <select
-            className="s110-input"
+        </SelectField>
+        {efforts.length === 0 ? null : (
+          <SelectField
+            label="思考"
             value={value.effort}
-            onChange={(event) => onChange({ ...value, effort: event.currentTarget.value })}
+            onChange={(effort) => onChange({ ...value, effort })}
           >
             <option value="">默认</option>
             {efforts.map((effort) => (
               <option key={effort.id} value={effort.id}>{effort.name}</option>
             ))}
-          </select>
-        </label>
-      )}
+          </SelectField>
+        )}
+      </section>
     </div>
   )
 }

@@ -51,6 +51,27 @@ export interface Row {
   readonly secrets: readonly (readonly string[])[]
 }
 
+/**
+ * A titled block of one row's fields.
+ *
+ * A row's own schema knows which fields exist but not what they are *for*: a
+ * form built from it alone puts twenty-four inputs in one column and leaves the
+ * reader to work out that five of them are timeouts. The grouping is a view
+ * decision, so it lives where the view is claimed rather than in the schema.
+ */
+export interface SettingsGroup {
+  /** Row id whose fields this block draws, for example `super110-core`. */
+  readonly row: string
+  readonly title: string
+  /**
+   * Top-level field names, in display order.
+   *
+   * A field left out is not lost: it lands in a trailing block of its own, so a
+   * schema that grew a field still shows it before anybody edits this list.
+   */
+  readonly fields: readonly string[]
+}
+
 /** A named group of config rows. */
 export interface SettingsSection {
   /** Stable id, also used as the DOM key on the page. */
@@ -60,6 +81,8 @@ export interface SettingsSection {
   readonly order?: number
   /** Row ids (`super110-core`) in the order the section shows them. */
   readonly entries: readonly string[]
+  /** Field blocks inside a row, in display order. Absent draws one flat column. */
+  readonly groups?: readonly SettingsGroup[]
 }
 
 /** Where sections are announced. */
@@ -90,6 +113,8 @@ export interface BuiltSection {
   readonly title: string
   readonly order: number
   readonly entries: readonly BuiltEntry[]
+  /** Field blocks claimed with the section; empty means one flat column. */
+  readonly groups: readonly SettingsGroup[]
 }
 
 /** One section registration plus the tie-breaker its `order` leaves open. */
@@ -362,7 +387,13 @@ export function buildSections(rows: readonly Row[], registry: SectionRegistry): 
     // A section whose rows are all gone is not rendered: an empty card is a card
     // a person learns to skip, and the row it grouped is gone for a reason.
     if (entries.length === 0) continue
-    built.push({ id: section.id, title: section.title, order: section.order ?? 0, entries })
+    built.push({
+      id: section.id,
+      title: section.title,
+      order: section.order ?? 0,
+      entries,
+      groups: section.groups ?? [],
+    })
   }
 
   // An unclaimed row is not shown. This page is 十一灵's own settings, not the

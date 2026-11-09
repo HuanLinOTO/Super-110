@@ -19,7 +19,18 @@
  * job to the shell — \`Start-Process\` on Windows, \`nohup … &\` elsewhere — which
  * is also the only way to get a process that truly outlives this one.
  *
- *   pnpm dev
+ * ### Why there is also a watcher
+ *
+ * dsh ships HMR, but it does not pick up changes here: its `hmr` row is
+ * conditionally enabled, and its profile watcher never fired once for
+ * `cordis.patch.yml` or for a linked package's build output, even with
+ * `disabled: false` and a `root` pointing at `packages/` (docs/STATUS.md #39).
+ * So the loop is explicit instead: watch `packages/`, rebuild, restart the
+ * child. That is also the only thing that makes a `src` edit mean anything —
+ * dsh loads `lib/`, so until `tsc -b` runs, nothing on disk has changed.
+ *
+ *   pnpm dev                        # watch, rebuild, restart
+ *   node scripts/dev-run.mjs --no-watch
  *   node scripts/dev-run.mjs --profile dev --no-build
  *   Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WindowStyle Hidden
  *
@@ -27,7 +38,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,5 +102,121 @@ console.log('profile  ' + profile)
 console.log('secrets  ' + (Object.keys(refs).join(', ') || '(none)'))
 console.log('')
 
-const child = spawn(process.execPath, [bin, '--profile', profile, '--no-open'], { stdio: 'inherit', env })
-child.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 0 : 1)))
+/** The one live child. Undefined means "a restart owns the slot". */
+let child
+
+/**
+ * Start the profile.
+ *
+ * The exit handler compares against `child` rather than trusting a flag: a
+ * process this launcher killed on purpose is superseded, and its exit code is
+ * not the launcher's verdict.
+ */
+function start() {
+  const proc = spawn(process.execPath, [bin, '--profile', profile, '--no-open'], { stdio: 'inherit', env })
+  child = proc
+  proc.on('exit', (code, signal) => {
+    if (child !== proc) return
+    process.exit(code ?? (signal === null ? 0 : 1))
+  })
+}
+
+/** Stop the current child and wait for it to be gone. */
+async function stop() {
+  const proc = child
+  child = undefined
+  if (proc === undefined || proc.exitCode !== null) return
+  await new Promise((resolve) => {
+    proc.once('exit', resolve)
+    proc.kill()
+  })
+}
+
+/** Build, and report whether the tree is now loadable. */
+function rebuild() {
+  const build = spawnSync('pnpm', ['run', 'build'], { stdio: 'inherit', shell: true })
+  return build.status === 0
+}
+
+let restarting = false
+let queued = false
+
+/**
+ * Rebuild and restart, or queue one if a restart is already running.
+ *
+ * Edits arrive in bursts (an editor writes several files, a formatter rewrites
+ * them again). Queuing rather than dropping keeps the last edit meaningful:
+ * whatever the tree looks like when the current cycle ends gets built.
+ */
+async function restart() {
+  if (restarting) {
+    queued = true
+    return
+  }
+  restarting = true
+  try {
+    console.log('')
+    console.log('[dev] change detected, rebuilding')
+    if (!rebuild()) {
+      // A broken build is not a reason to lose the running instance: it is
+      // still whatever the last good tree produced.
+      console.log('[dev] build failed; the running instance keeps the last good build')
+      return
+    }
+    console.log('[dev] restarting')
+    await stop()
+    start()
+  } finally {
+    restarting = false
+    if (queued) {
+      queued = false
+      void restart()
+    }
+  }
+}
+
+start()
+
+/**
+ * Watch only what a person edits.
+ *
+ * Watching `packages/` recursively looked obvious and was wrong: `tsc -b` and
+ * tsdown write into `lib/` and drop `*.tsbuildinfo` beside each `tsconfig`,
+ * so every build fed the watcher that had just started it and the instance
+ * restarted in a loop. Source and the two manifests are the whole input.
+ */
+const watching = !has('no-watch')
+if (watching) {
+  const root = resolve(join(here, '..', 'packages'))
+  let pending
+  const trigger = () => {
+    clearTimeout(pending)
+    pending = setTimeout(() => void restart(), 400)
+  }
+  const watchers = []
+  let seen = 0
+  try {
+    for (const name of readdirSync(root)) {
+      const dir = join(root, name)
+      if (!existsSync(join(dir, 'src'))) continue
+      seen += 1
+      watchers.push(watch(join(dir, 'src'), { recursive: true }, trigger))
+      // The package root is watched without recursion, so only the two files a
+      // build never rewrites can start a restart.
+      watchers.push(
+        watch(dir, (_event, file) => {
+          if (file === 'cordis.patch.yml' || file === 'package.json') trigger()
+        }),
+      )
+    }
+  } catch (error) {
+    console.error('[dev] cannot watch ' + root + ': ' + error.message)
+  }
+  for (const watcher of watchers) {
+    watcher.on('error', (error) => console.error('[dev] watcher: ' + error.message))
+  }
+  console.log('watching ' + seen + ' package sources under ' + root)
+  process.on('exit', () => {
+    for (const watcher of watchers) watcher.close()
+  })
+}

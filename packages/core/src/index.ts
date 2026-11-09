@@ -74,7 +74,7 @@ export interface Config {
    * second sentence would otherwise arrive with no first sentence. 0 turns
    * the read off entirely and costs no round trip.
    */
-  contextWindow: number
+  leadUpCount: number
   /** Character ceiling for a one-line conclusion. */
   replyMaxChars: number
   /** Output token ceiling per request. Reasoning spends from the same budget. */
@@ -189,7 +189,7 @@ export const Config: Schema<Config> = Schema.object({
     .description('转图字数上限')
     .comment('一次 md2img 最多接收多少 markdown 字')
     .default(8_000),
-  contextWindow: Schema.natural()
+  leadUpCount: Schema.natural()
     .description('上文条数')
     .comment('叫醒我时带回前几句；0 表示不带')
     .default(8),
@@ -275,7 +275,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
       'watchdogIntervalMs',
     ],
   },
-  { row: name, title: '回话', fields: ['replyMaxChars', 'longDocMinChars', 'md2imgMaxMarkdownChars', 'contextWindow'] },
+  { row: name, title: '回话', fields: ['replyMaxChars', 'longDocMinChars', 'md2imgMaxMarkdownChars', 'leadUpCount'] },
   { row: name, title: '人设', fields: ['persona'] },
   {
     row: name,

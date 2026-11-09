@@ -147,21 +147,28 @@ export const STYLES = [
   // Two panes that scroll independently: the rail keeps the section list in
   // view while a long form moves under it.
   '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',
-  '.s110-rail { display: grid; gap: 8px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; }',
-  // A column of identical buttons reads as one list of equivalent switches.
-  // The hairline is what says where one section stops and the next begins.
-  '.s110-rail button { position: relative; font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  '.s110-rail button + button::before { content: ""; position: absolute; left: 10px; right: 10px; top: -5px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }',
+  '.s110-rail { display: grid; gap: 0; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; }',
+  // The rail is two kinds of thing: this deployment's own settings, and the
+  // adapters plugged into it. A heading and a hairline between the blocks says
+  // which is which; drawing a line between every button instead made six
+  // switching costs out of one boundary.
+  '.s110-railgroup { display: grid; gap: 2px; align-content: start; }',
+  '.s110-railgroup + .s110-railgroup { margin-top: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }',
+  '.s110-railname { padding: 0 10px 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .42; }',
+  '.s110-rail button { font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-rail button:hover { opacity: 1; }',
   '.s110-rail button[aria-current="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }',
-  '.s110-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; opacity: .45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-path { margin-top: 12px; padding: 0 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; opacity: .45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-stack { display: grid; gap: 14px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; padding-right: 4px; }',
-  '.s110-form { display: grid; gap: 18px; }',
+  '.s110-form { display: grid; gap: 10px; }',
   // A titled block of fields: the heading says what the next few controls have
   // in common, and the hairline under each field is what makes the block read as
   // a list rather than as one tall box.
   '.s110-block { display: grid; gap: 0; }',
-  '.s110-blockname { margin: 0 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; opacity: .48; }',
+  // Between blocks the line has to be heavier than the one between fields, or
+  // the whole page reads as one long list interrupted by stray headings.
+  '.s110-block + .s110-block { padding-top: 16px; border-top: 1px solid color-mix(in srgb, currentColor 24%, transparent); }',
+  '.s110-blockname { margin: 0 0 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; opacity: .48; }',
   // One field is two columns: what it is on the left, the box that holds it on
   // the right. The sentence belongs under the name, not under the box — a line
   // below a control reads as that value's caption, and someone scanning a

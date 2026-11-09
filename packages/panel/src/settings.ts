@@ -83,6 +83,8 @@ export interface SettingsSection {
   readonly order?: number
   /** Row ids (`super110-core`) in the order the section shows them. */
   readonly entries: readonly string[]
+  /** Rail block this entry belongs to; absent is the deployment's own block. */
+  readonly group?: string
   /** Field blocks inside a row, in display order. Absent draws one flat column. */
   readonly groups?: readonly SettingsGroup[]
 }
@@ -114,6 +116,8 @@ export interface BuiltSection {
   readonly id: string
   readonly title: string
   readonly order: number
+  /** Rail block, when the claim named one. */
+  readonly group?: string
   readonly entries: readonly BuiltEntry[]
   /** Field blocks claimed with the section; empty means one flat column. */
   readonly groups: readonly SettingsGroup[]
@@ -393,6 +397,7 @@ export function buildSections(rows: readonly Row[], registry: SectionRegistry): 
       id: section.id,
       title: section.title,
       order: section.order ?? 0,
+      ...(section.group === undefined ? {} : { group: section.group }),
       entries,
       groups: section.groups ?? [],
     })

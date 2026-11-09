@@ -38,6 +38,8 @@ export interface SettingsSection {
   readonly id: string
   readonly title: string
   readonly order: number
+  /** Rail block this entry belongs to; absent is the deployment's own block. */
+  readonly group?: string
   readonly entries: readonly ConfigEntry[]
   /** Field blocks inside a row. Empty or absent draws one flat column. */
   readonly groups?: readonly SettingsGroup[]

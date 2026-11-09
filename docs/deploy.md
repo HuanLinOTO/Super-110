@@ -160,7 +160,7 @@ dsh --profile prod --no-open
 - `super110-router`（`superAgentPreset`，默认）：只读文件、检索、召回、出图、出卡片；**没有 shell，没有写文件**；
 - `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图 + `@super110/worker-prompt`；**没有任何发送工具**。
 
-`worker-prompt` 是工人读到的那段 YAGNI 干活准则（`super110:work-rules`，7 条：只做被要求的那一件、最小改动、看懂到能动手就停、只验改动那条路径、不碰无关代码、报告只写结论、做不到就说做不到）。它在预设里而不在任务文本里——「该做多少」是工人的属性，不是某一单的属性。
+`worker-prompt` 是工人读到的那段 YAGNI 干活准则（`super110:work-rules`，8 条：只做被要求的那一件、信息不足按假设推进、最小改动、看懂到能动手就停、只验改动那条路径、不碰无关代码、报告只写结论、做不到就说做不到；交付格式也在这里）。它在预设里而不在任务文本里——「该做多少」是工人的属性，不是某一单的属性。
 
 md2img / image-gen / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。image-gen 的 endpoint 走环境变量：
 

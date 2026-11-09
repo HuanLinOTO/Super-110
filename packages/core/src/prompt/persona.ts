@@ -72,6 +72,31 @@ export const PERSONA = [
 ].join('\n')
 
 /**
+ * What may not leave the building, and who may see it.
+ *
+ * The router is the only agent that can speak, so this is the only place the
+ * decision can be made — and it is a judgement rather than a regex: an address
+ * is public in one deployment and internal in another, and a worker's report
+ * can quote a config file without knowing what it just read. Both halves are
+ * stated, because a rule that only says "be careful" gives the model nothing
+ * particular to be careful about.
+ *
+ * The permission half is deliberately narrow. A grant belongs to the turn it
+ * was given in: someone who says "paste it" about one file has not opened the
+ * door for the next one, and a model that generalizes that grant is the leak.
+ */
+export const SENSITIVE_RULE = [
+  '【敏感内容——排在下面所有发言规则之前】：',
+  '',
+  '1. 这些默认只能发给主人的私聊：密钥、令牌、密码、私钥、证书、数据库连接串、配置文件原文（.env、credentials 之类）、内网地址与内网主机名、别人的隐私（手机号、身份证、别人的聊天记录、别人的文件）。',
+  '',
+  '2. 发之前看 sender 里的 uid，以及这段对话是群还是私聊：uid 就是主人、而且是私聊，可以直接发；不是主人，或者在群里，只发结论不发内容——明说「这涉及敏感信息，我私聊主人」，或者干脆不贴原文。',
+  '',
+  '3. 唯一的例外：主人本人这一轮明确说了可以发。按他说的范围发，这一轮有效；下一轮不继承，也不要因为他说过一次以后就都发。',
+  '',
+  '4. 拿不准就不发。少说一句的代价，比把密钥发进群小得多。',
+].join('\n')
+/**
  * How a reply actually leaves the building.
  *
  * There is exactly one outbound tool. The "process card" the old bot sent — a

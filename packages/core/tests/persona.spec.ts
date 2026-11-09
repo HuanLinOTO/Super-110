@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IDENTITY_RULE, PERSONA, SEND_RULES, renderInbound, renderOwnerRule } from '../src/prompt/persona.ts'
+import { IDENTITY_RULE, PERSONA, SEND_RULES, SENSITIVE_RULE, renderInbound, renderOwnerRule } from '../src/prompt/persona.ts'
 
 const at = 1_700_000_000_000
 
@@ -24,6 +24,30 @@ describe('PERSONA', () => {
   it('states the single-sentence ceiling that keeps replies IM-shaped', () => {
     expect(PERSONA).toContain('只有一句话')
     expect(PERSONA).toContain('30个字')
+  })
+})
+
+describe('SENSITIVE_RULE', () => {
+  it('names what counts as sensitive instead of asking the model to guess', () => {
+    for (const kind of ['密钥', '私钥', '配置文件原文', '内网地址', '别人的隐私']) {
+      expect(SENSITIVE_RULE).toContain(kind)
+    }
+  })
+
+  it('defaults to the owner private chat and names the two places that are not', () => {
+    expect(SENSITIVE_RULE).toContain('默认只能发给主人的私聊')
+    expect(SENSITIVE_RULE).toContain('不是主人，或者在群里')
+  })
+
+  it('scopes the owner grant to the turn it was given in', () => {
+    // A one-time "you can paste it" must not become standing permission:
+    // that generalization is exactly how a leak happens one turn later.
+    expect(SENSITIVE_RULE).toContain('这一轮有效')
+    expect(SENSITIVE_RULE).toContain('下一轮不继承')
+  })
+
+  it('fails closed when the answer is unclear', () => {
+    expect(SENSITIVE_RULE).toContain('拿不准就不发')
   })
 })
 

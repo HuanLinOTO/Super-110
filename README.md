@@ -19,7 +19,7 @@
 ```
 packages/
 ├── core/            @super110/core            编排层：ctx.super110、Super 会话、派发、票据、调度、Watchdog
-├── source-onebot/   @super110/source-onebot   OneBot v11（正/反向 WS）+ mock 服务端
+├── adaptor-onebot/   @super110/adaptor-onebot   OneBot v11（正/反向 WS）+ mock 服务端
 ├── panel/           @super110/panel           WebUI 面板（票据 / 群策略 / 出站预览）
 ├── tool-md2img/     @super110/tool-md2img     markdown → 图片（仅 Super）
 ├── tool-image-gen/  @super110/tool-image-gen  图片生成（edits 真编辑优先）

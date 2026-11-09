@@ -6,7 +6,7 @@
  * — whether a message may wake the model, where a reply goes — stay in the core,
  * so a second platform arrives as another package with the same shape.
  *
- * @module @super110/source-onebot
+ * @module @super110/adaptor-onebot
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -6,7 +6,7 @@
   "references": [
     { "path": "./packages/core" },
     { "path": "./packages/preset" },
-    { "path": "./packages/source-onebot" },
+    { "path": "./packages/adaptor-onebot" },
     { "path": "./packages/tool-image-gen" },
     { "path": "./packages/tool-md2img" },
     { "path": "./packages/panel" },

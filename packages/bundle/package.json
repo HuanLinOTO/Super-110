@@ -18,7 +18,7 @@
   "dependencies": {
     "@super110/core": "workspace:^",
     "@super110/panel": "workspace:^",
-    "@super110/source-onebot": "workspace:^",
+    "@super110/adaptor-onebot": "workspace:^",
     "@super110/tool-image-gen": "workspace:^",
     "@super110/tool-md2img": "workspace:^",
     "@super110/worker-prompt": "workspace:^"

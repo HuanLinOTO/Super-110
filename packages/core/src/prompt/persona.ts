@@ -170,6 +170,20 @@ export function renderOwnerRule(owners: readonly string[]): string {
  * @param input - the pieces a source normalized.
  * @returns one self-describing line, safe to put in a prompt.
  */
+/** One earlier message, flattened by the source, as the model should read it. */
+export interface ContextMessage {
+  readonly sender: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly at: number
+}
+
+/** Bound one line of lead-up, so eight of them cannot become the prompt. */
+function clip(text: string, limit = 200): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const letters = [...flat]
+  return letters.length <= limit ? flat : letters.slice(0, limit).join('') + '…'
+}
+
 /** A message someone quoted, already resolved by the source. */
 export interface QuotedMessage {
   readonly sender: { readonly id: string; readonly name: string }
@@ -194,6 +208,15 @@ export function renderInbound(input: {
    * own message meant.
    */
   quoted?: QuotedMessage | 'unavailable'
+  /**
+   * The lead-up: what was said in this conversation before the message.
+   *
+   * Ambient traffic is dropped before it reaches the model, so without this a
+   * person's second sentence arrives with no first sentence. Fetched at wake
+   * time rather than remembered, because it is only needed for the messages
+   * that actually wake the bot.
+   */
+  context?: readonly ContextMessage[]
 }): string {
   const attrs = [
     `source="${input.thread.source}"`,
@@ -214,5 +237,9 @@ export function renderInbound(input: {
       : input.quoted === 'unavailable'
         ? ' [引用了一条我读不到的消息]'
         : ` [引用 ${input.quoted.sender.name}(${input.quoted.sender.id})：${input.quoted.text}]`
-  return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>`
+  const lead =
+    input.context === undefined || input.context.length === 0
+      ? ''
+      : `<context>${input.context.map((line) => `${line.sender.name}(${line.sender.id}): ${clip(line.text)}`).join(' | ')}</context>`
+  return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>${lead}`
 }

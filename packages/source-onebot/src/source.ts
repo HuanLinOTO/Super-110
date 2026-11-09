@@ -182,6 +182,32 @@ export class OneBotSource implements Source {
     return historyEntryOf(response.data as unknown as OneBotEvent, this.options.selfId)
   }
 
+  /**
+   * Read back the last few messages of one conversation.
+   *
+   * A refusal is an empty list rather than an error: the lead-up makes an
+   * answer better, and its absence must never make the answer impossible.
+   *
+   * @param thread - the conversation to read.
+   * @param limit - the most messages to return.
+   * @returns messages oldest first.
+   */
+  async history(thread: ThreadRef, limit: number): Promise<readonly HistoryEntry[]> {
+    const group = thread.channel === 'group'
+    const response = await this.transport.call(
+      group ? 'get_group_msg_history' : 'get_friend_msg_history',
+      group
+        ? { group_id: Number(thread.channelId), count: limit }
+        : { user_id: Number(thread.channelId), count: limit },
+    )
+    if (response.retcode !== 0) return []
+    const messages = (response.data as { messages?: unknown } | undefined)?.messages
+    if (!Array.isArray(messages)) return []
+    return messages
+      .map((entry) => historyEntryOf(entry as unknown as OneBotEvent, this.options.selfId))
+      .filter((entry): entry is HistoryEntry => entry !== undefined)
+  }
+
   /** Serialize sends with a minimum gap, because OneBot implementations rate-limit. */
   private throttle<T>(run: () => Promise<T>): Promise<T> {
     const minInterval = this.options.minSendIntervalMs ?? DEFAULT_MIN_SEND_INTERVAL

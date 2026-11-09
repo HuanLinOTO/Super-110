@@ -17,6 +17,7 @@ function config(overrides: Partial<Config> = {}): Config {
     superTurnTimeoutMs: 900_000,
     maxToolRounds: 20,
     longDocMinChars: 200,
+    contextWindow: 8,
     md2imgMaxMarkdownChars: 8_000,
     replyMaxChars: 60,
     maxOutputTokens: 32_768,

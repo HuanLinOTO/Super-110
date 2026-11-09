@@ -16,7 +16,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Domain, DomainSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { GroupPolicy, Ticket } from '../domain/model.ts'
-import { GROUP_DOMAIN, TICKET_DOMAIN } from '../domain/store.ts'
+import { GROUP_DOMAIN, LISTEN_DOMAIN, TICKET_DOMAIN, type Listening } from '../domain/store.ts'
 
 /** The one method this adapter needs from `ctx.storageDomain`. */
 interface FacilityLike {
@@ -37,6 +37,7 @@ function describe(error: unknown): string {
 export class BoardPersistence {
   private tickets: Domain<typeof TICKET_DOMAIN> | undefined
   private groups: Domain<typeof GROUP_DOMAIN> | undefined
+  private listen: Domain<typeof LISTEN_DOMAIN> | undefined
   /**
    * Writes are chained rather than awaited by the caller: a heartbeat must not
    * block the turn that produced it, and two writes to one ticket must still
@@ -72,10 +73,12 @@ export class BoardPersistence {
     try {
       this.tickets = await facility.open(TICKET_DOMAIN)
       this.groups = await facility.open(GROUP_DOMAIN)
+      this.listen = await facility.open(LISTEN_DOMAIN)
       this.options.log('info', `ticket board persisted (${this.tickets.table('ticket').size} restored)`)
     } catch (error: unknown) {
       this.tickets = undefined
       this.groups = undefined
+      this.listen = undefined
       this.options.log('warn', 'ticket persistence unavailable: ' + describe(error))
     }
   }
@@ -122,6 +125,30 @@ export class BoardPersistence {
     await domain.global.set(policy)
   }
 
+  /** The stored listening boundary, or undefined when the config is still the answer. */
+  readListening(): Listening | undefined {
+    const domain = this.listen
+    if (domain === undefined) return undefined
+    try {
+      const stored = domain.global.get()
+      if (stored?.configured !== true) return undefined
+      return { allowGroups: [...stored.allowGroups], allowPrivate: [...stored.allowPrivate] }
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Replace the stored listening boundary. Rejects when nothing is durable. */
+  async writeListening(listening: Listening): Promise<void> {
+    const domain = this.listen
+    if (domain === undefined) throw new Error('super110: listening storage is unavailable')
+    await domain.global.set({
+      configured: true,
+      allowGroups: [...listening.allowGroups],
+      allowPrivate: [...listening.allowPrivate],
+    })
+  }
+
   /** Wait for every queued write to land. */
   async flush(): Promise<void> {
     await this.chain
@@ -132,7 +159,9 @@ export class BoardPersistence {
     await this.chain.catch(() => undefined)
     await this.tickets?.close().catch(() => undefined)
     await this.groups?.close().catch(() => undefined)
+    await this.listen?.close().catch(() => undefined)
     this.tickets = undefined
     this.groups = undefined
+    this.listen = undefined
   }
 }

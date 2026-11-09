@@ -76,7 +76,14 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     persona: ''
     superReasoningEffort: 'off'
     workerReasoningEffort: 'high'
+```
 
+`allowGroups` / `allowPrivate` 在这里只是**出生值**。改运行时不用动这个文件、也不用重启：
+面板 `/super110` 的「群策略」三个框改完点保存即生效，并且写进 `storages/super110_listen.json`，
+下次启动以它为准（启动日志会打一行 `listening boundary restored: N group(s), M private`）。
+想退回配置文件的种子值，删掉那个 json 即可。
+
+```
 - id: super110-onebot
   disabled: false
   config:

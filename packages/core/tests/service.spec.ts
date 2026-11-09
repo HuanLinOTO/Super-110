@@ -4,6 +4,7 @@ import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
 import { Orchestrator } from '../src/service.ts'
 import type { InboundEvent } from '../src/source/contract.ts'
+import type { Listening } from '../src/domain/store.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' }
 
@@ -43,8 +44,45 @@ interface Recorder {
   status: 'idle' | 'running'
 }
 
-function makeService(options: { config?: Partial<Config>; status?: 'idle' | 'running' } = {}) {
+function makeService(
+  options: { config?: Partial<Config>; status?: 'idle' | 'running'; storage?: { listen?: Listening | null } } = {},
+) {
   const record: Recorder = { followups: [], cancels: [], tools: [], status: options.status ?? 'idle' }
+  /** One cell standing in for the durable global the listening boundary lives in. */
+  const listen: { value: Listening | null } = { value: options.storage?.listen ?? null }
+  const table = {
+    get: () => undefined,
+    entries: () => new Map<string, unknown>().entries(),
+    keys: () => new Map<string, unknown>().keys(),
+    get size() {
+      return 0
+    },
+    put: async () => {},
+    delete: async () => true,
+    deleteMany: async () => 0,
+    update: async () => {
+      throw new Error('unused')
+    },
+  }
+  const domains: Record<string, unknown> = {}
+  for (const name of ['super110_ticket', 'super110_group', 'super110_listen']) {
+    domains[name] = {
+      name,
+      global: {
+        get: () =>
+          name === 'super110_listen'
+            ? (listen.value === null
+                ? { configured: false, allowGroups: [], allowPrivate: [] }
+                : { configured: true, ...listen.value })
+            : {},
+        set: async (value: { configured: boolean; allowGroups: string[]; allowPrivate: string[] }) => {
+          listen.value = value.configured ? { allowGroups: value.allowGroups, allowPrivate: value.allowPrivate } : null
+        },
+      },
+      table: () => table,
+      close: async () => {},
+    }
+  }
   const agent = {
     get status() {
       return record.status
@@ -85,10 +123,13 @@ function makeService(options: { config?: Partial<Config>; status?: 'idle' | 'run
         return () => {}
       },
     },
+    ...(options.storage === undefined
+      ? {}
+      : { get: (name: string) => (name === 'storageDomain' ? { open: async (spec: { name: string }) => domains[spec.name] } : undefined) }),
   } as unknown as Context
 
   const service = new Orchestrator({ ctx, config: config(options.config), stateDir: '/tmp/super110' })
-  return { service, record }
+  return { service, record, listen }
 }
 
 function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -257,5 +298,36 @@ describe('Super110 routing', () => {
     })
     await expect(service.startSource('onebot', 'default', {})).rejects.toThrow(/connect failed/)
     await expect(service.deliver(group, { text: '在' })).rejects.toThrow(/no live source/)
+  })
+})
+
+describe('Super110 listening boundary', () => {
+  it('remembers a boundary changed at runtime, because reverting it on restart would silently readmit conversations', async () => {
+    const first = makeService({ storage: {} })
+    await first.service.start()
+    const after = await first.service.setGroupPolicy({ allowGroups: ['111'], allowPrivate: ['222', '333'] })
+    expect(after.allowGroups).toEqual(['111'])
+    expect(first.listen.value).toEqual({ allowGroups: ['111'], allowPrivate: ['222', '333'] })
+
+    // A restart is a fresh Orchestrator over the same store: the seed config
+    // must lose to what the operator set, or the change was never real.
+    const second = makeService({ storage: { listen: first.listen.value } })
+    await second.service.start()
+    expect(second.service.groupPolicy().allowGroups).toEqual(['111'])
+    expect(second.service.groupPolicy().allowPrivate).toEqual(['222', '333'])
+  })
+
+  it('keeps the deployment seed when nobody ever stored a boundary', async () => {
+    const h = makeService({ storage: {} })
+    await h.service.start()
+    expect(h.service.groupPolicy().allowGroups).toEqual(['20001'])
+    expect(h.service.groupPolicy().allowPrivate).toEqual(['10001'])
+  })
+
+  it('lets a stored boundary narrow admission, so a group dropped in the panel stops waking the model', async () => {
+    const h = makeService({ storage: { listen: { allowGroups: [], allowPrivate: [] } } })
+    await h.service.start()
+    expect(await h.service.ingest('onebot', 'default', event())).toBe('dropped-not-listening')
+    expect(h.record.followups).toHaveLength(0)
   })
 })

@@ -12,6 +12,7 @@
 
 import type { ThreadRef, Trigger } from '../domain/model.ts'
 import { threadKey } from '../domain/model.ts'
+import { specNamesThread } from '../domain/list-spec.ts'
 import { check } from '../permission/fence.ts'
 
 /** How the two lists below are read: the sessions they name are the only ones, or the only ones not. */
@@ -86,15 +87,16 @@ export class SeenTriggers {
 
 /** Whether this thread passes the listening list, read the way the deployment chose to read it. */
 export function isListenedThread(thread: ThreadRef, policy: IngestPolicy): boolean {
-  const listed = thread.channel === 'group'
-    ? policy.listenGroups.includes(thread.channelId)
+  const list = thread.channel === 'group'
+    ? policy.listenGroups
     : thread.channel === 'private'
-      ? policy.listenPrivate.includes(thread.channelId)
+      ? policy.listenPrivate
       // Unknown channel kinds are neither admitted nor excluded by a list that was
       // never written for them: a new platform must say how its threads are
       // authorized before it can wake the bot.
       : undefined
-  if (listed === undefined) return false
+  if (list === undefined) return false
+  const listed = list.some((spec) => specNamesThread(spec, thread))
   return policy.listenMode === 'denylist' ? !listed : listed
 }
 
@@ -124,7 +126,11 @@ export function maySpeak(trigger: Trigger, policy: IngestPolicy): boolean {
       adminOnlyGroups: policy.adminOnlyGroups ?? [],
       ...policy.permissionPolicy === undefined ? {} : { overrides: policy.permissionPolicy },
     },
-    { channel: trigger.thread.channel, channelId: trigger.thread.channelId },
+    {
+      channel: trigger.thread.channel,
+      channelId: trigger.thread.channelId,
+      source: trigger.thread.source,
+    },
   ).allowed
 }
 

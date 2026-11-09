@@ -12,6 +12,7 @@
  * @module @super110/core/permission/fence
  */
 
+import { specNamesThread } from '../domain/list-spec.ts'
 import { CAPABILITIES, DEFAULT_POLICY, ROLE_RANK, isRole, type Capability, type Role } from './roles.ts'
 
 /** The asker, as the platform reported them. */
@@ -56,6 +57,11 @@ export interface FenceThread {
   readonly channel: string
   /** The conversation's id on that platform. */
   readonly channelId: string
+  /**
+   * Platform the conversation is on, so a list entry naming one is not read as
+   * an entry for every platform's group with the same number.
+   */
+  readonly source?: string
 }
 
 /** What the fence decided, in full — so a caller can log why, not just yes or no. */
@@ -113,7 +119,7 @@ function requiredFor(capability: Capability, policy: FencePolicy, thread?: Fence
 
   if (capability !== 'chat.wake') return base
   if (thread?.channel !== 'group') return base
-  if (!includes(policy.adminOnlyGroups, thread.channelId)) return base
+  if (!(policy.adminOnlyGroups ?? []).some((spec) => specNamesThread(spec, thread))) return base
   return ROLE_RANK[base] >= ROLE_RANK.admin ? base : 'admin'
 }
 

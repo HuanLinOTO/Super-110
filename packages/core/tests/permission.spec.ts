@@ -173,6 +173,13 @@ describe('adminOnlyGroups', () => {
     expect(check('chat.wake', subjectOf('owner'), restricted, group).allowed).toBe(true)
   })
 
+  it('keys the restriction to the platform when the entry names one', () => {
+    const scoped: FencePolicy = { ...policy, adminOnlyGroups: ['onebot/747348481'] }
+    const telegram: FenceThread = { channel: 'group', channelId: '747348481', source: 'telegram' }
+    expect(check('chat.wake', subjectOf('member'), scoped, { ...group, source: 'onebot' }).required).toBe('admin')
+    expect(check('chat.wake', subjectOf('member'), scoped, telegram).required).toBe('member')
+  })
+
   it('raises the bar only for chat.wake, not for the other capabilities', () => {
     expect(check('ticket.dispatch', subjectOf('member'), restricted, group)).toEqual({
       allowed: true,

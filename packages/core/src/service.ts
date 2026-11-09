@@ -27,6 +27,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import type { ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey } from './domain/model.ts'
+import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
@@ -962,11 +963,15 @@ export class Orchestrator {
       ['group', this.options.config.listenGroups ?? []],
       ['private', this.options.config.listenPrivate ?? []],
     ]
-    for (const [channel, ids] of lists) {
-      for (const raw of ids) {
-        const channelId = raw.trim()
-        if (channelId === '') continue
-        const thread: ThreadRef = { ...origin, channel, channelId }
+    for (const [channel, specs] of lists) {
+      for (const raw of specs) {
+        const parsed = parseListSpec(raw)
+        if (parsed === undefined) continue
+        // A qualified entry names its own platform; an unqualified one is the
+        // deployment's usual single platform, which is whatever spoke last.
+        const owner = parsed.kind === undefined ? origin : this.sourceFor(parsed.kind)
+        if (owner === undefined) continue
+        const thread: ThreadRef = { ...owner, channel, channelId: parsed.channelId }
         const key = threadKey(thread)
         if (!out.has(key)) out.set(key, thread)
       }
@@ -975,15 +980,24 @@ export class Orchestrator {
   }
 
   /**
-   * Which source owns a thread the config names but this process has not seen.
+   * Which source instance owns a thread the config names but this process has
+   * not seen.
    *
-   * The last thread is the truthful answer in every real deployment (one bot,
-   * one platform). The bound-source list is the fallback for a config-driven
-   * send from a process that has not received a single message yet.
+   * Unqualified, the last thread is the truthful answer in every real deployment
+   * (one bot, one platform), and the bound-source list is the fallback for a
+   * config-driven send from a process that has not received a single message yet.
    *
-   * @returns the source identity, or undefined when nothing is bound.
+   * @param kind - platform to resolve, for a config entry that names one.
+   * @returns the source identity, or undefined when nothing answers to that name.
    */
-  private sourceFor(): { source: string; instance: string } | undefined {
+  private sourceFor(kind?: string): { source: string; instance: string } | undefined {
+    if (kind !== undefined) {
+      // Only a bound kind can be addressed: naming a platform that is not
+      // running would hand the model a target whose delivery is certain to fail.
+      const bound = this.router.list().find((key) => key.startsWith(kind + '/'))
+      if (bound === undefined) return undefined
+      return { source: kind, instance: bound.slice(kind.length + 1) }
+    }
     if (this.lastThread !== undefined) {
       return { source: this.lastThread.source, instance: this.lastThread.instance }
     }

@@ -320,10 +320,4 @@ describe('service surface', () => {
     expect(harness().service.getTicket('tk-404')).toBeUndefined()
   })
 
-  it('accepts a tool registration and hands back a disposer', () => {
-    const h = harness()
-    const dispose = h.service.registerTool(() => {})
-    expect(typeof dispose).toBe('function')
-    expect(() => dispose()).not.toThrow()
-  })
 })

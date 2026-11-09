@@ -26,11 +26,14 @@
 
 ```
 平台事件
-  ↓ adaptor-onebot（归一化：CQ 码 → 文本 + 附件 + addressed + origin）
+  ↓ adaptor-<平台>（归一化：平台的形状 → 文本 + 附件 + addressed + origin）
+      onebot：CQ 码 / 消息段，WebSocket 推过来
+      telegram：Update + entities，长轮询取回来
   ↓ Orchestrator.ingest
       ├─ origin === 'bot'                  → 丢（防自激）
       ├─ 已见过的 trigger id                → 丢（重连重放）
       ├─ 名单挡掉（白名单：不在名单里；黑名单：在名单里）→ 丢（不替没请它的群干活）
+      │    条目可以写成 kind/id，两个平台同号也不互相冒充
       ├─ 该会话有 open 票据                 → 扇出给那个 worker（不过 gate）
       └─ 其余
            ├─ 没 @ 也没引用机器人            → 丢（ambient）

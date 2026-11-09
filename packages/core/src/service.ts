@@ -27,6 +27,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import type { ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey } from './domain/model.ts'
+import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
@@ -40,6 +41,7 @@ import { TicketBoard } from './dispatch/tickets.ts'
 import { cancelTool, dispatchTool, retryTool, statusTool } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
+import { historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import type { Ticket } from './domain/model.ts'
@@ -246,6 +248,13 @@ export class Orchestrator {
         agentCtx.tools.register(cancelTool(shared))
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
+        agentCtx.tools.register(historyTool({
+          read: (thread, count) => this.readHistory(thread, count),
+          currentThread: () => this.lastThread,
+          resolveThread: (hint) => this.findThread(hint),
+          defaultCount: 20,
+          maxCount: 50,
+        }))
         for (const install of this.externalTools) install(agentCtx)
       },
     })
@@ -484,10 +493,10 @@ export class Orchestrator {
     // A quote is a pointer, and both consumers of this message — the worker it
     // fans out to and the router that answers it — need the same resolved
     // words. Resolved once here, before either of them is built.
-    const quoted = await this.resolveQuote(kind, instance, trigger)
+    const quoted = await this.resolveQuote(trigger)
     // The lead-up is fetched rather than remembered: only the messages that
     // get here are worth the round trip, and ambient traffic never does.
-    const context = await this.readLeadUp(kind, instance, trigger, event.eventId)
+    const context = await this.readLeadUp(trigger, event.eventId)
 
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
@@ -580,25 +589,19 @@ export class Orchestrator {
    * model, and it must not be silently dropped either — the model has to know
    * the difference between "no quote" and "a quote I cannot see".
    *
-   * @param kind - source kind that reported the trigger.
-   * @param instance - that kind's instance name.
-   * @param trigger - the inbound event.
+   * @param trigger - the inbound event; its thread names the source.
    * @returns the quoted message, `'unavailable'`, or undefined for no quote.
    */
-  private async resolveQuote(
-    kind: string,
-    instance: string,
-    trigger: Trigger,
-  ): Promise<QuotedMessage | 'unavailable' | undefined> {
+  private async resolveQuote(trigger: Trigger): Promise<QuotedMessage | 'unavailable' | undefined> {
     if (trigger.replyTo === undefined) return undefined
-    const source = this.sources.get(kind, instance)
+    const source = this.sources.get(trigger.thread.source, trigger.thread.instance)
     if (source?.message === undefined) return 'unavailable'
     try {
       const entry = await source.message(trigger.thread, trigger.replyTo)
       if (entry === undefined) return 'unavailable'
       return { sender: entry.sender, text: entry.text, at: entry.at }
     } catch (error: unknown) {
-      this.hostLog('warn', 'quote lookup failed on ' + kind + '/' + instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'quote lookup failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
       return 'unavailable'
     }
   }
@@ -609,29 +612,38 @@ export class Orchestrator {
    * Bounded by configuration and by `clip` at render time: a window that grows
    * with the group's chatter is a prompt that grows with it.
    *
-   * @param kind - source kind that reported the trigger.
-   * @param instance - that kind's instance name.
-   * @param trigger - the inbound event.
+   * @param trigger - the inbound event; its thread names the conversation.
    * @param eventId - platform id of the trigger itself, excluded from the answer.
    * @returns earlier messages, oldest first; empty when nothing is available.
    */
-  private async readLeadUp(
-    kind: string,
-    instance: string,
-    trigger: Trigger,
-    eventId: string,
-  ): Promise<readonly ContextMessage[]> {
+  private async readLeadUp(trigger: Trigger, eventId: string): Promise<readonly ContextMessage[]> {
     const window = this.options.config.contextWindow ?? 0
     if (window <= 0) return []
-    const source = this.sources.get(kind, instance)
-    if (source?.history === undefined) return []
+    // One row more than the window, so this message can be recognized and dropped.
+    const recent = await this.readHistory(trigger.thread, window + 1)
+    if (recent === 'unreadable') return []
+    return recent.filter((entry) => entry.id !== eventId).slice(-window)
+  }
+
+  /**
+   * Read one conversation's recent messages from whichever source owns it.
+   *
+   * `'unreadable'` rather than a throw, because two callers want different
+   * things from that fact: the lead-up quietly omits itself, and the history
+   * tool says so out loud so the model stops pretending it remembers.
+   *
+   * @param thread - the conversation to read.
+   * @param count - the most rows to return.
+   * @returns messages oldest first, or `'unreadable'`.
+   */
+  private async readHistory(thread: ThreadRef, count: number): Promise<readonly HistoryEntry[] | 'unreadable'> {
+    const source = this.sources.get(thread.source, thread.instance)
+    if (source?.history === undefined) return 'unreadable'
     try {
-      const recent = await source.history(trigger.thread, window + 1)
-      // The newest row is the message being answered; it is already in the prompt.
-      return recent.filter((entry) => entry.id !== eventId).slice(-window)
+      return await source.history(thread, count)
     } catch (error: unknown) {
-      this.hostLog('warn', 'lead-up read failed on ' + kind + '/' + instance + ': ' + (error instanceof Error ? error.message : String(error)))
-      return []
+      this.hostLog('warn', 'history read failed on ' + thread.source + '/' + thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      return 'unreadable'
     }
   }
 

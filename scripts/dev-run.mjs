@@ -1,25 +1,33 @@
 /**
- * Start the isolated dev instance.
+ * Start the isolated dev instance, in this terminal.
  *
- * Two things this exists to prevent:
+ * Three things this exists to prevent:
  *
  * 1. **Typing keys on a command line.** Secrets live in
- *    \`<DSH_HOME>/.credentials.yaml\` under \`refs:\`, and this launcher turns each
+ *    <DSH_HOME>/.credentials.yaml under \`refs:\`, and this launcher turns each
  *    entry into an environment variable. A plugin keyed by \`apiKeyEnv\` finds it
  *    and nothing secret ever reaches a shell history or the repository.
- * 2. **Borrowing the operator's DSH_HOME.** The home defaults to \`<repo>/.dsh-dev\`,
+ * 2. **Borrowing the operator's DSH_HOME.** The home defaults to <repo>/.dsh-dev,
  *    which is gitignored, so a dev run cannot fight the real installation over
  *    credentials, ports or session state.
+ * 3. **Running yesterday's build.** It rebuilds first. dsh loads \`lib/\` and
+ *    \`tsc -b\` is incremental, so a skipped rebuild looks exactly like "my change
+ *    did nothing".
  *
- *   node scripts/dev-run.mjs                     # background, logs to <home>/dev.out.log
- *   node scripts/dev-run.mjs --foreground        # in this terminal
- *   node scripts/dev-run.mjs --profile dev --detach
+ * It stays in the foreground on purpose: that is what \`pnpm dev\` means
+ * everywhere else, and Ctrl-C is the stop button. To run it detached, hand the
+ * job to the shell — \`Start-Process\` on Windows, \`nohup … &\` elsewhere — which
+ * is also the only way to get a process that truly outlives this one.
+ *
+ *   pnpm dev
+ *   node scripts/dev-run.mjs --profile dev --no-build
+ *   Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WindowStyle Hidden
  *
  * @module scripts/dev-run
  */
 
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,20 +47,19 @@ const has = (name) => process.argv.includes('--' + name)
 const home = resolve(flag('home', join(here, '..', '.dsh-dev')))
 const profile = flag('profile', 'dev')
 const bin = resolve(flag('bin', join(homedir(), '.dsh', 'source', 'current', 'apps', 'cli', 'lib', 'bin.js')))
-const outLog = resolve(flag('log', join(home, 'dev.out.log')))
-const errLog = resolve(flag('err-log', join(home, 'dev.err.log')))
-const foreground = has('foreground')
 
 if (!existsSync(home)) {
   console.error('FAIL: ' + home + ' does not exist.')
+  console.error('      That is the profile directory this instance runs against. Create it first:')
+  console.error('        pnpm run link:dev')
   process.exit(1)
 }
 if (!existsSync(bin)) {
-  console.error('FAIL: dsh CLI not found at ' + bin + ' (pass --bin).')
+  console.error('FAIL: dsh CLI not found at ' + bin + ' (pass --bin <.../apps/cli/lib/bin.js>).')
   process.exit(1)
 }
 
-/** \`refs:\` holds one \`NAME: value\` pair per line; that is all this needs. */
+/** The refs section holds one NAME: value pair per line; that is all this needs. */
 function readRefs(file) {
   if (!existsSync(file)) return {}
   const text = readFileSync(file, 'utf8')
@@ -68,25 +75,21 @@ function readRefs(file) {
   return refs
 }
 
+if (!has('no-build')) {
+  const build = spawnSync('pnpm', ['run', 'build'], { stdio: 'inherit', shell: true })
+  if (build.status !== 0) {
+    console.error('FAIL: build failed; not starting.')
+    process.exit(1)
+  }
+}
+
 const refs = readRefs(join(home, '.credentials.yaml'))
 const env = { ...process.env, DSH_HOME: home, ...refs }
-const argv = [bin, '--profile', profile, '--no-open']
 
-console.log('home    ' + home)
-console.log('profile ' + profile)
-console.log('secrets ' + (Object.keys(refs).join(', ') || '(none)'))
+console.log('home     ' + home)
+console.log('profile  ' + profile)
+console.log('secrets  ' + (Object.keys(refs).join(', ') || '(none)'))
+console.log('')
 
-if (foreground) {
-  const child = spawn(process.execPath, argv, { stdio: 'inherit', env })
-  child.on('exit', (code) => process.exit(code ?? 0))
-} else {
-  mkdirSync(dirname(outLog), { recursive: true })
-  writeFileSync(outLog, '')
-  writeFileSync(errLog, '')
-  const out = openSync(outLog, 'a')
-  const err = openSync(errLog, 'a')
-  const child = spawn(process.execPath, argv, { detached: true, stdio: ['ignore', out, err], env })
-  child.unref()
-  console.log('pid     ' + String(child.pid))
-  console.log('log     ' + outLog)
-}
+const child = spawn(process.execPath, [bin, '--profile', profile, '--no-open'], { stdio: 'inherit', env })
+child.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 0 : 1)))

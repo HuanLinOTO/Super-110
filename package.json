@@ -19,6 +19,7 @@
     "build": "tsc -b && pnpm --filter @super110/panel run build:client",
     "check": "pnpm run typecheck && pnpm run test",
     "clean": "tsc -b --clean",
+    "dev": "node scripts/dev-run.mjs --profile dev",
     "link:dev": "node scripts/dev-link.mjs"
   },
   "devDependencies": {

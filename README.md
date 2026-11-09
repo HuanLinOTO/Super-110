@@ -36,22 +36,45 @@ pnpm check          # typecheck + test
 pnpm run build
 ```
 
-### 本地开发：**必须**用独立的 DSH_HOME
+### 起一个实例：`pnpm dev`
 
 ```sh
-# 独立的 DSH_HOME，绝不碰操作员自己的 ~/.dsh
+pnpm run link:dev   # 第一次：把每个包链进 .dsh-dev 的 dev profile
+pnpm dev            # 构建后在前台起实例，Ctrl-C 停
+```
+
+`dev` 只做三件事，都不该由你手工记：
+
+1. **先构建**。dsh 加载的是 `lib/`，而 `tsc -b` 是增量的 —— 忘了重建就得到「我改了代码但没反应」，和真实 bug 长得一模一样。
+2. **固定 `DSH_HOME=.dsh-dev`**，绝不碰操作员自己的 `~/.dsh`。
+3. **密钥从 profile 的凭据文件读**（`.dsh-dev/.credentials.yaml` 的 `refs:`），转成环境变量再启动。密钥不进 shell 历史，也不进仓库。
+
+要后台跑就交给 shell —— `pnpm dev` 故意是前台阻塞的，和 `vite` / `next dev` 一致：
+
+```powershell
+Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WorkingDirectory $PWD -WindowStyle Hidden `
+  -RedirectStandardOutput '.dsh-dev/dev.out.log' -RedirectStandardError '.dsh-dev/dev.err.log'
+```
+
+```sh
+nohup node scripts/dev-run.mjs > .dsh-dev/dev.out.log 2>&1 &
+```
+
+（试过自带 detach 的 `dev:bg`：Windows 上 pnpm 会一直等那个脱离的子进程，命令永不返回。后台化是 shell 的职责。）
+
+日志里的 `dsh web: http://127.0.0.1:3100/?token=…` 就是 GUI 地址，**每次重启 token 都会变**。停止：`Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`。
+
+### 本地开发：**必须**用独立的 DSH_HOME
+
+`dev` 已经替你做了，手工启动时等价于：
+
+```sh
 export DSH_HOME="$PWD/.dsh-dev"        # PowerShell: $env:DSH_HOME = "$PWD\.dsh-dev"
 export SUPER110_LLM_API_KEY='…'
-
-dsh plugin --profile dev add link:packages/core
-dsh plugin --profile dev add link:packages/source-onebot
-dsh plugin --profile dev add @deepseek-ai/dsh-web-app@0.2.2-rc.1
-
 dsh --profile dev --no-open
 ```
 
-它的 profile patch（`.dsh-dev/profiles/dev/cordis.patch.yml`）里放部署相关的值：网关路由、监听白名单、OneBot endpoint/token/selfId、以及一个**独立端口**。
-
+`link:dev` 做的是那串 `dsh plugin --profile dev add link:packages/*`，写在 `scripts/dev-link.mjs` 里。
 为什么必须隔离：共用一个 `DSH_HOME` 会和操作员的日常实例抢 credentials、抢 state 目录、抢端口；他的 profile 里也会混进不属于他的东西。
 
 ### 验证网关

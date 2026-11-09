@@ -1,28 +1,13 @@
-/**
- * The IM-specific panel: what a person must handle, for conversation channels.
- *
- * Three blocks, and only three, because everything else is already a harness
- * panel: which tickets are waiting on a person (`roster`, `jobs` and the
- * unanswered-question inbox live in the shell), which groups may wake the bot,
- * and what an outbound message would look like before it is sent. Redrawing a
- * panel the shell already has is how two views of the same fact start to
- * disagree.
- *
- * The route is a plain HTTP prefix with a self-contained page rather than a
- * browser half-package: `tsc -b` emits no client bundle, and a page that needs
- * no build step cannot drift out of sync with one.
- *
- * @module @super110/panel
- */
-
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { PanelService, WebServerService } from './contract.ts'
+import type { ConfigEditorService, LlmService, PanelService, WebServerService } from './contract.ts'
 import { createPanel, normalizeBase } from './routes.ts'
+import { createSectionRegistry } from './settings.ts'
 
 export * from './contract.ts'
 export * from './page.ts'
 export * from './routes.ts'
+export * from './settings.ts'
 export * from './validate.ts'
 export * from './views.ts'
 
@@ -46,6 +31,23 @@ export const Config: Schema<Config> = Schema.object({
   endedLimit: Schema.natural().max(500).default(20),
 })
 
+/**
+ * Read one host service without declaring it in `inject`.
+ *
+ * A headless deployment has no `configEditor` and no `llm`, and demanding either
+ * would cost the bot its activation to gain a form nobody can open. The same
+ * structural read the panel already uses for `ctx.super110`.
+ *
+ * @param ctx - the plugin context.
+ * @param service - host service name.
+ * @returns the service, or undefined when this profile has none.
+ */
+function hostService<T>(ctx: Context, service: string): T | undefined {
+  const getter = (ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get
+  // strict=false: absence is a deployment shape, not an error.
+  return typeof getter === 'function' ? getter.call(ctx, service, false) as T | undefined : undefined
+}
+
 export function apply(ctx: Context, config: Config): void {
   // Read, not `ctx.super110`: the service is typed structurally (src/contract.ts),
   // so this package compiles without `@super110/core`'s type surface and cannot
@@ -57,6 +59,25 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const base = normalizeBase(config.path)
+
+  // The sections the settings page shows. The registry is this package's own:
+  // every other plugin claims its section through `ctx.super110Settings` while
+  // it is loaded, so a section appears exactly as long as its rows do.
+  const registry = createSectionRegistry()
+  ctx.provide('super110Settings', {
+    register: (section: Parameters<typeof registry.register>[0]) => registry.register(section),
+    list: () => registry.list(),
+  })
+  // Rows this deployment's own patch mounts, grouped once here rather than
+  // repeated in every package: a section is a view of the row ids, and these
+  // three belong together for whoever runs the bot.
+  // Claimed without a disposer on purpose: the registry is this apply's own
+  // object, so it dies with the plugin and there is nothing to withdraw from.
+  // The model choice is the harness's own row, claimed here so it reads as one
+  // setting rather than as a row named after a package.
+  registry.register({ id: 'model', title: '模型', order: 5, entries: ['agent-default-model'] })
+  registry.register({ id: 'bot', title: '机器人', order: 10, entries: ['super110-core', 'super110-onebot'] })
+  registry.register({ id: 'panel', title: '面板', order: 20, entries: ['super110-panel'] })
 
   // `webServer` is deliberately not in the plugin's own `inject`: a headless
   // deployment has no web server, and demanding one would cost the bot its
@@ -70,6 +91,9 @@ export function apply(ctx: Context, config: Config): void {
       base,
       endedLimit: config.endedLimit,
       sseIntervalMs: config.sseIntervalMs,
+      registry,
+      configEditor: hostService<ConfigEditorService>(scope, 'configEditor'),
+      llm: hostService<LlmService>(scope, 'llm'),
     })
     scope.effect(() => {
       const unmount = server.register({ kind: 'prefix', path: base, handler: panel.handler })

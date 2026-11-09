@@ -8,7 +8,6 @@
 
 import { Readable } from 'node:stream'
 import type {
-  GroupPolicyPatch,
   GroupPolicyView,
   PanelRequest,
   PanelResponse,
@@ -88,16 +87,6 @@ export class FakeService implements PanelService {
 
   groupPolicy(): GroupPolicyView {
     return this.policy
-  }
-
-  setGroupPolicy(patch: GroupPolicyPatch): Promise<void> {
-    this.policy = {
-      allowGroups: patch.allowGroups ?? this.policy.allowGroups,
-      adminOnlyGroups: patch.adminOnlyGroups ?? this.policy.adminOnlyGroups,
-      allowPrivate: patch.allowPrivate ?? this.policy.allowPrivate,
-      owners: this.policy.owners,
-    }
-    return Promise.resolve()
   }
 
   previewOutbound(input: PreviewInput): PreviewView {

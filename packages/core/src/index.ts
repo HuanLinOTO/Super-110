@@ -25,6 +25,7 @@ export * from './tools/wait.ts'
 export * from './domain/model.ts'
 export * from './domain/stage.ts'
 export * from './domain/store.ts'
+export * from './permission/index.ts'
 export * from './prompt/persona.ts'
 export * from './service.ts'
 export * from './agent/super-session.ts'
@@ -67,14 +68,15 @@ export interface Config {
   replyMaxChars: number
   /** Output token ceiling per request. Reasoning spends from the same budget. */
   maxOutputTokens: number
-  /** pi-ai provider route the two presets share. */
-  llmProvider: string
-  /** Model id on that route. */
-  llmModel: string
-  /** Reasoning strength for Super: `off` buys latency for replies. */
-  superReasoningEffort: 'off' | 'low' | 'high'
-  /** Reasoning strength for workers: `high` buys quality for the work. */
-  workerReasoningEffort: 'off' | 'low' | 'high'
+  /**
+   * Reasoning strength for workers.
+   *
+   * The route itself is not configured here: Super and its workers run on the
+   * harness's own default model (`agentDefaultModel`), which a person picks once
+   * in 十一灵 → 设置. This field only decides how hard a worker thinks on that
+   * route; empty inherits whatever the parent turn is running with.
+   */
+  workerReasoningEffort: '' | 'off' | 'low' | 'high'
   /** Permission preset applied to the Super session. */
   permissionPreset: string
   /**
@@ -94,6 +96,21 @@ export interface Config {
   superAgentPreset: string
   /** Owner uids: privileged operations and sensitive files. */
   owners: string[]
+  /**
+   * Uids allowed to do what an owner may do, without being an owner.
+   *
+   * `owners` stays the short list that also guards sensitive files; this is the
+   * wider list handed to the people who run rooms.
+   */
+  admins: string[]
+  /**
+   * Capability to minimum role, overriding the built-in table.
+   *
+   * Keyed by capability (`chat.wake`, `ticket.control`, ...), valued by role
+   * (`guest`, `member`, `admin`, `owner`). An unknown key or an unknown role is
+   * ignored rather than guessed at, so a typo neither tightens nor opens a door.
+   */
+  permissionPolicy: Record<string, string>
   /** Groups where only an admin (or an owner) may wake the bot. */
   adminOnlyGroups: string[]
   /**
@@ -113,31 +130,30 @@ export interface Config {
 }
 
 export const Config: Schema<Config> = Schema.object({
-  stateDir: Schema.string().default(''),
-  maxWorkers: Schema.natural().min(1).max(16).default(3),
-  heartbeatTimeoutMs: Schema.natural().min(1000).default(60_000),
-  workerTurnTimeoutMs: Schema.natural().min(1000).default(600_000),
-  backgroundJobLimitMs: Schema.natural().min(1000).default(1_800_000),
-  superTurnTimeoutMs: Schema.natural().min(1000).default(900_000),
-  watchdogIntervalMs: Schema.natural().min(500).default(5000),
-  maxToolRounds: Schema.natural().min(1).max(200).default(20),
-  longDocMinChars: Schema.natural().min(1).default(200),
-  md2imgMaxMarkdownChars: Schema.natural().min(1).default(8_000),
-  replyMaxChars: Schema.natural().min(1).default(60),
-  maxOutputTokens: Schema.natural().min(1).default(32_768),
-  llmProvider: Schema.string().default('super110-gateway'),
-  llmModel: Schema.string().default('GLM5.2N'),
-  superReasoningEffort: Schema.union(['off', 'low', 'high']).default('off'),
-  workerReasoningEffort: Schema.union(['off', 'low', 'high']).default('high'),
-  permissionPreset: Schema.string().default('workspace-write'),
-  workerAgentPreset: Schema.string().default('super110-worker'),
-  superAgentPreset: Schema.string().default('super110-router'),
-  owners: Schema.array(Schema.string()).default([]),
-  adminOnlyGroups: Schema.array(Schema.string()).default([]),
-  sendTargets: Schema.array(Schema.string()).default([]),
-  persona: Schema.string().default(''),
-  allowGroups: Schema.array(Schema.string()).default([]),
-  allowPrivate: Schema.array(Schema.string()).default([]),
+  stateDir: Schema.string().description('状态目录（留空用 DSH_HOME/super110）').default(''),
+  maxWorkers: Schema.natural().min(1).max(16).description('同时干活的工人数').default(3),
+  heartbeatTimeoutMs: Schema.natural().min(1000).description('票据多久没回报算卡住').default(60_000),
+  workerTurnTimeoutMs: Schema.natural().min(1000).description('一个工人最多干多久').default(600_000),
+  backgroundJobLimitMs: Schema.natural().min(1000).description('后台任务的回收时限').default(1_800_000),
+  superTurnTimeoutMs: Schema.natural().min(1000).description('上级一次思考最多多久').default(900_000),
+  watchdogIntervalMs: Schema.natural().min(500).description('看门狗巡检间隔').default(5000),
+  maxToolRounds: Schema.natural().min(1).max(200).description('一次回话里最多几轮工具').default(20),
+  longDocMinChars: Schema.natural().min(1).description('超过多少字要转成图').default(200),
+  md2imgMaxMarkdownChars: Schema.natural().min(1).description('转图时最多接收多少 markdown').default(8_000),
+  replyMaxChars: Schema.natural().min(1).description('一句话结论的字数上限').default(60),
+  maxOutputTokens: Schema.natural().min(1).description('单次请求的输出上限').default(32_768),
+  workerReasoningEffort: Schema.union(['', 'off', 'low', 'high']).description('工人的思考等级（空=跟随上级）').default(''),
+  permissionPreset: Schema.string().description('上级会话的权限预设').default('workspace-write'),
+  workerAgentPreset: Schema.string().description('工人用的预设').default('super110-worker'),
+  superAgentPreset: Schema.string().description('上级用的预设').default('super110-router'),
+  owners: Schema.array(Schema.string()).description('主人 QQ 号').default([]),
+  admins: Schema.array(Schema.string()).description('管理员 QQ 号').default([]),
+  permissionPolicy: Schema.dict(Schema.string()).description('能力 → 最低角色（覆盖默认表）').default({}),
+  adminOnlyGroups: Schema.array(Schema.string()).description('只许管理员开口的群').default([]),
+  sendTargets: Schema.array(Schema.string()).description('允许发送的目标（channel:id）').default([]),
+  persona: Schema.string().description('覆盖内置人设（空=用内置）').default(''),
+  allowGroups: Schema.array(Schema.string()).description('允许唤醒的群').default([]),
+  allowPrivate: Schema.array(Schema.string()).description('允许唤醒的私聊').default([]),
 })
 
 /**

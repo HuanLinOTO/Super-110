@@ -66,13 +66,6 @@ export interface GroupPolicyView {
   readonly owners: readonly string[]
 }
 
-/** The three editable allow lists. `owners` is config, not policy. */
-export interface GroupPolicyPatch {
-  readonly allowGroups?: readonly string[]
-  readonly adminOnlyGroups?: readonly string[]
-  readonly allowPrivate?: readonly string[]
-}
-
 /** A candidate outbound message, before it is sent. */
 export interface PreviewInput {
   readonly text?: string
@@ -96,9 +89,88 @@ export interface PanelService {
   retryTicket(id: string): Promise<void>
   /** Live stage of one ticket; `undefined` once it ended. */
   stageOf(id: string): string | undefined
+  /** Read-only: who may wake the bot is config, written through the config editor. */
   groupPolicy(): GroupPolicyView
-  setGroupPolicy(patch: GroupPolicyPatch): Promise<void>
   previewOutbound(input: PreviewInput): PreviewView
+}
+
+/**
+ * One addressable profile patch row, as the host config editor holds it.
+ *
+ * `options.id` is the row id the profile patch addresses (`super110-core`), and
+ * `fiber.runtime.Config` is the row's live Schemastery schema — the only place a
+ * form's field list can come from. A row without one has nothing to render.
+ */
+export interface ConfigRowEntry {
+  readonly options: {
+    readonly id: string
+    readonly name: string
+    /** The row's config as the profile patch stores it, before schema defaults. */
+    readonly config?: unknown
+  }
+  readonly fiber?:
+    | { readonly runtime?: { readonly Config?: unknown } | null }
+    | null
+    | undefined
+}
+
+/** One row's two layers: what the package ships next to what the profile says. */
+export interface ConfigRowState {
+  readonly entry: ConfigRowEntry
+  /** The composed layer the package and its own patch contribute. */
+  readonly inherited: Record<string, unknown>
+  /** What the profile patch overrides, which is what an edit writes. */
+  readonly override: Record<string, unknown>
+}
+
+/**
+ * The host config editor.
+ *
+ * Config writes go through it and nowhere else, because it is the only writer
+ * that does the whole job: the row's own schema validates the candidate, a file
+ * lock plus an atomic write protect the document, and the row is reloaded through
+ * the normal loader path so a change actually takes effect. Anything the panel
+ * wrote itself would be a second, weaker copy of those four steps.
+ */
+export interface ConfigEditorService {
+  /** Absolute path of the profile `cordis.patch.yml` this service edits. */
+  readonly documentPath: string
+  /** Every addressable row, with both of its layers. */
+  configuration(): readonly ConfigRowState[]
+  /**
+   * Validate, persist and reload one row.
+   *
+   * @param entry - the row to edit, taken from {@link ConfigEditorService.configuration}.
+   * @param change - derives the next raw config from the row's current raw config;
+   *   throwing inside aborts the edit before anything is persisted.
+   */
+  edit(
+    entry: ConfigRowEntry,
+    change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>,
+  ): Promise<void>
+}
+
+/** One provider route in the host model catalog. */
+export interface LlmProviderInfo {
+  readonly id: string
+  readonly name: string
+}
+
+/** One model on a provider route, with the reasoning efforts it publishes. */
+export interface LlmModelInfo {
+  readonly id: string
+  readonly name: string
+  readonly reasoning?: {
+    readonly efforts: readonly { readonly id: string; readonly name: string }[]
+    readonly defaultEffort?: string
+  }
+}
+
+/** The host model catalog the panel's model picker reads. */
+export interface LlmService {
+  listProviders(): readonly LlmProviderInfo[]
+  /** Rejects for a route that cannot enumerate models; the caller keeps the rest. */
+  listModels(provider: string): Promise<readonly LlmModelInfo[]>
 }
 
 /** The host web server, reduced to the one method used here. */

@@ -96,10 +96,13 @@ describe('GET /api/tickets', () => {
 })
 
 describe('group policy', () => {
-  it('reads the policy and keeps owners out of the patch surface', async () => {
+  it('reads the policy over its own route', async () => {
     const service = new FakeService()
     const panel = panelOf(service)
-    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/groups' })
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/group-policy',
+    })
+    expect(response.status).toBe(200)
     expect(json).toEqual({
       allowGroups: ['1001'],
       adminOnlyGroups: ['2002'],
@@ -108,67 +111,45 @@ describe('group policy', () => {
     })
   })
 
-  it('writes a patch through and answers with the state it produced', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response, json } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/groups',
-      method: 'PUT',
-      body: { allowGroups: [' 5005 ', '5005'] },
-    })
-    expect(response.status).toBe(200)
-    expect(json).toMatchObject({ ok: true, groups: { allowGroups: ['5005', '5005'], owners: ['4004'] } })
-    expect(service.policy.allowGroups).toEqual(['5005', '5005'])
-  })
-
-  it('refuses an unknown field, leaving the stored policy untouched', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response, json } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/groups',
-      method: 'PUT',
-      body: { owners: ['6666'] },
-    })
-    expect(response.status).toBe(400)
-    expect(String((json as { error: string }).error)).toContain('owners')
-    expect(service.policy.owners).toEqual(['4004'])
-  })
-
-  it('refuses a body that sets nothing', async () => {
+  it('no longer offers a write: that is a config row now, written through the settings route', async () => {
     const service = new FakeService()
     const panel = panelOf(service)
     const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/groups',
-      method: 'PUT',
-      body: {},
-    })
-    expect(response.status).toBe(400)
-  })
-
-  it('refuses a cross-origin write, because the route carries no credentials of its own', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/groups',
+      url: BASE + '/api/group-policy',
       method: 'PUT',
       body: { allowGroups: [] },
+    })
+    expect(response.status).toBe(405)
+    expect(response.headers['Allow']).toBe('GET')
+    expect(service.policy.allowGroups).toEqual(['1001'])
+  })
+})
+
+describe('origin guard', () => {
+  it('refuses a cross-origin write on a surviving route', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/tickets/tk-1/cancel',
+      method: 'POST',
+      body: { reason: '换个做法' },
       headers: { origin: 'http://evil.test', host: '127.0.0.1:3080' },
     })
     expect(response.status).toBe(403)
-    expect(service.policy.allowGroups).toEqual(['1001'])
+    expect(service.cancelled).toEqual([])
   })
 
   it('accepts a write from the page it serves', async () => {
-    const service = new FakeService()
+    const service = new FakeService().add(ticket({ id: 'tk-1' }))
     const panel = panelOf(service)
     const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/groups',
-      method: 'PUT',
-      body: { allowGroups: [] },
+      url: BASE + '/api/tickets/tk-1/cancel',
+      method: 'POST',
+      body: { reason: '换个做法' },
       headers: { origin: 'http://127.0.0.1:3080', host: '127.0.0.1:3080' },
     })
     expect(response.status).toBe(200)
-    expect(service.policy.allowGroups).toEqual([])
+    expect(service.cancelled).toEqual([{ id: 'tk-1', reason: '换个做法' }])
   })
 })
 

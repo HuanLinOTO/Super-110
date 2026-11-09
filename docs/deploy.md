@@ -74,14 +74,12 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     sendTargets: ['group:群号', 'private:你的QQ号']
     # 非空则替换内置人设
     persona: ''
-    superReasoningEffort: 'off'
     workerReasoningEffort: 'high'
 ```
 
-`allowGroups` / `allowPrivate` 在这里只是**出生值**。改运行时不用动这个文件、也不用重启：
-面板 `/super110` 的「群策略」三个框改完点保存即生效，并且写进 `storages/super110_listen.json`，
-下次启动以它为准（启动日志会打一行 `listening boundary restored: N group(s), M private`）。
-想退回配置文件的种子值，删掉那个 json 即可。
+`allowGroups` / `allowPrivate` / `adminOnlyGroups` **只存在这一处**。改它们不必手改文件：WebUI 左侧栏 →「十一灵」→ 右上角齿轮 →「机器人」分区，保存后写回的就是这个 `cordis.patch.yml`（走 dsh 的 `configEditor`：该行 schema 校验 → 文件锁 → 原子写 → 触发那一行重载）。代价是保存时 `super110-core` 会重启一次，会话本身持久化，历史不丢。
+
+这块以前在 `storages/super110_listen.json` 里存过第二份，已经删掉了 —— 同一个问题有两个答案时，只写一边的人就开始怀疑人生。
 
 ```
 - id: super110-onebot
@@ -129,17 +127,15 @@ node scripts/dev-run.mjs --foreground     # 前台
 
 `refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY` / `SUPER110_IMAGE_API_KEY`），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
 
-**改完代码只跑 `pnpm run build`，不要重启。** 前提是 profile 里有这一行：
+**改完代码要 `pnpm run build` + 重启。** 原生 HMR 指望不上：`packages/*/lib` 的变化到不了模块替换那一步，插件会继续跑旧代码（`docs/STATUS.md` #39 有完整证据链）。原因之一是 `@deepseek-ai/dsh-hmr` 需要 node 的 `--expose-internals`，没有它服务的构造函数直接抛错、而 profile 里那行照旧存在——所以你看到的是「什么都没在监听」的静默。`scripts/dev-run.mjs` 已经带上了这个 flag。
+
+要是哪天想让 HMR 真的工作，它是这样配的（`root` 是 chokidar 5 的路径，**不支持 glob**，写真实目录；只在进程启动时读，改完要重启一次）：
 
 ```yaml
 - id: hmr
   config:
-    root: ['/abs/path/to/repo/packages/*/lib']   # 必须绝对路径
+    root: ['/abs/path/to/repo/packages']
 ```
-
-带 `..` 的相对 glob 不行 —— 实测 `../../../packages/*/lib` 静默失效，绝对路径才行。
-
-dsh 的 HMR 会重新导入变了的模块并重启受影响的插件行，进程与 WebUI token 都不变。少了这句 `root`（默认 `[]`），它只监听 composition 文件，`lib/` 的变化要等到下次重启才生效。**这一行只能改完重启一次**：在线编辑 `- id: hmr` 会让它重载自身，此后静默失效。
 
 生产则直接：
 

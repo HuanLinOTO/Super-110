@@ -10,7 +10,10 @@ interface FakeCtx {
   readonly injected: string[][]
   readonly disposers: (() => unknown)[]
   readonly unmounts: string[]
+  /** Services this plugin provided, by name. */
+  readonly provided: Record<string, unknown>
   get(name: string): unknown
+  provide(name: string, value: unknown): () => void
   inject(deps: string[], callback: (scope: FakeCtx) => void): void
   effect(body: () => () => unknown): void
 }
@@ -27,7 +30,14 @@ function fakeCtx(services: Record<string, unknown>, options: { webServer?: boole
     injected: [],
     disposers: [],
     unmounts: [],
+    provided: {},
     get: (serviceName) => services[serviceName],
+    provide(serviceName: string, value: unknown) {
+      ctx.provided[serviceName] = value
+      return () => {
+        delete ctx.provided[serviceName]
+      }
+    },
     inject(deps, callback) {
       ctx.injected.push([...deps])
       if (deps.every((dep) => services[dep] !== undefined)) callback(ctx)
@@ -107,6 +117,21 @@ describe('apply', () => {
     const ctx = fakeCtx({})
     apply(ctx as unknown as Context, CONFIG)
     expect(ctx.routes).toEqual([])
+    // No panel, no settings page: publishing the slot would outlive the view.
+    expect(ctx.provided['super110Settings']).toBeUndefined()
+  })
+
+  it('publishes the settings slot and claims this deployment\'s own sections', () => {
+    const ctx = fakeCtx({ super110: new FakeService() })
+    apply(ctx as unknown as Context, CONFIG)
+    const slot = ctx.provided['super110Settings'] as {
+      register(section: { id: string; title: string; entries: readonly string[] }): () => void
+      list(): readonly { id: string }[]
+    }
+    expect(slot.list().map((section) => section.id)).toEqual(['model', 'bot', 'panel'])
+    // A plugin that loads later claims its own section through the same slot.
+    slot.register({ id: 'image-gen', title: '图片生成', order: 30, entries: ['super110-image-gen'] })
+    expect(slot.list().map((section) => section.id)).toEqual(['model', 'bot', 'panel', 'image-gen'])
   })
 
   it('unmounts the route and drops open streams when the plugin unloads', async () => {

@@ -108,7 +108,46 @@ export function configureImageGen(options: MountOptions): void {
   mountOptions = options
 }
 
+/** The panel's settings-section registry, as much of it as this plugin uses. */
+interface SettingsSections {
+  register(section: {
+    readonly id: string
+    readonly title: string
+    readonly order: number
+    readonly entries: readonly string[]
+  }): () => void
+}
+
+/**
+ * Claim this plugin's section on the panel's settings page, when there is one.
+ *
+ * Structural and optional by design: a headless deployment has no panel, and a
+ * tool must never fail to mount because nothing can render a settings page. The
+ * entry is this package's bundle patch row id — the section is a view of a row
+ * that already exists, not a new place config could live.
+ *
+ * @param ctx - the plugin context.
+ */
+function claimSettingsSection(ctx: Context): void {
+  const getter = (ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get
+  if (typeof getter !== 'function') return
+  // strict=false: a missing panel is a deployment shape, not an error.
+  const registry = getter.call(ctx, 'super110Settings', false) as SettingsSections | undefined
+  if (registry === undefined) return
+  const off = registry.register({
+    id: 'image-gen',
+    title: '图片生成',
+    order: 30,
+    entries: ['super110-image-gen'],
+  })
+  // Withdrawn on unload, so the settings page never lists a row that is gone.
+  ctx.effect(() => off)
+}
+
 export function apply(ctx: Context, config: Config): void {
+  // Claimed before the endpoint check: the config row exists whether or not the
+  // tool can mount, and an unconfigured row is exactly what a person goes looking for.
+  claimSettingsSection(ctx)
   const endpoint = config.endpoint.trim() !== '' ? config.endpoint.trim() : (process.env[config.endpointEnv] ?? '').trim()
   if (endpoint === '') {
     console.warn(

@@ -245,11 +245,16 @@ describe('admin-only groups', () => {
     expect(await h.service.ingest('onebot', 'default', event({ sender }))).toBe('woken')
   })
 
-  it('takes effect immediately when the policy is widened at runtime', async () => {
-    const h = harness()
+  it('lets a capability override raise the bar where no group rule exists', async () => {
+    const h = harness({ config: { permissionPolicy: { 'chat.wake': 'admin' } } })
+    expect(await h.service.ingest('onebot', 'default', event())).toBe('dropped-not-authorized')
+    const sender = { id: '1', name: '管理员', roles: ['admin'] }
+    expect(await h.service.ingest('onebot', 'default', event({ sender, eventId: 'msg-2' }))).toBe('woken')
+  })
+
+  it('lets a configured admin speak without a platform role', async () => {
+    const h = harness({ config: { adminOnlyGroups: ['747348481'], admins: ['10001'] } })
     expect(await h.service.ingest('onebot', 'default', event())).toBe('woken')
-    await h.service.setGroupPolicy({ adminOnlyGroups: ['747348481'] })
-    expect(await h.service.ingest('onebot', 'default', event({ eventId: 'msg-2' }))).toBe('dropped-not-authorized')
   })
 })
 

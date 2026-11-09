@@ -1,0 +1,190 @@
+/**
+ * The JSON this half reads and writes.
+ *
+ * Written down here rather than imported from the server half: the client
+ * bundle is browser code, so importing `routes.ts` would drag node builtins
+ * into it. The contract is the JSON, so the JSON is the type surface — one
+ * file to edit when a field moves.
+ *
+ * @module @super110/panel/client/api
+ */
+
+/** Mount point of the server half; keep in step with its `Config.path`. */
+export const BASE = '/super110'
+
+/** One config row as `GET /api/settings` reports it. */
+export interface ConfigEntry {
+  /** Profile patch row id, for example `super110-core`. */
+  readonly ns: string
+  /** Schemastery schema as `toJSON()` shaped it (flat `refs` graph when the server stringified it). */
+  readonly schema: unknown
+  /** Current values, secrets already redacted by the server. */
+  readonly value: unknown
+  /** Revision last seen, sent back on write so a concurrent edit is refused instead of overwritten. */
+  readonly revision: string
+}
+
+/** One group of config rows, in sidebar order. */
+export interface SettingsSection {
+  readonly id: string
+  readonly title: string
+  readonly order: number
+  readonly entries: readonly ConfigEntry[]
+}
+
+/** The whole settings document. */
+export interface SettingsSnapshot {
+  /** Absolute path of the profile patch file, shown so a person can find it in an editor. */
+  readonly documentPath: string
+  readonly sections: readonly SettingsSection[]
+}
+
+/** One reasoning level a model publishes. */
+export interface ModelEffort {
+  readonly id: string
+  readonly name: string
+}
+
+/** One model on a provider route. */
+export interface ModelInfo {
+  readonly id: string
+  readonly name: string
+  /** Absent means the model takes no reasoning level at all. */
+  readonly efforts?: readonly ModelEffort[]
+  readonly defaultEffort?: string
+}
+
+/** One provider route in the host catalog. */
+export interface ProviderInfo {
+  readonly id: string
+  readonly name: string
+  readonly models: readonly ModelInfo[]
+}
+
+/** The host model catalog. */
+export interface ModelCatalog {
+  readonly providers: readonly ProviderInfo[]
+  /** Routes that failed to enumerate; they are reported, not thrown, so one dead route keeps the rest usable. */
+  readonly failures: readonly unknown[]
+}
+
+/** What an outbound preview renders to. */
+export interface PreviewView {
+  readonly ok: boolean
+  readonly kind: string
+  readonly message: string
+}
+
+/** Outcome of a settings write, flattened so every branch is easy to show. */
+export interface SaveResult {
+  readonly ok: boolean
+  /** True when the revision no longer matches; the page reloads instead of retrying. */
+  readonly conflict: boolean
+  readonly message: string
+  readonly revision?: string
+}
+
+/** Read a JSON response or fail with the status. */
+async function readJson<T>(response: Response, what: string): Promise<T> {
+  if (!response.ok) throw new Error(what + ': HTTP ' + response.status)
+  return (await response.json()) as T
+}
+
+/**
+ * Read every config row.
+ *
+ * @returns the settings document.
+ */
+export async function fetchSettings(): Promise<SettingsSnapshot> {
+  return readJson<SettingsSnapshot>(await fetch(BASE + '/api/settings'), '读取设置')
+}
+
+/**
+ * Read the host model catalog.
+ *
+ * @returns providers and the routes that failed.
+ */
+export async function fetchModels(): Promise<ModelCatalog> {
+  return readJson<ModelCatalog>(await fetch(BASE + '/api/models'), '读取模型')
+}
+
+/**
+ * Merge a patch into one config row.
+ *
+ * A conflict is a normal answer here, not an exception: the page shows it and
+ * reloads, because the other writer's value is the newer truth.
+ *
+ * @param ns - profile patch row id.
+ * @param patch - fields the person actually changed.
+ * @param revision - the revision the form was built from.
+ * @returns what the server said, flattened.
+ */
+export async function saveSettings(
+  ns: string,
+  patch: Record<string, unknown>,
+  revision: string,
+): Promise<SaveResult> {
+  let response: Response
+  try {
+    response = await fetch(BASE + '/api/settings/' + encodeURIComponent(ns), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patch, revision }),
+    })
+  } catch (cause: unknown) {
+    return { ok: false, conflict: false, message: cause instanceof Error ? cause.message : String(cause) }
+  }
+  if (response.ok) {
+    const body = (await response.json()) as { revision?: unknown }
+    // The host answers with the row's post-write fingerprint, which is a hex
+  // string: keeping the old one would fail the very next save with a conflict.
+  const next = typeof body.revision === 'string' ? body.revision : revision
+    return { ok: true, conflict: false, message: '', revision: next }
+  }
+  const body = (await response.json().catch(() => ({}))) as { message?: unknown; error?: unknown }
+  const message = typeof body.message === 'string' && body.message !== ''
+    ? body.message
+    : 'HTTP ' + response.status
+  return { ok: false, conflict: response.status === 409, message }
+}
+
+/**
+ * Send one ticket action.
+ *
+ * @param id - ticket id.
+ * @param action - `cancel` or `retry`.
+ * @param body - request body; cancel needs a reason.
+ * @returns nothing; the caller refreshes the board.
+ */
+export async function postTicketAction(
+  id: string,
+  action: 'cancel' | 'retry',
+  body: unknown = {},
+): Promise<void> {
+  const response = await fetch(BASE + '/api/tickets/' + encodeURIComponent(id) + '/' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+}
+
+/**
+ * Render one outbound message the way the router would, without sending it.
+ *
+ * @param text - what the model would say.
+ * @param kind - which of the two message kinds to render.
+ * @returns the router's verdict.
+ */
+export async function previewOutbound(text: string, kind: 'progress' | 'conclusion'): Promise<PreviewView> {
+  const response = await fetch(BASE + '/api/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, kind }),
+  })
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: unknown }
+    throw new Error(typeof body.error === 'string' ? body.error : 'HTTP ' + response.status)
+  }
+  return (await response.json()) as PreviewView
+}

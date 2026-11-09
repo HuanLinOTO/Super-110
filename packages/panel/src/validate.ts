@@ -9,7 +9,7 @@
  * @module @super110/panel/validate
  */
 
-import type { GroupPolicyPatch, PreviewInput } from './contract.ts'
+import type { PreviewInput } from './contract.ts'
 
 /** A parsed value, or the status and message to answer with. */
 export type Validated<T> =
@@ -37,7 +37,7 @@ export function reject(error: string): Validated<never> {
 }
 
 /**
- * Read a list of ids: every entry a non-empty string, trimmed, order kept.
+ * Read a list of strings: every entry non-empty, trimmed, order kept.
  *
  * @param field - field name, for the error message.
  * @param raw - the raw JSON value.
@@ -49,42 +49,52 @@ function readIds(field: string, raw: unknown): Validated<string[]> {
   for (const entry of raw as unknown[]) {
     if (typeof entry !== 'string') return reject(field + ' must be an array of strings')
     const trimmed = entry.trim()
-    if (trimmed === '') return reject(field + ' must not contain an empty id')
+    if (trimmed === '') return reject(field + ' must not contain an empty entry')
     ids.push(trimmed)
   }
   return accept(ids)
 }
 
-/** The only patch keys `setGroupPolicy` accepts. */
-const PATCH_FIELDS = ['allowGroups', 'adminOnlyGroups', 'allowPrivate'] as const
+/** A config patch plus the revision it was written against. */
+export interface SettingsWrite {
+  readonly patch: Record<string, unknown>
+  /**
+   * The fingerprint the form was rendered from; absent means "write over
+   * whatever is there". A careful client always sends one.
+   */
+  readonly revision?: string
+}
 
 /**
- * Parse a group-policy patch.
+ * Parse a config write.
+ *
+ * The patch itself is passed through untouched: the row's Schemastery schema is
+ * the authority on which fields exist and what they accept, and re-deriving that
+ * here would be a second, weaker opinion. Only the envelope is checked.
  *
  * @param body - the decoded request body.
- * @returns three normalized allow lists, never empty of keys.
+ * @returns the patch and, when the caller sent one, the revision it saw.
  */
-export function parseGroupPatch(body: unknown): Validated<GroupPolicyPatch> {
+export function parseSettingsWrite(body: unknown): Validated<SettingsWrite> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return reject('body must be a JSON object')
   }
   const record = body as Record<string, unknown>
   for (const key of Object.keys(record)) {
-    if (!(PATCH_FIELDS as readonly string[]).includes(key)) return reject('unknown field: ' + key)
+    if (key !== 'patch' && key !== 'revision') return reject('unknown field: ' + key)
   }
-  const patch: {
-    allowGroups?: readonly string[]
-    adminOnlyGroups?: readonly string[]
-    allowPrivate?: readonly string[]
-  } = {}
-  for (const field of PATCH_FIELDS) {
-    if (!Object.hasOwn(record, field)) continue
-    const ids = readIds(field, record[field])
-    if (!ids.ok) return ids
-    patch[field] = ids.value
+  const patch = record['patch']
+  if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+    return reject('patch must be a JSON object')
   }
-  if (Object.keys(patch).length === 0) return reject('body must set at least one of ' + PATCH_FIELDS.join(', '))
-  return accept(patch)
+  const revision = record['revision']
+  if (revision !== undefined && (typeof revision !== 'string' || revision === '')) {
+    return reject('revision must be a non-empty string')
+  }
+  return accept({
+    patch: patch as Record<string, unknown>,
+    ...(revision === undefined ? {} : { revision: revision as string }),
+  })
 }
 
 /**

@@ -49,36 +49,24 @@ pnpm dev            # 构建后在前台起实例，Ctrl-C 停
 2. **固定 `DSH_HOME=.dsh-dev`**，绝不碰操作员自己的 `~/.dsh`。
 3. **密钥从 profile 的凭据文件读**（`.dsh-dev/.credentials.yaml` 的 `refs:`），转成环境变量再启动。密钥不进 shell 历史，也不进仓库。
 
-### 改完代码怎么办：`pnpm run build`
+### 改完代码怎么办：`pnpm run build` + 重启
 
-**不用重启进程。** dsh 的 HMR 会热替换插件，条件是 profile 里给 `hmr` 行配了要监听的构建产物目录 —— dev profile 里已经写好：
+**要重启。** 我原以为 `pnpm run build` 之后 dsh 的原生 HMR 会把插件原地换掉（进程不重启、token 不变），实测不成立：`packages/*/lib` 的变更到不了替换那一步，插件继续跑旧代码。三个原因叠在一起，都写在 `docs/STATUS.md` #39 里，结论只有一句——**link 进 profile 的仓库包不在 HMR 的替换集合里**。
 
-```yaml
-- id: hmr
-  config:
-    root: ['D:/Projects/Super-110/packages/*/lib']
-```
-
-那句 `root` 不能省，也不能写成相对路径：默认值 `[]` 只监听 composition 文件，`lib/` 变了没人管；而带 `..` 的相对 glob 在这里解析不出来（试过 `../../../packages/*/lib`，静默失效）。写绝对路径。所以循环是：
-
-```sh
-pnpm run build     # 插件原地换掉，pid 不变，OneBot 断一次重连
-```
-
-**改 `root` 这一行本身要重启实例** —— 在线改它会让 HMR 重载自己，然后它就对后续所有变更装死（见 `docs/STATUS.md` #39）。
-
-要后台跑就交给 shell —— `pnpm dev` 故意是前台阻塞的，和 `vite` / `next dev` 一致：
+所以 dev 循环是：
 
 ```powershell
-Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WorkingDirectory $PWD -WindowStyle Hidden `
+# 停
+Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }
+# 重建，再起（后台；日志写在 .dsh-dev/）
+pnpm run build
+Start-Process node -ArgumentList 'scripts/dev-run.mjs','--no-build' -WindowStyle Hidden `
   -RedirectStandardOutput '.dsh-dev/dev.out.log' -RedirectStandardError '.dsh-dev/dev.err.log'
 ```
 
-```sh
-nohup node scripts/dev-run.mjs > .dsh-dev/dev.out.log 2>&1 &
-```
+`pnpm dev` 故意是前台阻塞的（和 `vite` / `next dev` 一致）；要后台跑就用上面那条 `Start-Process`。试过自带 detach 的 `dev:bg`：Windows 上 pnpm 会一直等那个脱离的子进程，命令永不返回 —— 后台化是 shell 的职责。
 
-（试过自带 detach 的 `dev:bg`：Windows 上 pnpm 会一直等那个脱离的子进程，命令永不返回。后台化是 shell 的职责。）
+顺带修掉的一个真 bug：`dev-run.mjs` 现在给 node 加 `--expose-internals`。没有它 `@deepseek-ai/dsh-hmr` 的构造函数直接抛错（`if (!this.ctx.loader.internal) throw`），而 profile 里那一行**照旧显示为存在** —— 服务没有、行还在，看起来一切正常，实际上什么都没在监听。
 
 日志里的 `dsh web: http://127.0.0.1:3100/?token=…` 就是 GUI 地址，**每次重启 token 都会变**。停止：`Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`。
 

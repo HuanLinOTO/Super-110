@@ -110,12 +110,14 @@
         md2imgMaxMarkdownChars: 8000
         replyMaxChars: 60
         maxOutputTokens: 32768
-        llmProvider: super110-gateway
-        llmModel: GLM5.2N
+        # No provider/model here: the bot runs on the harness's own default model
+        # row (agent-default-model), which 十一灵 → 设置 → 模型 edits. Only the
+        # worker's effort is ours, and empty means "inherit the parent turn".
         workerAgentPreset: super110-worker
         superAgentPreset: super110-router
-        superReasoningEffort: 'off'
-        workerReasoningEffort: 'high'
+        workerReasoningEffort: ''
         owners: []
+        admins: []
+        permissionPolicy: {}
         allowGroups: []
         allowPrivate: []

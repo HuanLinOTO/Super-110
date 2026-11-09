@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **390 tests passed / 2 skipped / 35 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **499 tests passed / 2 skipped / 40 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / bundle）。
 
 ## DoD 对照
 
@@ -11,6 +11,9 @@
 | 2 | 真实 LLM 端到端一次 | **达成** | `packages/core/tests/real-llm.spec.ts`：带 key 实跑 **2 passed**（788 ms / 827 ms），覆盖「出文字 + usage 真实」与「能被诱导调用 super110_dispatch 并给出 goal」；无 key 时 2 skipped |
 | 3 | WebUI 面板 | **达成** | 独立包 `@super110/panel`：三块（票据 / 群策略 / 出站预览）+ REST + SSE；真机 `GET /super110` → 200 / 11331 B，`GET /super110/api/tickets` → `{"waiting":[],"working":[],"ended":[]}` |
 | 4 | 文档 | **达成** | `architecture.md`、`cookbook-add-source.md`、`cookbook-add-tool.md`、`deploy.md`、本文件 |
+| 5 | 权限栅栏（参考 koishi） | **达成** | `packages/core/src/permission`：`guest < member < admin < owner` + 五个 capability + 默认策略表 + `permissionPolicy` 覆盖；`gate.ts` 的 `maySpeak` 是它的一层皮；54 项测试含「capability × role」矩阵与 fail-closed |
+| 6 | 配置项全在 `cordis.patch.yml` + 看板/分栏设置页 + 插件可挂分区 | **达成** | 读写走 `ctx.configEditor`（schema 校验 → 文件锁 → 原子写 → 该行重载）；真机：`GET /api/settings` 三个分区（模型/机器人/面板）、`POST /api/settings/super110-core` 改 `maxWorkers` 落盘并重载、旧 revision 写回 409；分区是 slot（`ctx.super110Settings`），`@super110/tool-image-gen` / `@super110/tool-md2img` 各自注册 |
+| 7 | 模型交给 DSH 自己的模型管理 | **达成** | 删掉自带 `llmProvider`/`llmModel`/`superReasoningEffort`；`agents.create/resume` 的 `agentOptions` 只留 `maxTokens`，路由由 `ctx.agentDefaultModel`（`agent-default-model` 行）决定；设置页「模型」分区的选择器直接写那一行 |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）
 
@@ -156,5 +159,16 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 36. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
 37. **会话被归档 = 机器人静默哑掉**：DSH 的 `archived-session-gate` 在 `agent/pre-step` 直接 reject，turn 立刻以 `blocked` 结束——**不发请求、不打日志、不报错**。人从 WebUI 归档任意会话都算合法操作，归档到 resident 会话就成了「连着、在线、一个字都不回」。证据在 session 记录里：消息进来 → `turn/start` → 50 ms 后 `turn/end {kind:"blocked"}`，一个 step 都没有；`.dsh-dev/storages/workspace.json` 的 `archivedSessionIds` 里有 `super110-super`。修法：`SuperSession.ensure()` 每次唤醒前查归档集，命中就 `workspaceRegistry.unarchiveSession()` + warn 一行。**这条坑值半小时**：OneBot 明明 ESTABLISHED、3001 明明通、token 明明对。
 38. **storage domain 的 `global` schema 不接受 null**：`defineDomain` 直接拒——`null is the medium's "never written" sentinel, so a stored null could not round-trip`。所以「有没有配置过」不能靠 nullable 表达，必须显式建模成一个字段（`super110_listen` 的 `configured`）。否则「没人配过」和「配成空列表」会塌成同一种状态，前者会让部署种子失效、后者才是真的全部静音。
-39. **原生 HMR 是好的，但两个动作会把它弄哑**：`@deepseek-ai/dsh-hmr` 工作正常——`pnpm run build` 之后插件**原地热替换**，进程不重启（`dsh web:` 的 token 不变，pid 不变），OneBot 只断一次重连（`1005`）。踩过的三个坑：(a) **别在线编辑 `- id: hmr` 这一行**——改它会让 HMR 重载自己，新实例的 `appReady.onReady` 再也不会回调，`applicationReady` 永久 pending，此后每一次配置变更都被 `runReload` 里的 `await` 静默吞掉，看起来就是"改了没反应"且没有任何报错。`root` 必须在进程启动前就写进 profile，改完重启一次。(b) 默认 `root: []` **只监听配置文件**，`packages/*/lib` 的变化没人管——必须显式给 `root: ['../../../packages/*/lib']`（相对 profile 目录）。(c) **`root` 必须写绝对路径**：`../../../packages/*/lib` 这种带 `..` 的相对 glob 静默失效，`D:/Projects/Super-110/packages/*/lib` 才行。(d) **只 touch mtime 不算变化**：我拿 `(Get-Item).LastWriteTime = Get-Date` 试了三次都以为监听坏了，真正改内容（`tsc -b` 产出的新 `lib`）才被拾起。另外实测 `profile.patchPath` 的 watcher 会 fire，而 profile 同级的 home patch（`<DSH_HOME>/cordis.patch.yml`）写入不 fire。
+39. **原生 HMR 对「link 进 profile 的仓库包」不替换模块——改完代码要 `build` + 重启**。这一段之前被写成「HMR 正常工作」，实测推翻了，三件事要分开看：
+    (a) **HMR 服务需要 Node 的 `--expose-internals`**：`@deepseek-ai/dsh-hmr` 构造函数里 `if (!this.ctx.loader.internal) throw`。缺这个 flag 服务根本没构造出来，而 profile 里那一行**照旧存在**（`configEditor` 列的是一行配置，不看 fiber 状态），于是一切看起来正常、实际上没有任何东西在监听。`scripts/dev-run.mjs` 现在显式带上这个 flag。
+    (b) **`root` 是 chokidar 5 的路径，不支持 glob**：`packages/*/lib` 被当成字面路径，一个都不匹配、不报错，watcher 永远不就绪。要写真实目录（`D:/Projects/Super-110/packages`）。
+    (c) 即便 `root` 指向真实目录、且 `hmr.applicationReady` 实测已为 `true`，`tsc -b` 之后插件**仍然不会重新 apply**：文件变更被归到 `hmr/change` 事件（`packages/boot/hmr/src/index.ts:465`），而真正的模块替换只对 `profileRoots(profile.dir)` 之内的模块做。打进 profile `node_modules` 的仓库包不在那个集合里。诊断证据：`ctx.get('hmr')` 存在、`applicationReady === true`、pid 与 `dsh web:` token 全程不变、探针日志不出现、`hmr/change` 也没打到插件。
+    **结论**：改完 `pnpm run build` 之后重启一次。`root` 那一行只在进程启动时读，别在线改它（改它会重载 HMR 自身，`appReady.onReady` 不再回调，之后所有变更静默丢弃）。
 40. **设置页的一行由它的「包」标识，不是由它的配置标识**：插件清单走 `metaOf(entry.options.name, base)`，标题和描述读的是**包目录**的 `locale/<lang>.json`。所以两个 preset 挂在同一个 `@deepseek-ai/dsh-agent-preset` 上时，无论 `config.id`/`name` 写什么，两张卡片都显示 dsh 的通用名。想让它显示自己的名字只有一个办法：拥有那个 row —— `@super110/preset` 包（`Symbol.for("cordis.group")` 是全局符号，所以它 import 到的 `EntryGroup.key` 版本和宿主不同也照样生效）。
+
+41. **`ctx.settings.describe()` 只认 `volatile()` 字段**：`packages/settings/settings/src/schema.ts` 的 `volatileForm()` 对一个没有任何 `.volatile()` 字段的 entry 直接返回 `undefined`，**整行不出现在 describe 里**——所以「用 `ctx.settings` 给插件做设置页」对普通配置天生不通，写回时也会被 `Config field "x" is not volatile` 拒绝。volatile 在 DSH 里的语义是「改了不重挂插件，只更新引用并发 `loader/volatile-update`」，而 Super-110 的字段必须重挂才生效（白名单、模型、超时都是构造期读的）。**正解是 `ctx.configEditor`**：`entries()` / `configuration()` 读、`edit(entry, current => next)` 写——它自己做 `fiber.resolveConfig(next)`（该行 schema 校验）、文件锁、原子写 profile 的 `cordis.patch.yml`，再 `reconcileProfilePatches(..., [id])` 触发那一行重载。于是「配置存在 cordis.patch.yml 里」是免费的，重载也免费，代价是保存时那个插件重启一次（会话持久化，不丢历史）。
+42. **secret 字段要「读时遮蔽、写时剔除」两头做**：走 configEditor 读到的是**明文 raw 配置**（比如 OneBot 的 `token`）。只做读时遮蔽（`meta.role === 'secret'` → `********`）会让表单把掩码原样提交回去，一次「只改 maxWorkers」的保存就把真 token 覆盖成 `********`。写路径必须把「落在 secret 路径且值等于掩码」的项整个删掉（没动过 = 没提交），只有值变了（人真重打了）才写。两条都要有测试，且断言**响应字节里 grep 不到明文**、**fake 文档里的 token 没变**。
+43. **设置页只显示被认领的行**：一个真实 profile 有 **107 个**插件行。让「未认领的行自动成区」的结果是左栏滚出一百多项、真正要改的五项被埋掉。分区是 slot：包在自己 `apply` 里 `ctx.get('super110Settings', false)` 拿注册表、`register({id, title, order, entries})`；注册表随 panel 实例存在，所以面板不在就没有这一页，插件也不该硬依赖它。
+44. **模型不要自己再存一份**：DSH 已经有 `ctx.agentDefaultModel`（`agent-default-model` 行：`{provider, model, reasoningEffort}`），并且 `agents.create/resume` 在 `agentOptions` 不给 provider/model 时就自动用它。Super-110 因此**删掉了自己的 `llmProvider`/`llmModel`/`superReasoningEffort`**，`agentOptions` 只留 `maxTokens`——「机器人用的哪个模型」于是只有一个答案，且那个答案就在设置页的「模型」分区里。worker 继承父 agent 的路由，只有 `workerReasoningEffort` 是我们自己的（通过 `request.agentOptions.reasoningEffort` 传给 subagent activation）。
+45. **权限是一条带等级的栅栏，不是散落的布尔判断**：`packages/core/src/permission` 是 koishi 那套「角色等级 + 能力名」的纯函数（`guest < member < admin < owner`、五个 capability、默认策略表 + `permissionPolicy` 覆盖 + `adminOnlyGroups` 抬门槛 + 未知能力 fail-closed）。`gate.ts` 的 `maySpeak` 只是它的一层皮。要点：**未知 capability 连 owner 也拒**（那是答不了，不是大概没事）；群级规则不能被宽松 override 打洞（`max(override, adminOnly)`）。
+46. **白名单属于配置，不属于存储**：`allowGroups`/`allowPrivate`/`adminOnlyGroups` 曾经在 `super110_listen` 存储域里存第二份，于是「谁能让机器人说话」有两个答案，第一个只写一边的人就开始怀疑人生。storage 只留票据（`super110_ticket`）；群策略的唯一真相是 profile patch，改它走设置页。运行时没有任何 setter——`groupPolicy()` 是只读的。

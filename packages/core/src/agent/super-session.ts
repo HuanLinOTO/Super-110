@@ -10,8 +10,8 @@
  * @module @super110/core/agent/super-session
  */
 
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
@@ -31,7 +31,33 @@ import {
 } from '../prompt/persona.ts'
 
 /** Durable identity of the resident session; stable across restarts on purpose. */
+/** Seed id, used on a first boot and replaced after a reset. */
 export const SUPER_SESSION_ID = 'super110-super'
+
+/**
+ * Where the current session id lives.
+ *
+ * A fixed id was the first design, and it made "forget this conversation"
+ * impossible: the session *is* the conversation, and DSH has no delete. So the
+ * id is state — reset writes a new one, and the old session is never opened
+ * again.
+ */
+const SESSION_ID_FILE = 'session-id'
+
+/** Read the current id, seeding the file on a first boot. */
+function readOrSeedSessionId(file: string): string {
+  // The state directory may not exist yet: a first boot constructs this class
+  // before anything has had a reason to create it.
+  mkdirSync(dirname(file), { recursive: true })
+  try {
+    const raw = readFileSync(file, 'utf8').trim()
+    if (raw !== '') return raw
+  } catch {
+    // First boot, or the file was cleared: seed it below.
+  }
+  writeFileSync(file, SUPER_SESSION_ID, 'utf8')
+  return SUPER_SESSION_ID
+}
 
 /** Title shown in the WebUI session list. */
 export const SUPER_SESSION_TITLE = '十一灵'
@@ -81,7 +107,37 @@ export class SuperSession {
   private opening: Promise<AgentHandle> | undefined
   private disposal: Promise<void> | undefined
 
-  constructor(private readonly options: SuperSessionOptions) {}
+  private readonly idFile: string
+  private currentId: SessionId
+
+  constructor(private readonly options: SuperSessionOptions) {
+    this.idFile = join(options.stateDir, SESSION_ID_FILE)
+    this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile))
+  }
+
+  /** The session this instance is currently driving. */
+  get sessionId(): SessionId {
+    return this.currentId
+  }
+
+  /**
+   * Forget the conversation: retire this session and start a fresh one.
+   *
+   * DSH has no "delete session", and faking one by removing files would leave
+   * a running agent holding a log nobody can read. Archiving is the honest
+   * move — the record stays, the bot stops reading it, and the WebUI shows it
+   * where old conversations belong.
+   *
+   * @returns the id that replaced it.
+   */
+  async reset(): Promise<SessionId> {
+    const retired = this.currentId
+    await this.dispose()
+    await this.options.ctx.workspaceRegistry.archiveSession(retired).catch(() => undefined)
+    this.currentId = brandString<SessionId>(`${SUPER_SESSION_ID}-${Date.now().toString(36)}`)
+    writeFileSync(this.idFile, this.currentId, 'utf8')
+    return this.currentId
+  }
 
   /** The live session, once {@link ensure} has run. */
   peek(): Agent | undefined {
@@ -132,17 +188,17 @@ export class SuperSession {
    */
   private async admit(): Promise<void> {
     const registry = this.options.ctx.workspaceRegistry
-    const sessionId = brandString<SessionId>(SUPER_SESSION_ID)
+    const sessionId = this.currentId
     // A registry without an archive set (an older host, a test double) has
     // nothing to lift, so it must not turn into a wake-up failure.
     if (!(registry.archivedSessionIds ?? []).includes(sessionId)) return
     await registry.unarchiveSession(sessionId)
-    console.warn(`[super110] session ${SUPER_SESSION_ID} was archived; unarchived it so the bot can answer`)
+    console.warn(`[super110] session ${sessionId} was archived; unarchived it so the bot can answer`)
   }
 
   private async open(): Promise<AgentHandle> {
     const { ctx, stateDir } = this.options
-    const sessionId = brandString<SessionId>(SUPER_SESSION_ID)
+    const sessionId = this.currentId
     // The workspace registry resolves the path with realpath, so the directory
     // must exist first. Creating it here keeps the guarantee local to the one
     // place that knows the path.

@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { SUPER_SESSION_ID, SUPER_SESSION_TITLE, SuperSession } from '../src/agent/super-session.ts'
@@ -9,9 +12,10 @@ interface Harness {
   created: number
   resumed: number
   resumedIds: string[]
+  createdIds: string[]
   disposed: number
   resumeBehaviour: () => Promise<never> | Promise<unknown>
-  createBehaviour: () => Promise<unknown>
+  createBehaviour: (id?: string) => Promise<unknown>
   attached: string[]
   permissions: { session: unknown; preset: string }[]
   titles: { session: unknown; title: string }[]
@@ -35,9 +39,10 @@ function harness(): Harness {
     resumed: 0,
     disposed: 0,
     resumedIds: [] as string[],
+    createdIds: [] as string[],
   }
-  const handle = () => ({
-    agent: { session: { id: SUPER_SESSION_ID } },
+  const handle = (id: string = SUPER_SESSION_ID) => ({
+    agent: { session: { id } },
     dispose: async () => {
       state.disposed += 1
     },
@@ -59,13 +64,16 @@ function harness(): Harness {
     get resumedIds() {
       return state.resumedIds
     },
+    get createdIds() {
+      return state.createdIds
+    },
     get disposed() {
       return state.disposed
     },
     resumeBehaviour: async () => {
       throw new Error('no persisted session')
     },
-    createBehaviour: async () => handle(),
+    createBehaviour: async (id?: string) => handle(id),
     ctx: undefined as unknown as Context,
   }
 
@@ -73,6 +81,10 @@ function harness(): Harness {
     workspaceRegistry: {
       get archivedSessionIds() {
         return archived
+      },
+      archiveSession: async (id: string) => {
+        calls.push('archive')
+        if (!archived.includes(id)) archived.push(id)
       },
       unarchiveSession: async (id: string) => {
         calls.push('unarchive')
@@ -97,10 +109,11 @@ function harness(): Harness {
         options.setup?.(h.ctx)
         return handle()
       },
-      create: async (options: { setup?: (c: Context) => void }) => {
+      create: async (options: { sessionId?: string; setup?: (c: Context) => void }) => {
         state.created += 1
         calls.push('create')
-        const value = await h.createBehaviour()
+        if (options.sessionId !== undefined) state.createdIds.push(options.sessionId)
+        const value = await h.createBehaviour(options.sessionId)
         options.setup?.(h.ctx)
         return value
       },
@@ -133,7 +146,9 @@ function harness(): Harness {
 function session(h: Harness, owners: string[] = []): SuperSession {
   return new SuperSession({
     ctx: h.ctx,
-    stateDir: '/tmp/super110',
+    // A fresh directory per session: the id lives in a file there, and a shared
+    // path would let one test's reset decide the next test's starting id.
+    stateDir: mkdtempSync(join(tmpdir(), 'super110-session-')),
     llmProvider: 'super110-gateway',
     llmModel: 'GLM5.2N',
     reasoningEffort: 'off',
@@ -218,6 +233,30 @@ describe('SuperSession', () => {
       'super110:send-rules',
       'super110:identity',
     ])
+  })
+
+  it('forgets the conversation by retiring the session and starting a fresh id', async () => {
+    const h = harness()
+    const s = session(h)
+    await s.ensure()
+    const before = String(s.sessionId)
+    const after = String(await s.reset())
+    expect(after).not.toBe(before)
+    // DSH has no delete, and faking one by removing files would leave a running
+    // agent holding a log nobody can read. Archiving is the honest move.
+    expect(h.archived).toEqual([before])
+    expect(h.disposed).toBe(1)
+    expect(String(s.sessionId)).toBe(after)
+  })
+
+  it('opens the next conversation under the new id', async () => {
+    const h = harness()
+    const s = session(h)
+    await s.ensure()
+    await s.reset()
+    await s.ensure()
+    expect(h.createdIds.at(-1)).toBe(String(s.sessionId))
+    expect(h.createdIds[0]).not.toBe(String(s.sessionId))
   })
 
   it('hands callers the same live session afterwards', async () => {

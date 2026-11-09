@@ -271,8 +271,7 @@ describe('GET /api/events', () => {
       expect(panel.connections()).toBe(1)
     } finally {
       request.emit('close')
-      panel.close()
-    }
+      }
   })
 
   it('pushes a new frame when the board changed, and stays quiet when it did not', async () => {
@@ -295,8 +294,7 @@ describe('GET /api/events', () => {
       ])
     } finally {
       request.emit('close')
-      panel.close()
-    }
+      }
   })
 
   it('drops the stream when the browser goes away, so an idle timer cannot pile up', async () => {
@@ -305,7 +303,6 @@ describe('GET /api/events', () => {
     expect(panel.connections()).toBe(1)
     request.emit('close')
     expect(panel.connections()).toBe(0)
-    panel.close()
   })
 })
 
@@ -331,5 +328,31 @@ describe('prefix handling', () => {
     expect(ok.response.status).toBe(200)
     const elsewhere = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/tickets' })
     expect(elsewhere.response.status).toBe(404)
+  })
+})
+
+describe('POST /api/session/reset', () => {
+  it('drops the conversation and reports the session that replaced it', async () => {
+    const service = new FakeService()
+    const panel = createPanel({ service, base: BASE, endedLimit: 5, sseIntervalMs: 1000 })
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/session/reset',
+      method: 'POST',
+    })
+    expect(response.status).toBe(200)
+    expect(service.resets).toBe(1)
+    expect((json as { sessionId?: string }).sessionId).toBe('super110-super-test')
+  })
+
+  it('refuses a cross-origin write, like every other destructive route', async () => {
+    const service = new FakeService()
+    const panel = createPanel({ service, base: BASE, endedLimit: 5, sseIntervalMs: 1000 })
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/session/reset',
+      method: 'POST',
+      headers: { origin: 'https://evil.example' },
+    })
+    expect(response.status).toBe(403)
+    expect(service.resets).toBe(0)
   })
 })

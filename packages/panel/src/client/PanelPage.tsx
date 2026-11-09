@@ -21,6 +21,7 @@ import {
   fetchSettings,
   postTicketAction,
   previewOutbound,
+  resetSession,
   type ModelCatalog,
   type PreviewView,
   type SettingsSnapshot,
@@ -107,6 +108,15 @@ function GearIcon(): ReactElement {
         strokeWidth="1.2"
         strokeLinecap="round"
       />
+    </svg>
+  )
+}
+
+/** Deleting the conversation: the one control here that destroys something. */
+function TrashIcon(): ReactElement {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.8 4.3h10.4M6.3 4.3V3.1h3.4v1.2M4.2 4.3l.6 8.4a1 1 0 0 0 1 .9h4.4a1 1 0 0 0 1-.9l.6-8.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -231,6 +241,8 @@ export function PanelPage(): ReactElement {
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
   const [previewError, setPreviewError] = useState<string | undefined>(undefined)
+  // Two steps, not a dialog: the first click arms, the second one deletes.
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   const refreshTickets = useCallback(async (): Promise<void> => {
     try {
@@ -242,6 +254,16 @@ export function PanelPage(): ReactElement {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }, [])
+
+  const dropConversation = useCallback(async (): Promise<void> => {
+    try {
+      await resetSession()
+      setConfirmingDelete(false)
+      await refreshTickets()
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [refreshTickets])
 
   const refreshSettings = useCallback(async (): Promise<void> => {
     try {
@@ -330,6 +352,27 @@ export function PanelPage(): ReactElement {
           <span className="s110-stat" data-live=""><b>{snapshot.working.length}</b><i>正在</i></span>
           <span className="s110-stat"><b>{snapshot.ended.length}</b><i>已结束</i></span>
         </div>
+        {confirmingDelete
+          ? (
+            <span className="s110-confirm">
+              <button className="s110-danger" type="button" onClick={() => void dropConversation()}>
+                删除对话
+              </button>
+              <button className="s110-plain" type="button" onClick={() => setConfirmingDelete(false)}>
+                取消
+              </button>
+            </span>
+          )
+          : (
+            <button
+              className="s110-gear"
+              type="button"
+              aria-label="删除对话"
+              onClick={() => setConfirmingDelete(true)}
+            >
+              <TrashIcon />
+            </button>
+          )}
         <button
           className="s110-gear"
           type="button"

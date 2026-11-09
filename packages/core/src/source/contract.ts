@@ -143,6 +143,21 @@ export interface Source {
    * @returns the messages, oldest first; empty when the platform will not say.
    */
   history?(thread: ThreadRef, limit: number): Promise<readonly HistoryEntry[]>
+  /**
+   * Expand one merged-forward chat record.
+   *
+   * A forward arrives as a single opaque element: the platform holds the
+   * contents behind an id and hands them over only when asked. Flattened
+   * blindly it is one line reading "[合并转发]", which is the same information
+   * as nothing at all.
+   *
+   * Optional for the same reason the other reads are.
+   *
+   * @param thread - the conversation the record was posted in.
+   * @param forwardId - id carried by the forward element.
+   * @returns the contained messages, oldest first; empty when unavailable.
+   */
+  forward?(thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[]>
 }
 
 /**

@@ -146,7 +146,9 @@ function placeholder(type: string, data: Record<string, string>): string {
     case 'file':
       return data['name'] === undefined ? '[文件]' : `[文件: ${data['name']}]`
     case 'forward':
-      return '[合并转发]'
+      // The id is the only handle on the contents: without it the model knows
+      // there is a chat record and has no way to ask for it.
+      return data['id'] === undefined ? '[合并转发]' : `[合并转发 id=${data['id']}]`
     case 'face':
       return '[表情]'
     case 'mface':

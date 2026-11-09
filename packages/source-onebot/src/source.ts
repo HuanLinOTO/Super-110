@@ -15,7 +15,7 @@
 
 import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, ThreadRef } from '@super110/core'
 import { OneBotClient } from './client.ts'
-import { historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
+import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
 import type { OneBotResponse, OneBotTransport, SocketFactory } from './transport.ts'
 
@@ -206,6 +206,19 @@ export class OneBotSource implements Source {
     return messages
       .map((entry) => historyEntryOf(entry as unknown as OneBotEvent, this.options.selfId))
       .filter((entry): entry is HistoryEntry => entry !== undefined)
+  }
+
+  /**
+   * Expand one merged-forward chat record.
+   *
+   * @param thread - conversation the record was posted in (unused: ids are global).
+   * @param forwardId - id carried by the forward element.
+   * @returns the contained messages, oldest first; empty when unavailable.
+   */
+  async forward(_thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[]> {
+    const response = await this.transport.call('get_forward_msg', { id: forwardId })
+    if (response.retcode !== 0) return []
+    return forwardEntriesOf(response.data, this.options.selfId)
   }
 
   /** Serialize sends with a minimum gap, because OneBot implementations rate-limit. */

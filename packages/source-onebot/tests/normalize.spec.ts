@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { historyEntryOf, normalizeEvent, type OneBotEvent } from '../src/normalize.ts'
+import { parseMessage } from '../src/cq.ts'
+import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from '../src/normalize.ts'
 
 const SELF = 10002
 const GROUP = 20001
@@ -20,6 +21,47 @@ function groupEvent(overrides: Partial<OneBotEvent> = {}): OneBotEvent {
 }
 
 const options = { instance: 'default', ownMessageIds: new Set<string>() }
+
+describe('merged forwards', () => {
+  it('carries the id the model needs to open one', () => {
+    // Flattened to a bare "[合并转发]" the element is worth nothing: the model
+    // knows a chat record exists and has no handle to ask for it.
+    expect(parseMessage([{ type: 'forward', data: { id: '777' } }], String(SELF)).text).toBe('[合并转发 id=777]')
+  })
+
+  it('expands a record whose nodes carry content', () => {
+    const entries = forwardEntriesOf({
+      messages: [
+        { sender: { user_id: 1, nickname: '甲' }, content: [{ type: 'text', data: { text: '第一句' } }] },
+        { sender: { user_id: 2, nickname: '乙' }, content: [{ type: 'text', data: { text: '第二句' } }] },
+      ],
+    }, String(SELF))
+    expect(entries.map((entry) => entry.text)).toEqual(['第一句', '第二句'])
+    expect(entries[1]?.sender).toEqual({ id: '2', name: '乙' })
+  })
+
+  it('also reads the shape that hands back whole messages', () => {
+    const entries = forwardEntriesOf({
+      messages: [{ sender: { user_id: 3, nickname: '丙' }, message: [{ type: 'text', data: { text: '整条消息' } }] }],
+    }, String(SELF))
+    expect(entries.map((entry) => entry.text)).toEqual(['整条消息'])
+  })
+
+  it('skips a node it cannot read instead of failing the whole record', () => {
+    const entries = forwardEntriesOf({
+      messages: [
+        { sender: { user_id: 1, nickname: '甲' }, content: [] },
+        { sender: { user_id: 2, nickname: '乙' }, content: [{ type: 'text', data: { text: '有内容' } }] },
+      ],
+    }, String(SELF))
+    expect(entries).toHaveLength(1)
+  })
+
+  it('returns nothing for a payload it does not recognize', () => {
+    expect(forwardEntriesOf(undefined, String(SELF))).toEqual([])
+    expect(forwardEntriesOf({ messages: 'nope' }, String(SELF))).toEqual([])
+  })
+})
 
 describe('historyEntryOf', () => {
   it('turns a fetched message into the shape the core reads', () => {

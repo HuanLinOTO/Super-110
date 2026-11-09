@@ -80,6 +80,51 @@ export function historyEntryOf(event: OneBotEvent, selfId: string): HistoryEntry
 }
 
 /**
+ * Expand a merged-forward payload into the messages it contains.
+ *
+ * The node shape differs between implementations — one reports
+ * `{ sender, content }`, another hands back whole message objects — so this
+ * reads both rather than picking one and failing on the other. A node it
+ * cannot read is skipped, not turned into an error: half a chat record is
+ * worth more than none.
+ *
+ * @param data - the `data` field of a `get_forward_msg` response.
+ * @param selfId - the bot's own id, so an @ is placeheld with the right name.
+ * @returns the messages, oldest first.
+ */
+export function forwardEntriesOf(data: unknown, selfId: string): HistoryEntry[] {
+  const nodes = (data as { messages?: unknown } | undefined)?.messages
+  if (!Array.isArray(nodes)) return []
+  const out: HistoryEntry[] = []
+  for (const [index, raw] of nodes.entries()) {
+    const node = raw as {
+      readonly sender?: { readonly user_id?: number | string; readonly nickname?: string; readonly card?: string }
+      readonly content?: unknown
+      readonly message?: unknown
+      readonly time?: number
+    }
+    const payload = node.content ?? node.message
+    if (payload === undefined) continue
+    const parsed = parseMessage(payload as string | readonly MessageSegment[], selfId)
+    if (parsed.text === '' && parsed.attachments.length === 0) continue
+    const senderId = id(node.sender?.user_id)
+    out.push({
+      // A forward node carries no message id anyone can look up, and inventing
+      // one would let a caller quote a message that does not exist.
+      id: `forward:${index}`,
+      at: (node.time ?? Math.floor(Date.now() / 1000)) * 1000,
+      sender: {
+        id: senderId,
+        name: node.sender?.card !== undefined && node.sender.card !== '' ? node.sender.card : (node.sender?.nickname ?? senderId),
+      },
+      text: parsed.text,
+      attachments: [...parsed.attachments],
+    })
+  }
+  return out
+}
+
+/**
  * Convert one event.
  *
  * @param event - the raw OneBot event.

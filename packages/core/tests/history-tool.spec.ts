@@ -39,6 +39,10 @@ function config(): Config {
 
 const group: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100' }
 
+const forwardRows: HistoryEntry[] = [
+  { id: 'forward:0', at: 1_700_000_000_000, sender: { id: '1', name: '甲' }, text: '转发里的第一句', attachments: [] },
+]
+
 const rows: HistoryEntry[] = [
   { id: 'm-0', at: 1_700_000_000_000, sender: { id: '10001', name: '小明' }, text: 'lumiya-extra-billing.csv', attachments: [] },
   { id: 'm-1', at: 1_700_000_001_000, sender: { id: '10003', name: '灵灵灵' }, text: '这个', attachments: [] },
@@ -47,6 +51,7 @@ const rows: HistoryEntry[] = [
 function harness(read: 'ok' | 'absent' = 'ok') {
   const defs = new Map<string, ToolLike>()
   const calls: number[] = []
+  const forwards: string[] = []
   const agent = {
     status: 'idle' as 'idle' | 'running',
     session: { id: 'super110-super' },
@@ -94,12 +99,16 @@ function harness(read: 'ok' | 'absent' = 'ok') {
               calls.push(limit)
               return rows.slice(-limit)
             },
+            forward: async (_thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[]> => {
+              forwards.push(forwardId)
+              return forwardRows
+            },
           }),
     }),
   }
 
   const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
-  return { service, defs, calls, source }
+  return { service, defs, calls, forwards, source }
 }
 
 function event(): InboundEvent {
@@ -121,8 +130,10 @@ async function ready(read: 'ok' | 'absent' = 'ok') {
   await h.service.startSource('mem', 'default', {}, h.source)
   await h.service.ingest('mem', 'default', event())
   const history = h.defs.get('super110_history')
+  const forward = h.defs.get('super110_forward')
   if (history === undefined) throw new Error('super110_history was not registered')
-  return { ...h, history }
+  if (forward === undefined) throw new Error('super110_forward was not registered')
+  return { ...h, history, forward }
 }
 
 describe('super110_history', () => {
@@ -153,5 +164,25 @@ describe('super110_history', () => {
     const h = await ready()
     const result = await h.history.execute({ to: 'group:555' })
     expect(result['reason']).toBe('no-thread')
+  })
+})
+
+describe('super110_forward', () => {
+  it('opens a merged forward with the id from the placeholder', async () => {
+    const h = await ready()
+    const result = await h.forward.execute({ id: '777' })
+    expect(result['ok']).toBe(true)
+    expect(h.forwards).toEqual(['777'])
+    expect((result['lines'] as string[])[0]).toContain('转发里的第一句')
+  })
+
+  it('refuses an empty id instead of guessing one', async () => {
+    const h = await ready()
+    expect((await h.forward.execute({ id: '  ' }))['reason']).toBe('empty-id')
+  })
+
+  it('says the platform will not expand one', async () => {
+    const h = await ready('absent')
+    expect((await h.forward.execute({ id: '777' }))['reason']).toBe('unreadable')
   })
 })

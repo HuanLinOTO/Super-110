@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IDENTITY_RULE, PERSONA, SEND_RULES, SENSITIVE_RULE, renderInbound, renderOwnerRule } from '../src/prompt/persona.ts'
+import { IDENTITY_RULE, PERSONA, SEND_RULES, SENSITIVE_RULE, renderInbound, renderOwnerRule, renderSelfRule } from '../src/prompt/persona.ts'
 
 const at = 1_700_000_000_000
 
@@ -109,6 +109,26 @@ describe('renderOwnerRule', () => {
   it('lists every configured owner', () => {
     const rule = renderOwnerRule(['3509949348', '10001'])
     expect(rule).toContain('3509949348、10001')
+  })
+})
+
+describe('renderSelfRule', () => {
+  it('renders nothing before any source has connected', () => {
+    // "I have no account yet" is the truth for one second at startup, and a
+    // paragraph saying so would sit in the prompt for the rest of the process.
+    expect(renderSelfRule([])).toBe('')
+  })
+
+  it('names the account, so being @-mentioned is not read as a stranger calling', () => {
+    const rule = renderSelfRule(['- onebot/default：谷谷布(2690838570)'])
+    expect(rule).toContain('谷谷布(2690838570)')
+    expect(rule).toContain('就是在叫你本人')
+  })
+
+  it('lists every connected platform, because a deployment may run more than one', () => {
+    const rule = renderSelfRule(['- onebot/default：谷谷布(2690838570)', '- feishu/main：十一灵(ou_1)'])
+    expect(rule).toContain('2690838570')
+    expect(rule).toContain('ou_1')
   })
 })
 

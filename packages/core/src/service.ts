@@ -222,6 +222,7 @@ export class Orchestrator {
       permissionPreset: config.permissionPreset,
       agentPreset: config.superAgentPreset,
       situationalContext: () => this.situationalContext(),
+      selfIdentity: () => this.selfIdentities(),
       installTools: (agentCtx) => {
         this.applySupervisorBoundary(agentCtx)
         agentCtx.tools.register(
@@ -730,6 +731,26 @@ export class Orchestrator {
       '',
       '这些活是下属代理在做，你不用自己动手。要用结果就用 super110_reply 说给人听，要停就 super110_cancel。',
     ].join('\n')
+  }
+
+  /**
+   * The accounts this bot is signed in as, as prompt lines.
+   *
+   * Read from what each source reports about itself rather than from config:
+   * the uid is whatever the platform says, and the nickname is whatever it is
+   * today. A source that has not connected yet contributes nothing, which is
+   * the honest answer — and the reason this is a function rather than a value.
+   *
+   * @returns one `platform/instance: name(uid)` line per connected source.
+   */
+  selfIdentities(): readonly string[] {
+    const rows: string[] = []
+    for (const source of this.sourceStatuses()) {
+      const self = source.status?.self
+      if (self === undefined) continue
+      rows.push('- ' + source.kind + '/' + source.instance + '：' + self.name + '(' + self.id + ')')
+    }
+    return rows
   }
 
   /** One ticket, projected for readers outside the board. */

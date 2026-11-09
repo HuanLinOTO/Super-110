@@ -163,8 +163,6 @@ export class Orchestrator {
    * A thread stays here until a conclusion goes out for it.
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
-  /** Tools other packages asked to install into the resident session. */
-  private readonly externalTools: ((agentCtx: Context) => void)[] = []
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config } = options
@@ -270,7 +268,6 @@ export class Orchestrator {
           currentThread: () => this.lastThread,
           resolveThread: (hint) => this.findThread(hint),
         }))
-        for (const install of this.externalTools) install(agentCtx)
       },
     })
   }
@@ -877,28 +874,6 @@ export class Orchestrator {
     return [...this.lastAttachments]
   }
 
-  /**
-   * Let another package install tools into the resident session.
-   *
-   * Registration happens inside the session's `setup`, which runs when a
-   * session opens. A tool registered while a session is already open therefore
-   * takes effect on the next open — and says so, instead of looking installed
-   * and being unreachable.
-   *
-   * @param install - receives the session's scoped context.
-   * @returns a disposer that stops installing it.
-   */
-  registerTool(install: (agentCtx: Context) => void): () => void {
-    this.externalTools.push(install)
-    if (this.superSession.peek() !== undefined) {
-      this.hostLog('warn', 'a tool was registered after the resident session opened; it applies on the next open')
-    }
-    return () => {
-      const index = this.externalTools.indexOf(install)
-      if (index >= 0) this.externalTools.splice(index, 1)
-    }
-  }
-
   /** Deliver one outbound message through the source that owns the thread. */
   async deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
     return this.router.deliver(thread, message)
@@ -1102,11 +1077,6 @@ export class Super110 extends Service {
   /** Local paths attached to the message currently being answered. */
   currentAttachments(): string[] {
     return this.core.currentAttachments()
-  }
-
-  /** Install a tool into the resident session. */
-  registerTool(install: (agentCtx: Context) => void): () => void {
-    return this.core.registerTool(install)
   }
 
   registerSource(factory: SourceFactory): () => Promise<void> {

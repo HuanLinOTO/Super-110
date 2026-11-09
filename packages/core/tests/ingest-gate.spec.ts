@@ -55,6 +55,20 @@ describe('isListenedThread', () => {
     const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
     expect(isListenedThread({ ...group, channel: 'issue' }, deny)).toBe(false)
   })
+
+  it('keeps a platform-qualified entry from opening the same id on another platform', () => {
+    const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
+    const scoped: IngestPolicy = { listenGroups: [], listenPrivate: ['telegram/10001'] }
+    expect(isListenedThread(telegram, scoped)).toBe(true)
+    expect(isListenedThread(privateChat, scoped)).toBe(false)
+  })
+
+  it('excludes only the named platform under a denylist, leaving the same id elsewhere alone', () => {
+    const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
+    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: ['telegram/10001'] }
+    expect(isListenedThread(telegram, deny)).toBe(false)
+    expect(isListenedThread(privateChat, deny)).toBe(true)
+  })
 })
 
 describe('decideIngest', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { threadKey, threadRefSchema, ticketSchema, triggerSchema } from '../src/domain/model.ts'
+import { parseListSpec, specNamesThread, threadKey, threadRefSchema, ticketSchema, triggerSchema } from '../src/domain/model.ts'
 
 const at = 1_700_000_000_000
 
@@ -34,6 +34,47 @@ function ticket(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
+
+describe('parseListSpec', () => {
+  it('reads a bare id as an entry for every platform', () => {
+    expect(parseListSpec(' 20001 ')).toEqual({ channelId: '20001' })
+    expect(parseListSpec('20001')?.kind).toBeUndefined()
+  })
+
+  it('reads kind/id as an entry for one platform', () => {
+    expect(parseListSpec('telegram/-1001234567890')).toEqual({ kind: 'telegram', channelId: '-1001234567890' })
+  })
+
+  it('drops an empty or half-written entry rather than widening it', () => {
+    expect(parseListSpec('')).toBeUndefined()
+    expect(parseListSpec('   ')).toBeUndefined()
+    expect(parseListSpec('telegram/')).toBeUndefined()
+    expect(parseListSpec('/123456')).toBeUndefined()
+  })
+})
+
+describe('specNamesThread', () => {
+  const telegramPrivate = { source: 'telegram', channelId: '10001' }
+  const onebotPrivate = { source: 'onebot', channelId: '10001' }
+
+  it('matches a bare id on any platform, which is what a single-platform list means', () => {
+    expect(specNamesThread('10001', telegramPrivate)).toBe(true)
+    expect(specNamesThread('10001', onebotPrivate)).toBe(true)
+  })
+
+  it('keeps a qualified entry off the other platform that happens to share the number', () => {
+    expect(specNamesThread('telegram/10001', telegramPrivate)).toBe(true)
+    expect(specNamesThread('telegram/10001', onebotPrivate)).toBe(false)
+  })
+
+  it('never matches a qualified entry where no platform is named, so the fence fails closed', () => {
+    expect(specNamesThread('telegram/10001', { channelId: '10001' })).toBe(false)
+  })
+
+  it('matches nothing for an entry that says nothing', () => {
+    expect(specNamesThread('', telegramPrivate)).toBe(false)
+  })
+})
 
 describe('threadKey', () => {
   it('identifies a thread by channel and id, ignoring the mutable display name', () => {

@@ -13,6 +13,8 @@
 
 import { z } from 'zod'
 
+export { parseListSpec, specNamesThread, type ListSpec } from './list-spec.ts'
+
 /**
  * Where a message came from, and where a reply has to go back to.
  *

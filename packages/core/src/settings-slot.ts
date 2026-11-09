@@ -36,6 +36,15 @@ export interface SettingsSectionClaim {
   readonly order: number
   /** Profile patch row ids, e.g. `super110-core`. */
   readonly entries: readonly string[]
+  /**
+   * Which block of the rail this entry belongs to, e.g. `适配器`.
+   *
+   * Absent means the deployment's own settings, which are listed first and
+   * without a heading. Adapters are a different kind of thing — they can be
+   * unplugged, reconfigured and run more than once — so they get their own
+   * block instead of being one more row between "核心" and "面板".
+   */
+  readonly group?: string
   /** Field blocks inside a row. Absent draws one flat column. */
   readonly groups?: readonly SettingsGroupClaim[]
 }

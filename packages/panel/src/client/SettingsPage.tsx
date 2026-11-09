@@ -59,6 +59,35 @@ function pickSection(
   return sections.find((section) => section.entries.some((entry) => entry.ns === wanted)) ?? sections[0]
 }
 
+/** One block of the rail: an optional heading and the sections under it. */
+interface RailBlock {
+  readonly name: string | undefined
+  readonly sections: readonly SettingsSection[]
+}
+
+/**
+ * Cut the rail into its blocks.
+ *
+ * A deployment's own settings come first and unnamed; a package that named a
+ * group (an adapter) is listed below it under that heading. Block order is the
+ * first sort key, because otherwise a group is split into three rail positions
+ * by whatever `order` its members happened to pick.
+ *
+ * @param sections - every section the host reported.
+ * @returns the blocks, in rail order.
+ */
+function railOf(sections: readonly SettingsSection[]): readonly RailBlock[] {
+  const named = (section: SettingsSection): number => (section.group === undefined ? 0 : 1)
+  const ordered = [...sections].sort((left, right) => named(left) - named(right) || left.order - right.order)
+  const blocks: { name: string | undefined; sections: SettingsSection[] }[] = []
+  for (const section of ordered) {
+    const last = blocks[blocks.length - 1]
+    if (last !== undefined && last.name === section.group) last.sections.push(section)
+    else blocks.push({ name: section.group, sections: [section] })
+  }
+  return blocks
+}
+
 /** The outcome line a card shows after a write. */
 function NoteLine({ note }: { readonly note: Note | undefined }): ReactElement | null {
   if (note === undefined) return null
@@ -187,6 +216,7 @@ export function SettingsPage({
     () => [...(snapshot === undefined ? [] : snapshot.sections)].sort((left, right) => left.order - right.order),
     [snapshot],
   )
+  const rail = useMemo(() => railOf(sections), [sections])
   const section = pickSection(sections, activeId)
 
   if (snapshot === undefined || section === undefined) {
@@ -213,15 +243,20 @@ export function SettingsPage({
   return (
     <div className="s110-split">
       <nav className="s110-rail">
-        {sections.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            aria-current={entry.id === section.id}
-            onClick={() => onSelect(entry.id)}
-          >
-            {entry.title}
-          </button>
+        {rail.map((block) => (
+          <div className="s110-railgroup" key={block.name ?? 'panel'}>
+            {block.name === undefined ? null : <div className="s110-railname">{block.name}</div>}
+            {block.sections.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                aria-current={entry.id === section.id}
+                onClick={() => onSelect(entry.id)}
+              >
+                {entry.title}
+              </button>
+            ))}
+          </div>
         ))}
         <div className="s110-path" title={snapshot.documentPath}>{snapshot.documentPath}</div>
       </nav>

@@ -121,6 +121,10 @@ export function apply(ctx: Context, config: Config): void {
     id: 'onebot',
     title: 'OneBot',
     order: 12,
+    // An adapter is not one of this deployment's own settings: it is a thing
+    // that can be unplugged, reconfigured and run twice, so it gets its own
+    // rail block instead of a row between 核心 and 面板.
+    group: '适配器',
     entries: [name],
     groups: CONFIG_GROUPS,
   })

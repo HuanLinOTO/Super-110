@@ -13,7 +13,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -43,6 +43,34 @@ export const SUPER_SESSION_ID = 'super110-super'
  * again.
  */
 const SESSION_ID_FILE = 'session-id'
+
+
+
+/**
+ * Read `ctx.agentDefaultModel` without declaring it required.
+ *
+ * A headless deployment may not mount it; the session then opens exactly as
+ * before, and the first request says what is missing.
+ *
+ * @param ctx - the plugin context.
+ * @returns the selection, or undefined when nobody publishes one.
+ */
+function defaultRoute(ctx: Context): AgentOptions | undefined {
+  const service = (ctx as unknown as {
+    get?: (name: string) => {
+      currentSelection?: () => { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+    } | undefined
+  }).get?.('agentDefaultModel')
+  const current = service?.currentSelection?.()
+  if (typeof current?.provider !== 'string' || typeof current.model !== 'string') return undefined
+  return {
+    provider: current.provider,
+    model: current.model,
+    // Branded at the seam: the effort id type is nominal, and this value came
+    // from the same service that publishes those ids.
+    ...(typeof current.reasoningEffort === 'string' ? { reasoningEffort: current.reasoningEffort as never } : {}),
+  }
+}
 
 /** Read the current id, seeding the file on a first boot. */
 function readOrSeedSessionId(file: string): string {
@@ -210,11 +238,21 @@ export class SuperSession {
     const workspacePath = join(stateDir, 'super')
     mkdirSync(workspacePath, { recursive: true })
     const workspace = await ctx.workspaceRegistry.create(workspacePath)
-    // No provider, model or effort here on purpose. With none of its own this
-    // session runs on the harness's default model selection — the one place a
-    // person picks a route (十一灵 → 设置 → 模型) — so there is exactly one answer
-    // to "which model is the bot using" and it is not this package's.
-    const agentOptions = { maxTokens: this.options.maxTokens }
+    // The route comes from the harness's own default selection — the one place
+    // a person picks a model — read at open time, so there is still exactly one
+    // answer to "which model is the bot on" and it is not this package's.
+    //
+    // It has to be *given*, not merely omitted. A resumed session remembers the
+    // selection recorded in its log; a fresh one has no log to remember it in,
+    // and an agent with neither throws "has no provider/model". Omitting it was
+    // fine while the resident session was always resumed — then "delete the
+    // conversation" created the first genuinely new session in the process's
+    // life, and the bot could not answer until a restart.
+    const route = defaultRoute(ctx)
+    const agentOptions = {
+      maxTokens: this.options.maxTokens,
+      ...(route === undefined ? {} : route),
+    }
     const setup = (agentCtx: Context): void => {
       this.installPrompt(agentCtx)
       this.options.installTools?.(agentCtx)

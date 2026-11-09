@@ -13,6 +13,7 @@ interface Harness {
   resumed: number
   resumedIds: string[]
   createdIds: string[]
+  routes: Record<string, unknown>[]
   disposed: number
   resumeBehaviour: () => Promise<never> | Promise<unknown>
   createBehaviour: (id?: string) => Promise<unknown>
@@ -40,6 +41,7 @@ function harness(): Harness {
     disposed: 0,
     resumedIds: [] as string[],
     createdIds: [] as string[],
+    routes: [] as Record<string, unknown>[],
   }
   const handle = (id: string = SUPER_SESSION_ID) => ({
     agent: { session: { id } },
@@ -66,6 +68,9 @@ function harness(): Harness {
     },
     get createdIds() {
       return state.createdIds
+    },
+    get routes() {
+      return state.routes
     },
     get disposed() {
       return state.disposed
@@ -101,16 +106,18 @@ function harness(): Harness {
       }),
     },
     agents: {
-      resume: async (options: { resumeSessionId: string; setup?: (c: Context) => void }) => {
+      resume: async (options: { resumeSessionId: string; agentOptions?: Record<string, unknown>; setup?: (c: Context) => void }) => {
         state.resumed += 1
+        if (options.agentOptions !== undefined) state.routes.push(options.agentOptions)
         state.resumedIds.push(options.resumeSessionId)
         calls.push('resume')
         await h.resumeBehaviour()
         options.setup?.(h.ctx)
         return handle()
       },
-      create: async (options: { sessionId?: string; setup?: (c: Context) => void }) => {
+      create: async (options: { sessionId?: string; agentOptions?: Record<string, unknown>; setup?: (c: Context) => void }) => {
         state.created += 1
+        if (options.agentOptions !== undefined) state.routes.push(options.agentOptions)
         calls.push('create')
         if (options.sessionId !== undefined) state.createdIds.push(options.sessionId)
         const value = await h.createBehaviour(options.sessionId)
@@ -130,6 +137,11 @@ function harness(): Harness {
         calls.push('title')
       },
     },
+    // The harness's default route. A fresh session has no log to remember one
+    // in, so it has to be handed over at open time or the agent throws.
+    get: (name: string) => name === 'agentDefaultModel'
+      ? { currentSelection: () => ({ provider: 'super110-gateway', model: 'GLM5.2N' }) }
+      : undefined,
     systemPrompt: {
       getSectionOrder: () => 0,
       getContextOrder: () => 0,
@@ -233,6 +245,15 @@ describe('SuperSession', () => {
       'super110:send-rules',
       'super110:identity',
     ])
+  })
+
+  it('hands the default route to every session it opens', async () => {
+    const h = harness()
+    await session(h).ensure()
+    // Omitting provider/model only works for a *resumed* session, which
+    // remembers the selection from its log. A fresh one has nothing to
+    // remember it in and the agent refuses to run.
+    expect(h.routes[0]).toMatchObject({ provider: 'super110-gateway', model: 'GLM5.2N' })
   })
 
   it('forgets the conversation by retiring the session and starting a fresh id', async () => {

@@ -28,7 +28,10 @@ export const STYLES = [
   '.s110 ::-webkit-scrollbar-track { background: transparent; }',
   '.s110-top { display: flex; flex: none; align-items: center; gap: 22px; }',
   '.s110-top .s110-spacer { flex: 1; }',
+  '.s110-topleft { display: flex; align-items: center; gap: 8px; min-width: 0; }',
   '.s110-title { font-size: 15px; font-weight: 600; letter-spacing: .01em; }',
+  '.s110-back { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .55; }',
+  '.s110-back:hover { opacity: 1; border-color: color-mix(in srgb, currentColor 22%, transparent); }',
   // The three counts sit on the title line, not in a card: they are the page's
   // summary, and a card around them was a box drawn around a box.
   '.s110-stats { display: flex; align-items: flex-end; gap: 20px; }',
@@ -46,9 +49,18 @@ export const STYLES = [
   '.s110-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 300px; align-content: start; align-items: start; padding-right: 4px; }',
   '.s110-col { display: grid; gap: 14px; align-content: start; min-width: 0; }',
   '@media (max-width: 940px) { .s110-main { grid-template-columns: minmax(0, 1fr); } }',
+  // The list view is one column: the rail belongs to the board, and a report
+  // squeezed into 300px is not a report.
+  '.s110-main[data-single] { grid-template-columns: minmax(0, 1fr); }',
   // One ticket, one card. A card per ticket is what makes the report readable:
   // in a shared list the goal, the place and the outcome compete for one line.
   '.s110-ticket { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px; background: Canvas; }',
+  // The board shows one ticket and the whole card opens the list, so it is a
+  // button: same box, same text alignment, no inner buttons to aim around.
+  '.s110-ticketopen { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }',
+  '.s110-ticketopen:hover { border-color: color-mix(in srgb, currentColor 30%, transparent); }',
+  '.s110-open { flex: none; font-size: 12px; opacity: .45; font-variant-numeric: tabular-nums; }',
+  '.s110-ticketopen:hover .s110-open { opacity: .85; }',
   '.s110-tickethead { display: flex; align-items: center; gap: 10px; min-width: 0; }',
   '.s110-tickethead .s110-spacer { flex: 1; }',
   '.s110-meta { font-size: 12px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',

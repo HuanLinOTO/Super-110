@@ -111,7 +111,30 @@ function GearIcon(): ReactElement {
   )
 }
 
-function TicketCard({ ticket, onAct }: { ticket: TicketRow; onAct: (id: string, action: 'cancel' | 'retry') => void }): ReactElement {
+/** The way back out of a second-level view. */
+function BackIcon(): ReactElement {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M9.7 3.6 5.3 8l4.4 4.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/**
+ * One ticket.
+ *
+ * Two shapes, one component: on the board it is the *only* ticket shown and the
+ * whole card opens the list ({@link onOpen}); inside the list it is one row of
+ * many and carries the two actions ({@link onAct}). The actions never appear on
+ * the board's card — it is already a button, and a button inside a button is
+ * not a card a person can aim at.
+ */
+function TicketCard({ ticket, onAct, onOpen, count }: {
+  readonly ticket: TicketRow
+  readonly onAct?: (id: string, action: 'cancel' | 'retry') => void
+  readonly onOpen?: () => void
+  readonly count?: number
+}): ReactElement {
   const status = statusOf(ticket)
   const thread = ticket.threads[0]
   const place = thread === undefined
@@ -119,26 +142,40 @@ function TicketCard({ ticket, onAct }: { ticket: TicketRow; onAct: (id: string, 
     : [thread.channelName, thread.channel + ':' + thread.channelId].filter((part) => part !== undefined && part !== '').join(' ')
   const report = ticket.latestReport
   const live = laneOf(ticket.stage) !== 'ended'
-  return (
-    <article className="s110-ticket">
+  const content = (
+    <>
       <div className="s110-tickethead">
         <span className="s110-badge" data-kind={status.key}>{status.zh} ({status.en})</span>
         <span className="s110-meta">{ticket.id}{place === '' ? '' : ' · ' + place}</span>
         <span className="s110-spacer" />
-        {/* Hidden until the card is under the pointer: a board's job is to be
-            read, and two buttons per ticket drown the one line that matters.
-            Keyboard focus brings them back (focus-within). */}
-        <span className="s110-actions s110-ticketact">
-          {live ? <button type="button" onClick={() => onAct(ticket.id, 'cancel')}>停</button> : null}
-          <button type="button" onClick={() => onAct(ticket.id, 'retry')}>重跑</button>
-        </span>
+        {onOpen === undefined
+          /* Hidden until the card is under the pointer: a list's job is to be
+             read, and two buttons per ticket drown the one line that matters.
+             Keyboard focus brings them back (focus-within). */
+          ? (
+            <span className="s110-actions s110-ticketact">
+              {live && onAct !== undefined
+                ? <button type="button" onClick={() => onAct(ticket.id, 'cancel')}>停</button>
+                : null}
+              {onAct === undefined ? null : <button type="button" onClick={() => onAct(ticket.id, 'retry')}>重跑</button>}
+            </span>
+          )
+          : <span className="s110-open">{count} ›</span>}
       </div>
       <div className="s110-goal" title={ticket.goal}>{ticket.goal}</div>
       {report === undefined
         ? null
         : <div className="s110-report" title={report.text}>{report.kind} · {report.text}</div>}
-    </article>
+    </>
   )
+  if (onOpen !== undefined) {
+    return (
+      <button className="s110-ticket s110-ticketopen" type="button" onClick={onOpen}>
+        {content}
+      </button>
+    )
+  }
+  return <article className="s110-ticket">{content}</article>
 }
 
 /** The strings of a list-valued config field, whatever shape it arrived in. */
@@ -187,7 +224,7 @@ function PolicyGroup({ label, ids }: { readonly label: string; readonly ids: rea
 export function PanelPage(): ReactElement {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
   const [error, setError] = useState<string | undefined>(undefined)
-  const [view, setView] = useState<'dashboard' | 'settings'>('dashboard')
+  const [view, setView] = useState<'dashboard' | 'tickets' | 'settings'>('dashboard')
   const [settings, setSettings] = useState<SettingsSnapshot | undefined>(undefined)
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
   const [section, setSection] = useState<string | undefined>(undefined)
@@ -268,12 +305,25 @@ export function PanelPage(): ReactElement {
   const choice = choiceFrom(entryValue(settings, MODEL_NS))
   const modelText = (value: string): string => (value === '' ? '默认' : value)
   const tickets = [...snapshot.waiting, ...snapshot.working, ...snapshot.ended]
+  // The board shows one ticket: the first one that wants a person, then the one
+  // being worked on, then the most recently finished. The list is already in
+  // that order, so "first" is the whole rule.
+  const featured = tickets[0]
 
   return (
     <div className="s110">
       <style>{STYLES}</style>
       <div className="s110-top">
-        <span className="s110-title">十一灵</span>
+        <span className="s110-topleft">
+          {view === 'dashboard'
+            ? null
+            : (
+              <button className="s110-back" type="button" aria-label="返回" onClick={() => setView('dashboard')}>
+                <BackIcon />
+              </button>
+            )}
+          <span className="s110-title">{view === 'tickets' ? '票据' : '十一灵'}</span>
+        </span>
         <span className="s110-spacer" />
         <div className="s110-stats">
           <span className="s110-stat"><b>{snapshot.waiting.length}</b><i>等人</i></span>
@@ -304,12 +354,20 @@ export function PanelPage(): ReactElement {
           }}
           error={undefined}
         />
+      ) : view === 'tickets' ? (
+        /* The full list: one column, no rail. Reports are the reason a person
+           came here, and a card in a 300px context column is not a report. */
+        <div className="s110-main" data-single="">
+          {tickets.length === 0
+            ? <div className="s110-empty">没有票据</div>
+            : tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} onAct={onAct} />)}
+        </div>
       ) : (
         <div className="s110-main">
           <div className="s110-col">
-            {tickets.length === 0
+            {featured === undefined
               ? <div className="s110-empty">没有票据</div>
-              : tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} onAct={onAct} />)}
+              : <TicketCard ticket={featured} onOpen={() => setView('tickets')} count={tickets.length} />}
 
             <div className="s110-pair">
               <button className="s110-card s110-cardlink" type="button" onClick={() => openSettings(MODEL_NS)}>

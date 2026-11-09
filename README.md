@@ -56,10 +56,10 @@ pnpm dev            # 构建后在前台起实例，Ctrl-C 停
 ```yaml
 - id: hmr
   config:
-    root: ['../../../packages/*/lib']
+    root: ['D:/Projects/Super-110/packages/*/lib']
 ```
 
-配置里那句 `root` 不能省：默认值 `[]` 只监听 composition 文件，`lib/` 变了没人管。所以循环是：
+那句 `root` 不能省，也不能写成相对路径：默认值 `[]` 只监听 composition 文件，`lib/` 变了没人管；而带 `..` 的相对 glob 在这里解析不出来（试过 `../../../packages/*/lib`，静默失效）。写绝对路径。所以循环是：
 
 ```sh
 pnpm run build     # 插件原地换掉，pid 不变，OneBot 断一次重连

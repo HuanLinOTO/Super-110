@@ -134,8 +134,10 @@ node scripts/dev-run.mjs --foreground     # 前台
 ```yaml
 - id: hmr
   config:
-    root: ['../../../packages/*/lib']    # 相对 profile 目录
+    root: ['/abs/path/to/repo/packages/*/lib']   # 必须绝对路径
 ```
+
+带 `..` 的相对 glob 不行 —— 实测 `../../../packages/*/lib` 静默失效，绝对路径才行。
 
 dsh 的 HMR 会重新导入变了的模块并重启受影响的插件行，进程与 WebUI token 都不变。少了这句 `root`（默认 `[]`），它只监听 composition 文件，`lib/` 的变化要等到下次重启才生效。**这一行只能改完重启一次**：在线编辑 `- id: hmr` 会让它重载自身，此后静默失效。
 

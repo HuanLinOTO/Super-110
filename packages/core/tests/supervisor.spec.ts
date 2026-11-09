@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef, Ticket } from '../src/domain/model.ts'
 import type { InboundEvent } from '../src/source/contract.ts'
-import { Orchestrator, SUPERVISOR_DENY } from '../src/service.ts'
+import { Orchestrator } from '../src/service.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
 
@@ -98,6 +98,8 @@ function harness(options: HarnessOptions = {}): Harness {
       record.tools.push(definition.name)
       return () => {}
     },
+    // The global view: what a restriction is allowed to name.
+    definitions: () => [...known].map((name) => ({ name })),
     ...(options.withRestrict === false
       ? {}
       : {
@@ -202,27 +204,27 @@ function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
 }
 
 describe('Super ability boundary', () => {
-  it('denies the work tools the deployment actually has', async () => {
-    const h = harness({ toolNames: ['bash', 'write', 'read', 'glob'] })
+  it('denies the whole global layer, not a list somebody has to keep in sync', async () => {
+    const h = harness({ toolNames: ['bash', 'write', 'read', 'super110_group_files'] })
     await h.service.start()
     const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
-    expect(denied).toContain('bash')
-    expect(denied).toContain('write')
-    expect(denied).not.toContain('pwsh')
-    expect(denied).not.toContain('read')
+    // `read` and `super110_group_files` are the point: neither was ever on a
+    // deny list, and both are denied because the set now comes from the
+    // registry. A new global tool cannot arrive allowed.
+    expect(denied).toEqual(['bash', 'write', 'read', 'super110_group_files'])
+  })
+
+  it('leaves the PTC transport alone, because restrict refuses to name it', async () => {
+    const h = harness({ toolNames: ['bash', 'run_code'] })
+    await h.service.start()
+    const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
+    expect(denied).toEqual(['bash'])
   })
 
   it('starts even when the registry has no restrict(), rather than refusing to run', async () => {
     const h = harness({ withRestrict: false })
     await expect(h.service.start()).resolves.toBeUndefined()
     expect(h.record.tools.length).toBeGreaterThan(0)
-  })
-
-  it('leaves the read-shaped tools Super needs alone', () => {
-    expect(SUPERVISOR_DENY).not.toContain('read')
-    expect(SUPERVISOR_DENY).not.toContain('glob')
-    expect(SUPERVISOR_DENY).not.toContain('job_output')
-    expect(SUPERVISOR_DENY).not.toContain('ask_user_question')
   })
 })
 

@@ -75,37 +75,29 @@ export interface TicketView {
 }
 
 /**
- * Tools the resident session must not have.
+ * The only global tools the resident session may use.
  *
- * The whole design rests on Super being unable to do the work rather than
- * unwilling: a prompt that says "delegate" is a suggestion, while a tool that
- * is not there is a boundary. Only read-shaped tools survive — reading is how
- * Super answers a question without handing it out, and `md2img` / image
- * generation are presentation, not work.
+ * Empty on purpose, and it is a whitelist rather than a list of forbidden
+ * names because the two age in opposite directions: a deny list is a snapshot
+ * of what this deployment happened to install, so every new global tool —
+ * dsh's own or an adapter's — arrives allowed and has to be remembered and
+ * added. An allow list can only be wrong in the safe direction.
  *
- * Names are denied one at a time and unknown names are ignored, because a
- * deployment that never installed `pwsh` must not fail to start over it.
+ * The router's real tool set is its preset's assembly. Anything that does the
+ * work is mounted there for the worker and never here, so the boundary is
+ * structural; this list exists for the one case that is not: reading something
+ * the router needs to answer without delegating.
  */
-export const SUPERVISOR_DENY = [
-  'bash',
-  'pwsh',
-  'write',
-  'edit',
-  'patch',
-  'multi_edit',
-  'fs_write',
-  'subagent',
-  'subagent_control',
-  'present',
-  'todo_write',
-  'cordis',
-  'schedule',
-  'workflow',
-  'skill',
-  'goal',
-  'browser',
-  'browser_use',
-] as const
+export const SUPERVISOR_ALLOW: readonly string[] = []
+
+/**
+ * The PTC presentation transport.
+ *
+ * Not a tool a deployment registers: the executor synthesizes it, and
+ * `tools.restrict` refuses to name it at all. Filtered out of the deny list
+ * because denying the global layer wholesale would otherwise throw.
+ */
+const RESERVED_RUN_CODE = 'run_code'
 
 /** What a deployment allows, as the panel edits it. */
 export interface GroupPolicyView {
@@ -323,7 +315,15 @@ export class Orchestrator {
   }
 
   /**
-   * Take away the tools that would let the resident session do the work itself.
+   * Turn the router's tool boundary into a whitelist.
+   *
+   * dsh's registry only ever adds: a plugin mounted globally is visible to
+   * every agent, and a preset can mount tools but never take a global one away.
+   * The only subtraction is `tools.restrict`, and it takes names — so a deny
+   * list is a snapshot of what this deployment happens to have installed, and
+   * every new global tool arrives allowed. Denying the global layer wholesale
+   * inverts that: the router's tools become its preset's assembly, while a
+   * worker keeps inheriting every global tool with no configuration at all.
    *
    * Registered inside `setup`, which is the only place a scoped restriction is
    * legal: a context-global restriction would mask every agent, worker included.
@@ -331,54 +331,42 @@ export class Orchestrator {
    * @param agentCtx - the resident session's own context.
    */
   private applySupervisorBoundary(agentCtx: Context): void {
-    const tools = agentCtx.tools as unknown as { restrict?: (filter: { deny?: string[] }) => () => void }
-    if (typeof tools.restrict !== 'function') {
-      this.hostLog('warn', 'tools.restrict() is unavailable: Super keeps the work tools it should not have')
+    const tools = agentCtx.tools as unknown as {
+      restrict?: (filter: { deny?: string[] }) => () => void
+      definitions?: (scope?: unknown) => readonly { name?: string }[]
+    }
+    if (typeof tools.restrict !== 'function' || typeof tools.definitions !== 'function') {
+      this.hostLog('warn', 'tools.restrict()/definitions() unavailable: Super keeps the global tools it should not have')
       return
     }
-    // What the deployment actually offers, so an operator can see whether the
-    // boundary was drawn where they think it was. Diagnostic only: a registry
-    // without `definitions()` still gets the restriction below.
-    const definitions = (tools as unknown as { definitions?: (scope?: unknown) => readonly { name?: string }[] })
-      .definitions
-    let visible: string[] = []
-    if (typeof definitions === 'function') {
-      // The agent's own view first. After the presets took over the assembly the
-      // global list is nearly empty (it is a different world), so reporting that
-      // one would describe a tool set this agent cannot touch.
-      try {
-        visible = definitions.call(agentCtx.tools, agentCtx as unknown as never).map((entry) => entry.name ?? '?')
-      } catch {
-        try {
-          visible = definitions.call(agentCtx.tools).map((entry) => entry.name ?? '?')
-        } catch (error: unknown) {
-          this.hostLog('warn', 'could not list the tools: ' + (error instanceof Error ? error.message : String(error)))
-        }
-      }
-      // Deliberately not "Super's tools": with presets in play the assembly owns
-      // the tool set, and what a plugin can see from inside `setup` is only the
-      // global layer. The preset's own tools mount after this point, so listing
-      // them here would print a half-built world.
-      this.hostLog('info', 'super sees ' + String(visible.length) + ' global tool(s): ' + visible.join(', '))
+
+    let forbidden: string[]
+    try {
+      // No scope: the global layer, which is the only thing a restriction may
+      // name. Asking for the agent's own view would describe a half-built
+      // world — the preset's tools mount after `setup` runs.
+      forbidden = tools.definitions
+        .call(agentCtx.tools)
+        .map((entry) => entry.name ?? '')
+        .filter((tool) => tool !== '' && tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
+    } catch (error: unknown) {
+      this.hostLog('warn', 'could not list the global tools: ' + (error instanceof Error ? error.message : String(error)))
+      return
     }
 
-    const denied: string[] = []
-    const refused: string[] = []
-    for (const tool of SUPERVISOR_DENY) {
-      try {
-        tools.restrict({ deny: [tool] })
-        denied.push(tool)
-      } catch (error: unknown) {
-        // A name this deployment does not offer is not a boundary that needs
-        // drawing; a name it *does* offer but refuses is a bug worth seeing.
-        if (visible.includes(tool)) refused.push(tool + ': ' + (error instanceof Error ? error.message : String(error)))
-      }
+    if (forbidden.length === 0) {
+      this.hostLog('info', 'super boundary: the global layer holds nothing beyond the whitelist')
+      return
     }
-    this.hostLog(
-      'info',
-      denied.length === 0 ? 'super boundary: none of the work tools are present' : 'super cannot use: ' + denied.join(', '),
-    )
-    if (refused.length > 0) this.hostLog('warn', 'restriction refused: ' + refused.join(' | '))
+    try {
+      // One call, not one per name: the set is derived at this moment, so a
+      // tool added later is the only thing that can leak, and nothing in this
+      // deployment registers one after startup.
+      tools.restrict({ deny: forbidden })
+      this.hostLog('info', 'super cannot use: ' + forbidden.join(', '))
+    } catch (error: unknown) {
+      this.hostLog('warn', 'restriction refused: ' + (error instanceof Error ? error.message : String(error)))
+    }
   }
 
   /**

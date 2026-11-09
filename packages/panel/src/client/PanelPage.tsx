@@ -28,7 +28,7 @@ import {
   type PreviewView,
   type SettingsSnapshot,
 } from './api.ts'
-import { choiceFrom } from './model-choice.ts'
+import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './model-choice.ts'
 import { CORE_NS, MODEL_NS } from './names.ts'
 import { SettingsPage } from './SettingsPage.tsx'
 import { STYLES } from './styles.ts'
@@ -340,7 +340,14 @@ export function PanelPage(): ReactElement {
   // which way it is reading them.
   const denylist = core['listenMode'] === 'denylist'
   const choice = choiceFrom(entryValue(settings, MODEL_NS))
-  const modelText = (value: string): string => (value === '' ? '默认' : value)
+  // Ids are what the config stores; names are what the catalog published for
+  // them. Showing the id when a name exists is how "newapi" survived on screen
+  // long after the row said New API.
+  const route = catalog?.providers.find((candidate) => candidate.id === choice.provider)
+  const model = modelOf(catalog, choice.provider, choice.model)
+  const effort = effortsOf(catalog, choice.provider, choice.model).find((candidate) => candidate.id === choice.effort)
+  const modelText = (value: string, name?: string): string =>
+    name === undefined || name === '' ? (value === '' ? '默认' : value) : name
   const tickets = [...snapshot.waiting, ...snapshot.working, ...snapshot.ended]
   // The board shows one ticket: the first one that wants a person, then the one
   // being worked on, then the most recently finished. The list is already in
@@ -433,11 +440,11 @@ export function PanelPage(): ReactElement {
                 <header>模型配置</header>
                 <dl className="s110-kv">
                   <dt>服务商</dt>
-                  <dd>{modelText(choice.provider)}</dd>
+                  <dd>{modelText(choice.provider, route === undefined ? undefined : providerLabel(route))}</dd>
                   <dt>模型</dt>
-                  <dd>{modelText(choice.model)}</dd>
+                  <dd>{modelText(choice.model, model === undefined ? undefined : modelLabel(model))}</dd>
                   <dt>思考</dt>
-                  <dd>{modelText(choice.effort)}</dd>
+                  <dd>{modelText(choice.effort, effort?.name)}</dd>
                 </dl>
               </button>
 

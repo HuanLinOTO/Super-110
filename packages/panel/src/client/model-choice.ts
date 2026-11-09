@@ -1,13 +1,14 @@
 /**
- * Model selection as arithmetic, not as a component.
+ * Model catalog lookups, kept out of the component that draws them.
  *
- * The picker has one job beyond drawing selects: turn a change into the exact
- * patch fields that change touched. Keeping that derivation here lets the rule
- * ("provider change resets the model", "effort only exists when the model
- * publishes levels") be tested without rendering anything.
+ * Two jobs, both testable without rendering: turn a stored row into the ids it
+ * names, and turn those ids into the names a person reads. The rules worth
+ * pinning ("an unknown route has no models", "a model without levels has no
+ * effort") are the same rules the session's model selector obeys, because both
+ * read the one host catalog.
  *
  * The row this reads is the harness's own `agent-default-model`, so the panel
- * edits the same value DSH uses when an agent has no explicit choice — there is
+ * shows the same value DSH uses when an agent has no explicit choice — there is
  * no second model setting for Super-110 to keep in step.
  *
  * @module @super110/panel/client/model-choice
@@ -18,9 +19,8 @@ import type { ModelCatalog, ModelEffort, ModelInfo, ProviderInfo } from './api.t
 /**
  * What the picker holds. An empty string means "follow the host default".
  *
- * `effort` is the control's name for the config field `reasoningEffort`; the
- * shorter name keeps the component readable, and the patch builder is the one
- * place that knows the wire name.
+ * `effort` is the short name for the config field `reasoningEffort`; `choiceFrom`
+ * is the one place that knows the wire name.
  */
 export interface ModelChoice {
   readonly provider: string
@@ -93,22 +93,4 @@ export function providerLabel(provider: ProviderInfo): string {
 /** A model's display name, falling back to its id. */
 export function modelLabel(model: ModelInfo): string {
   return model.name === '' ? model.id : model.name
-}
-
-/**
- * The patch one choice change produces.
- *
- * Writing only the changed fields is what keeps the row's other values intact:
- * an untouched `model` must not be re-sent when only the effort moved.
- *
- * @param before - the choice the form was built from.
- * @param after - the choice as edited.
- * @returns the fields that differ.
- */
-export function choicePatch(before: ModelChoice, after: ModelChoice): Record<string, unknown> {
-  const patch: Record<string, unknown> = {}
-  if (before.provider !== after.provider) patch['provider'] = after.provider
-  if (before.model !== after.model) patch['model'] = after.model
-  if (before.effort !== after.effort) patch['reasoningEffort'] = after.effort
-  return patch
 }

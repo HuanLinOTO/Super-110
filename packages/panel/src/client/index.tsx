@@ -41,8 +41,8 @@ export function apply(ctx: Context): void {
   const slots = (ctx as unknown as { slots: SlotService }).slots
   const label = (): string => '十一灵'
 
-  // The model section draws itself — the row it edits is the harness's own
-  // default-model row, and three linked selects say more than three text boxes.
+  // The model section draws itself: the row it shows is the harness's own
+  // default-model row, and the catalog knows the names the ids stand for.
   // Claimed here, at apply time, so the settings page always finds it: the
   // claim lives in this package, which is the only thing that can write the
   // page's own map.

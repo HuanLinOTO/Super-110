@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Config } from '@super110/core'
 import { buildPatch, fieldsOf, initialValues, splitIntoGroups } from '../src/client/schema-patch.ts'
-import {
-  choiceFrom,
-  choicePatch,
-  effortsOf,
-  modelsOf,
-} from '../src/client/model-choice.ts'
+import { choiceFrom, effortsOf, modelsOf } from '../src/client/model-choice.ts'
 
 /** The core row's real schema: whatever the form can draw, it must draw this. */
 const rows = fieldsOf(Config)
@@ -230,15 +225,6 @@ describe('model choice', () => {
     expect(effortsOf(undefined, 'p1', 'm1')).toEqual([])
     expect(modelsOf(catalog, 'p1').map((model) => model.id)).toEqual(['m1', 'm2'])
     expect(modelsOf(catalog, '')).toEqual([])
-  })
-
-  it('writes only the fields the choice moved, under the row\'s own field names', () => {
-    const before = { provider: 'p1', model: 'm1', effort: '' }
-    expect(choicePatch(before, { provider: 'p1', model: 'm1', effort: 'low' }))
-      .toEqual({ reasoningEffort: 'low' })
-    expect(choicePatch(before, { provider: 'p2', model: '', effort: '' }))
-      .toEqual({ provider: 'p2', model: '' })
-    expect(choicePatch(before, before)).toEqual({})
   })
 
   it('reads an absent or empty default-model row as "follow the default"', () => {

@@ -140,7 +140,7 @@ function harness(): Harness {
     // The harness's default route. A fresh session has no log to remember one
     // in, so it has to be handed over at open time or the agent throws.
     get: (name: string) => name === 'agentDefaultModel'
-      ? { currentSelection: () => ({ provider: 'super110-gateway', model: 'GLM5.2N' }) }
+      ? { currentSelection: () => ({ provider: 'newapi', model: 'GLM5.2N' }) }
       : undefined,
     systemPrompt: {
       getSectionOrder: () => 0,
@@ -161,7 +161,7 @@ function session(h: Harness, owners: string[] = []): SuperSession {
     // A fresh directory per session: the id lives in a file there, and a shared
     // path would let one test's reset decide the next test's starting id.
     stateDir: mkdtempSync(join(tmpdir(), 'super110-session-')),
-    llmProvider: 'super110-gateway',
+    llmProvider: 'newapi',
     llmModel: 'GLM5.2N',
     reasoningEffort: 'off',
     maxTokens: 32_768,
@@ -253,7 +253,7 @@ describe('SuperSession', () => {
     // Omitting provider/model only works for a *resumed* session, which
     // remembers the selection from its log. A fresh one has nothing to
     // remember it in and the agent refuses to run.
-    expect(h.routes[0]).toMatchObject({ provider: 'super110-gateway', model: 'GLM5.2N' })
+    expect(h.routes[0]).toMatchObject({ provider: 'newapi', model: 'GLM5.2N' })
   })
 
   it('forgets the conversation by retiring the session and starting a fresh id', async () => {

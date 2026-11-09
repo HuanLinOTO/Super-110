@@ -94,9 +94,9 @@ dsh --profile dev --no-open
 `link:dev` 做的是那串 `dsh plugin --profile dev add link:packages/*`，写在 `scripts/dev-link.mjs` 里。
 为什么必须隔离：共用一个 `DSH_HOME` 会和操作员的日常实例抢 credentials、抢 state 目录、抢端口；他的 profile 里也会混进不属于他的东西。
 
-### 验证网关
+### 验证上游 provider
 
-这个项目依赖网关的四件事，而它们恰恰是最容易因部署而异的地方：
+这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：
 
 ```sh
 SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
@@ -105,7 +105,7 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 检查项：流式 usage（token 计量靠它）、tool calling（整个派活链路靠它）、`response_format: json_schema`（worker 的结构化报告靠它）、`reasoning_effort`（唯一真能关掉思考的开关，Super 靠它换延迟）。
 
-只硬断言 `off → reasoning_tokens === 0`。`high` 不保证产生推理 —— 模型觉得简单的问题可以自己跳过，那不是网关故障。
+只硬断言 `off → reasoning_tokens === 0`。`high` 不保证产生推理 —— 模型觉得简单的问题可以自己跳过，那不是 provider 故障。
 
 ### 两个会咬人的地方
 
@@ -120,7 +120,7 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 | 引用名 | 用途 |
 |---|---|
-| `SUPER110_LLM_API_KEY` | 对话模型（OpenAI 兼容网关） |
+| `SUPER110_LLM_API_KEY` | 对话模型（OpenAI 兼容 provider） |
 | `SUPER110_IMAGE_API_KEY` | 图片生成（与对话 key 是两把） |
 
 两个边界值得单独记住：

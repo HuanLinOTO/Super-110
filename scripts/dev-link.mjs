@@ -38,8 +38,17 @@ if (!existsSync(packagesDir)) {
   process.exit(1)
 }
 
-/** Every package that ships a bundle patch, in dependency-first order. */
-function bundles() {
+/**
+ * Every package in the repository, in dependency-first order.
+ *
+ * Not just the bundles: a package without `dsh.bundle.patch` can still be named
+ * by another package's composition — `@super110/preset` is mounted from core's
+ * patch, never as a profile layer — and the loader resolves that name from the
+ * profile's own `node_modules`. Skipping those packages produces a profile that
+ * fails to boot with an unresolved module, days after the link script said it
+ * succeeded.
+ */
+function packages() {
   const found = []
   for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
@@ -47,7 +56,6 @@ function bundles() {
     const manifest = join(dir, 'package.json')
     if (!existsSync(manifest)) continue
     const json = JSON.parse(readFileSync(manifest, 'utf8'))
-    if (!json.dsh?.bundle?.patch) continue
     found.push({ dir, name: json.name, leaf: entry.name })
   }
   // `bundle` aggregates the rest, so it goes last: linking it first would make
@@ -55,9 +63,9 @@ function bundles() {
   return found.sort((a, b) => (a.leaf === 'bundle' ? 1 : 0) - (b.leaf === 'bundle' ? 1 : 0))
 }
 
-const targets = bundles()
+const targets = packages()
 if (targets.length === 0) {
-  console.error('no package declares dsh.bundle.patch')
+  console.error('no package.json under packages/')
   process.exit(1)
 }
 

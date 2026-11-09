@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **387 tests passed / 2 skipped / 34 spec files**，typecheck 覆盖 **6 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **390 tests passed / 2 skipped / 35 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / bundle）。
 
 ## DoD 对照
 
@@ -157,3 +157,4 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 37. **会话被归档 = 机器人静默哑掉**：DSH 的 `archived-session-gate` 在 `agent/pre-step` 直接 reject，turn 立刻以 `blocked` 结束——**不发请求、不打日志、不报错**。人从 WebUI 归档任意会话都算合法操作，归档到 resident 会话就成了「连着、在线、一个字都不回」。证据在 session 记录里：消息进来 → `turn/start` → 50 ms 后 `turn/end {kind:"blocked"}`，一个 step 都没有；`.dsh-dev/storages/workspace.json` 的 `archivedSessionIds` 里有 `super110-super`。修法：`SuperSession.ensure()` 每次唤醒前查归档集，命中就 `workspaceRegistry.unarchiveSession()` + warn 一行。**这条坑值半小时**：OneBot 明明 ESTABLISHED、3001 明明通、token 明明对。
 38. **storage domain 的 `global` schema 不接受 null**：`defineDomain` 直接拒——`null is the medium's "never written" sentinel, so a stored null could not round-trip`。所以「有没有配置过」不能靠 nullable 表达，必须显式建模成一个字段（`super110_listen` 的 `configured`）。否则「没人配过」和「配成空列表」会塌成同一种状态，前者会让部署种子失效、后者才是真的全部静音。
 39. **这个部署里 HMR 不接 profile 监听**：`hmr` 行默认是 `disabled: !!js '!ctx.get('profileContext')'` + `root: []`（只监听配置、不监听源码）。实测把它覆盖成 `disabled: false` 并把 `root` 指向 `packages/`（相对与绝对都试过），重启后**六次改动零重载**：`edit` 原子写 patch ×2、`Add-Content` 原地追加 ×2（文件重定向与真 TTY 各一次）、touch `packages/core/lib/index.js` 的 mtime ×1，进程 pid 全程不变、日志无任何重新组合痕迹、每次等 14 s（远超 `awaitWriteFinish` 的 2 s + debounce）。DSH 的 logger 在这套部署里完全静默（TTY 直连也一样），只在进程异常退出时把缓冲 dump 到 `.dsh-dev/logs/startup-*.log`——唯一那份是 3100 端口冲突自杀留下的，里面有 `hmr: config reload at …\profiles\dev\package.json failed` 和 `Error: HMR is disposed`。**别把时间花在"再试一次配置"上**；改代码要走 `pnpm run build` + 重启。
+40. **设置页的一行由它的「包」标识，不是由它的配置标识**：插件清单走 `metaOf(entry.options.name, base)`，标题和描述读的是**包目录**的 `locale/<lang>.json`。所以两个 preset 挂在同一个 `@deepseek-ai/dsh-agent-preset` 上时，无论 `config.id`/`name` 写什么，两张卡片都显示 dsh 的通用名。想让它显示自己的名字只有一个办法：拥有那个 row —— `@super110/preset` 包（`Symbol.for("cordis.group")` 是全局符号，所以它 import 到的 `EntryGroup.key` 版本和宿主不同也照样生效）。

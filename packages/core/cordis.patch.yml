@@ -24,7 +24,7 @@
     # tool — a worker produces content, Super decides what a person sees — and no
     # presentation tool either: rendering is the router's job.
     - id: super110-worker
-      name: '@deepseek-ai/dsh-agent-preset'
+      name: '@super110/preset'
       config:
         id: super110-worker
         name: Super-110 Worker
@@ -60,7 +60,7 @@
     # `tools.restrict` stays as a second line for globally registered tools, but
     # the first line is now the assembly itself, which no prompt can talk around.
     - id: super110-router
-      name: '@deepseek-ai/dsh-agent-preset'
+      name: '@super110/preset'
       config:
         id: super110-router
         name: Super-110 Router

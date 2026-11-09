@@ -54,7 +54,11 @@ describe('worker prompt', () => {
     expect(WORK_RULES).toContain('YAGNI')
     expect(WORK_RULES).toContain('只做被要求的那一件')
     expect(WORK_RULES).toContain('不跑全量测试')
-    expect(WORK_RULES).toContain('报告只写结论')
+    expect(WORK_RULES).toContain('报告极简')
+    // Prose is what turns a two-line answer into a page: headings, bold,
+    // connectives, a preamble and a summary are the four ways a report grows
+    // without saying more.
+    expect(WORK_RULES).toContain('不要 Markdown、修饰词、关联词、导语、总结')
   })
 
   // These two used to be appended to every task message instead. They are the

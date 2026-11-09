@@ -133,7 +133,12 @@ export class SuperSession {
   async reset(): Promise<SessionId> {
     const retired = this.currentId
     await this.dispose()
-    await this.options.ctx.workspaceRegistry.archiveSession(retired).catch(() => undefined)
+    try {
+      await this.options.ctx.workspaceRegistry.archiveSession(retired)
+    } catch {
+      // A registry without archiving (a test double, an older host) must not
+      // stop the reset: the session is already retired either way.
+    }
     this.currentId = brandString<SessionId>(`${SUPER_SESSION_ID}-${Date.now().toString(36)}`)
     writeFileSync(this.idFile, this.currentId, 'utf8')
     return this.currentId

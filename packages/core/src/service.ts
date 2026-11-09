@@ -671,23 +671,30 @@ export class Orchestrator {
   }
 
   /**
-   * Forget the conversation and open a fresh one.
+   * Forget the conversation: its history, its tickets and its queued replies.
    *
-   * The session is the conversation, so this retires it rather than emptying
-   * it. Everything keyed to that conversation goes with it: who is waiting for
-   * an answer, and the attachments they mentioned. Answering from a context
-   * that no longer exists is worse than not answering.
+   * The session is the conversation, so it is retired rather than emptied. The
+   * board goes with it — a ticket is a request made in this conversation, and
+   * leaving sixteen finished ones behind makes a reset look like it did
+   * nothing. A running worker belongs to the conversation too, so it is
+   * cancelled first: its report would otherwise land on a ticket that no
+   * longer exists.
    *
-   * @returns the id of the session that replaced it.
+   * @returns the session that replaced it, and how many tickets went.
    */
-  async resetSession(): Promise<{ sessionId: string }> {
+  async resetSession(): Promise<{ sessionId: string; tickets: number }> {
+    for (const ticket of this.board.list({ status: 'open' })) {
+      await this.dispatcher.cancel(ticket.id, '对话已重置').catch(() => undefined)
+    }
+    const dropped = this.board.clear()
+    void this.persistence.forget(dropped)
     this.awaitingReply.clear()
     this.lastAttachments = []
     this.lastThread = undefined
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
-    this.hostLog('info', 'conversation reset; new session ' + sessionId)
-    return { sessionId }
+    this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
+    return { sessionId, tickets: dropped.length }
   }
 
   /**
@@ -1042,8 +1049,8 @@ export class Super110 extends Service {
     return this.core.groupPolicy()
   }
 
-  /** Forget the conversation and open a fresh one. */
-  resetSession(): Promise<{ sessionId: string }> {
+  /** Forget the conversation: its history, its tickets and its queued replies. */
+  resetSession(): Promise<{ sessionId: string; tickets: number }> {
     return this.core.resetSession()
   }
 

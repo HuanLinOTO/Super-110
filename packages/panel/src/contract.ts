@@ -98,7 +98,7 @@ export interface PanelService {
    * Optional because the panel is also mounted against test doubles that
    * only implement what a route under test needs.
    */
-  resetSession?(): Promise<{ sessionId: string }>
+  resetSession?(): Promise<{ sessionId: string; tickets: number }>
 }
 
 /**

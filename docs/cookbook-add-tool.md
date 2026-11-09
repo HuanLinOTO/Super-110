@@ -59,7 +59,7 @@ export function apply(ctx: Context, config: Config): void {
 
 ```yaml
 - id: super110-worker
-  name: '@deepseek-ai/dsh-agent-preset'
+  name: '@super110/preset'
   config:
     id: super110-worker
     plugins:

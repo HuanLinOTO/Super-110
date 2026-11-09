@@ -5,6 +5,7 @@
   "files": [],
   "references": [
     { "path": "./packages/core" },
+    { "path": "./packages/preset" },
     { "path": "./packages/source-onebot" },
     { "path": "./packages/tool-image-gen" },
     { "path": "./packages/tool-md2img" },

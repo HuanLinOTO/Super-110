@@ -15,6 +15,7 @@ interface Harness {
   attached: string[]
   permissions: { session: unknown; preset: string }[]
   titles: { session: unknown; title: string }[]
+  archived: string[]
 }
 
 /**
@@ -28,6 +29,7 @@ function harness(): Harness {
   const attached: string[] = []
   const permissions: { session: unknown; preset: string }[] = []
   const titles: { session: unknown; title: string }[] = []
+  const archived: string[] = []
   const state = {
     created: 0,
     resumed: 0,
@@ -47,6 +49,7 @@ function harness(): Harness {
     attached,
     permissions,
     titles,
+    archived,
     get created() {
       return state.created
     },
@@ -68,6 +71,14 @@ function harness(): Harness {
 
   h.ctx = {
     workspaceRegistry: {
+      get archivedSessionIds() {
+        return archived
+      },
+      unarchiveSession: async (id: string) => {
+        calls.push('unarchive')
+        const at = archived.indexOf(id)
+        if (at >= 0) archived.splice(at, 1)
+      },
       create: async (path: string) => ({
         path,
         attachSession: async (id: string) => {
@@ -139,6 +150,20 @@ describe('SuperSession', () => {
     expect(h.resumed).toBe(1)
     expect(h.created).toBe(1)
     expect(h.resumedIds).toEqual([SUPER_SESSION_ID])
+  })
+
+  it('unarchives the resident session before waking it, because an archived session turns every message into a silent no-op', async () => {
+    const h = harness()
+    h.archived.push(SUPER_SESSION_ID)
+    await session(h).ensure()
+    expect(h.archived).toEqual([])
+    expect(h.calls).toContain('unarchive')
+  })
+
+  it('leaves an unarchived registry alone, so a normal wake touches no workspace state', async () => {
+    const h = harness()
+    await session(h).ensure()
+    expect(h.calls).not.toContain('unarchive')
   })
 
   it('resumes the persisted session instead of recreating it, which is what keeps the shared context', async () => {

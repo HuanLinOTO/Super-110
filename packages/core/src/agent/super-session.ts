@@ -98,6 +98,7 @@ export class SuperSession {
    * @returns the live handle.
    */
   async ensure(): Promise<AgentHandle> {
+    await this.admit()
     if (this.handle) return this.handle
     if (!this.opening) {
       this.opening = this.open().finally(() => {
@@ -118,6 +119,26 @@ export class SuperSession {
       this.disposal = undefined
     })
     return this.disposal
+  }
+
+  /**
+   * Lift an external archive off the resident session before waking it.
+   *
+   * An archive is a durable gate, not a pause: the workspace registry makes
+   * `agent/pre-step` reject, so every turn ends `blocked` before a request is
+   * ever made — no reply, no error, and nothing in the log to look at. A person
+   * can archive any session from the WebUI, and doing it to this one leaves the
+   * bot connected and permanently mute. This session is ours, so a wake takes it
+   * back instead of inheriting that silence.
+   */
+  private async admit(): Promise<void> {
+    const registry = this.options.ctx.workspaceRegistry
+    const sessionId = brandString<SessionId>(SUPER_SESSION_ID)
+    // A registry without an archive set (an older host, a test double) has
+    // nothing to lift, so it must not turn into a wake-up failure.
+    if (!(registry.archivedSessionIds ?? []).includes(sessionId)) return
+    await registry.unarchiveSession(sessionId)
+    console.warn(`[super110] session ${SUPER_SESSION_ID} was archived; unarchived it so the bot can answer`)
   }
 
   private async open(): Promise<AgentHandle> {

@@ -11,14 +11,26 @@
 
 import { Buffer } from 'node:buffer'
 import type {
+  ConfigEditorService,
   GroupPolicyView,
+  LlmService,
   PanelRequest,
   PanelResponse,
   PanelService,
 } from './contract.ts'
 import { pageHtml } from './page.ts'
+import {
+  buildSections,
+  createSectionRegistry,
+  describeModels,
+  readRow,
+  readRows,
+  revisionOf,
+  stripMasked,
+  type SectionRegistry,
+} from './settings.ts'
 import { sectionsOf, type TicketSections } from './views.ts'
-import { accept, parseCancel, parseGroupPatch, parsePreview, reject, type Validated } from './validate.ts'
+import { accept, parseCancel, parsePreview, parseSettingsWrite, reject, type Validated } from './validate.ts'
 
 /** A request body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -41,6 +53,18 @@ export interface PanelOptions {
   readonly endedLimit: number
   /** How often an open event stream re-reads the board. */
   readonly sseIntervalMs: number
+  /**
+   * The host config editor.
+   *
+   * Optional because a headless deployment has no profile document to edit: the
+   * settings routes then answer "nothing configured" rather than taking the
+   * whole panel down.
+   */
+  readonly configEditor?: ConfigEditorService | undefined
+  /** The host model catalog; optional for the same reason. */
+  readonly llm?: LlmService | undefined
+  /** Where plugins announce their config sections. */
+  readonly registry?: SectionRegistry | undefined
 }
 
 /** The mounted panel. */
@@ -131,13 +155,48 @@ async function readJson(req: PanelRequest): Promise<Validated<unknown>> {
  * @param raw - the captured segment.
  * @returns the id, or why it was refused.
  */
-function decodeId(raw: string | undefined): Validated<string> {
-  if (raw === undefined || raw === '') return reject('ticket id is required')
+function decodeSegment(raw: string | undefined, label: string): Validated<string> {
+  if (raw === undefined || raw === '') return reject(label + ' is required')
   try {
     return accept(decodeURIComponent(raw))
   } catch {
-    return reject('ticket id is not valid percent-encoding')
+    return reject(label + ' is not valid percent-encoding')
   }
+}
+
+/**
+ * Tag a config write as a lost race.
+ *
+ * Thrown from inside the editor's updater, which runs under the editor's file
+ * lock and before anything is persisted — so a stale form aborts the write
+ * instead of overwriting a newer one.
+ *
+ * @returns the tagged error.
+ */
+function staleRevision(): Error {
+  return Object.assign(new Error('config row changed since the form was read'), {
+    code: 'SETTINGS_CONFLICT',
+  })
+}
+
+/**
+ * Whether a config write lost a race.
+ *
+ * Recognized by the error's `code` rather than by its class: the panel never
+ * imports the host editor package, so the class identity is not available here
+ * and a documented code is the only stable discriminator. One level of `cause`
+ * is checked too, because a lock helper may re-wrap what the updater threw.
+ *
+ * @param error - whatever `edit` rejected with.
+ * @returns true when another writer got there first.
+ */
+function isConflict(error: unknown): boolean {
+  const carriesCode = (candidate: unknown): boolean =>
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    (candidate as { code?: unknown }).code === 'SETTINGS_CONFLICT'
+  if (carriesCode(error)) return true
+  return carriesCode((error as { cause?: unknown } | null | undefined)?.cause)
 }
 
 /**
@@ -176,7 +235,8 @@ interface Stream {
  * @returns the handler plus the push and teardown handles.
  */
 export function createPanel(options: PanelOptions): Panel {
-  const { service, base, endedLimit, sseIntervalMs } = options
+  const { service, base, endedLimit, sseIntervalMs, configEditor, llm } = options
+  const registry = options.registry ?? createSectionRegistry()
   const streams = new Map<Stream, () => void>()
   let timer: ReturnType<typeof setInterval> | undefined
 
@@ -258,17 +318,67 @@ export function createPanel(options: PanelOptions): Panel {
         return
       }
 
-      if (rest === '/api/groups') {
-        if (method === 'GET') {
-          send(200, service.groupPolicy())
+      // Read-only. Which groups may wake the bot is config, and config is written
+      // through the settings route below — one document, one writer path.
+      if (rest === '/api/group-policy') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
           return
         }
-        if (method !== 'PUT') {
-          methodNotAllowed('GET, PUT')
+        send(200, service.groupPolicy())
+        return
+      }
+
+      // Config is read and written through the host's config editor. The profile's
+      // cordis.patch.yml is the document DSH starts from, and the editor is the
+      // only writer that validates a candidate with the row's own schema, holds
+      // the file lock, writes atomically, and reloads the row so the change takes
+      // effect. Anything the panel wrote itself would be a second truth over that.
+      if (rest === '/api/settings') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        if (configEditor === undefined) {
+          send(200, { documentPath: '', sections: [] })
+          return
+        }
+        // Secrets are masked on the way out: this response crosses into a browser,
+        // and a config form has no reason to carry an access token there.
+        send(200, {
+          documentPath: configEditor.documentPath,
+          sections: buildSections(readRows(configEditor), registry),
+        })
+        return
+      }
+
+      const settingsRow = /^\/api\/settings\/([^/]+)$/.exec(rest)
+      if (settingsRow !== null) {
+        if (method !== 'POST') {
+          methodNotAllowed('POST')
+          return
+        }
+        if (configEditor === undefined) {
+          fail(503, 'config editing is unavailable in this deployment')
           return
         }
         if (!originAllowed(req)) {
           fail(403, 'cross-origin write refused')
+          return
+        }
+        const ns = decodeSegment(settingsRow[1], 'config row id')
+        if (!ns.ok) {
+          fail(ns.status, ns.error)
+          return
+        }
+        const state = configEditor.configuration().find((row) => row.entry.options.id === ns.value)
+        if (state === undefined) {
+          fail(404, 'no such config row')
+          return
+        }
+        const row = readRow(state)
+        if (row === undefined) {
+          fail(400, 'this config row has no schema to edit')
           return
         }
         const body = await readJson(req)
@@ -276,14 +386,55 @@ export function createPanel(options: PanelOptions): Panel {
           fail(body.status, body.error)
           return
         }
-        const patch = parseGroupPatch(body.value)
-        if (!patch.ok) {
-          fail(patch.status, patch.error)
+        const write = parseSettingsWrite(body.value)
+        if (!write.ok) {
+          fail(write.status, write.error)
           return
         }
-        await service.setGroupPolicy(patch.value)
+        // A mask that came back unchanged means "leave the secret alone"; writing
+        // it over the real token would destroy a credential nobody touched.
+        const patch = stripMasked(write.value.patch, row.secrets)
+        const expected = write.value.revision
+        try {
+          await configEditor.edit(state.entry, (current) => {
+            // Compared inside the updater: the editor holds its file lock here, so
+            // this is the only place the check cannot race another writer.
+            if (expected !== undefined && revisionOf(current) !== expected) throw staleRevision()
+            return { ...current, ...patch }
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          // 409 is the only answer that lets a client re-read and retry; anything
+          // else is a rejected patch and retrying it unchanged cannot help.
+          if (isConflict(error)) {
+            send(409, { error: 'conflict', message })
+            return
+          }
+          send(400, { error: 'failed', message })
+          return
+        }
+        // Re-read rather than assume: the editor drops the override entirely when
+        // the next config equals the inherited layer, so only the document knows
+        // what the row's revision is now.
+        const after = configEditor.configuration().find((entry) => entry.entry.options.id === ns.value)
+        const fresh = after === undefined ? undefined : readRow(after)
+        // The board's group policy is served from the service, and a config write
+        // is exactly what changes it, so subscribers get a frame now.
         flushAll()
-        send(200, { ok: true, groups: service.groupPolicy() })
+        send(200, { ok: true, revision: fresh === undefined ? '' : fresh.revision })
+        return
+      }
+
+      if (rest === '/api/models') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        if (llm === undefined) {
+          send(200, { providers: [], failures: [] })
+          return
+        }
+        send(200, await describeModels(llm))
         return
       }
 
@@ -343,7 +494,7 @@ export function createPanel(options: PanelOptions): Panel {
           fail(403, 'cross-origin write refused')
           return
         }
-        const id = decodeId(action[1])
+        const id = decodeSegment(action[1], 'ticket id')
         if (!id.ok) {
           fail(id.status, id.error)
           return

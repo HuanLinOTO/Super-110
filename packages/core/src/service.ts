@@ -42,7 +42,7 @@ import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
 import { replyTool } from './tools/reply.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
-import type { GroupPolicy, Ticket } from './domain/model.ts'
+import type { Ticket } from './domain/model.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -172,8 +172,6 @@ export class Orchestrator {
    * A thread stays here until a conclusion goes out for it.
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
-  /** Per-group wake-policy overrides restored from storage. */
-  private groupOverrides: Record<string, GroupPolicy> = {}
   /** Tools other packages asked to install into the resident session. */
   private readonly externalTools: ((agentCtx: Context) => void)[] = []
 
@@ -201,6 +199,7 @@ export class Orchestrator {
       // spawned while that session is open.
       parent: () => this.superSession.peek(),
       agentPreset: config.workerAgentPreset,
+      reasoningEffort: () => config.workerReasoningEffort,
       cwdFor: (ticketId) => join(options.stateDir, 'work', ticketId),
     })
     this.dispatcher = new Dispatcher({
@@ -236,9 +235,7 @@ export class Orchestrator {
     this.superSession = new SuperSession({
       ctx,
       stateDir: options.stateDir,
-      llmProvider: config.llmProvider,
-      llmModel: config.llmModel,
-      reasoningEffort: config.superReasoningEffort,
+
       maxTokens: config.maxOutputTokens,
       owners: config.owners,
       persona: config.persona,
@@ -288,8 +285,6 @@ export class Orchestrator {
    */
   async start(): Promise<void> {
     await this.persistence.open()
-    this.groupOverrides = this.persistence.readGroupPolicy()
-    this.applyStoredListening()
     await this.superSession.ensure()
     await this.recover()
   }
@@ -383,16 +378,6 @@ export class Orchestrator {
       denied.length === 0 ? 'super boundary: none of the work tools are present' : 'super cannot use: ' + denied.join(', '),
     )
     if (refused.length > 0) this.hostLog('warn', 'restriction refused: ' + refused.join(' | '))
-  }
-
-  /** The groups where only an admin may wake the bot, config plus stored overrides. */
-  private effectiveAdminOnlyGroups(): string[] {
-    const groups = new Set(this.options.config.adminOnlyGroups ?? [])
-    for (const [groupId, policy] of Object.entries(this.groupOverrides)) {
-      if (policy.adminOnly) groups.add(groupId)
-      else groups.delete(groupId)
-    }
-    return [...groups]
   }
 
   /**
@@ -491,8 +476,10 @@ export class Orchestrator {
       policy: {
         allowGroups: config.allowGroups ?? [],
         allowPrivate: config.allowPrivate ?? [],
-        adminOnlyGroups: this.effectiveAdminOnlyGroups(),
+        adminOnlyGroups: config.adminOnlyGroups ?? [],
         owners: config.owners,
+        admins: config.admins ?? [],
+        permissionPolicy: config.permissionPolicy ?? {},
       },
       seen: this.seen,
     })
@@ -700,82 +687,21 @@ export class Orchestrator {
     return ticket === undefined ? undefined : this.view(ticket)
   }
 
-  /** What this deployment allows, as the panel shows it. */
+  /**
+   * What this deployment allows, as the panel shows it.
+   *
+   * Read-only on purpose: the three lists are config fields, so the one way to
+   * change them is the Settings page writing the profile patch. A setter here
+   * would be a second answer that outlives the config it shadowed.
+   */
   groupPolicy(): GroupPolicyView {
     const config = this.options.config
     return {
       allowGroups: [...(config.allowGroups ?? [])],
-      adminOnlyGroups: this.effectiveAdminOnlyGroups(),
+      adminOnlyGroups: [...(config.adminOnlyGroups ?? [])],
       allowPrivate: [...(config.allowPrivate ?? [])],
       owners: [...(config.owners ?? [])],
     }
-  }
-
-  /**
-   * Prefer the listening boundary an operator last set over the deployment seed.
-   *
-   * Config says where the boundary starts; storage says where it went once
-   * someone changed it. Applying it here keeps one answer for every reader —
-   * admission, the outbound allow-list and the panel all read this same config
-   * object, so nothing has to know that a stored value exists.
-   */
-  private applyStoredListening(): void {
-    const stored = this.persistence.readListening()
-    if (stored === undefined) return
-    const config = this.options.config
-    config.allowGroups = [...stored.allowGroups]
-    config.allowPrivate = [...stored.allowPrivate]
-    this.hostLog(
-      'info',
-      `listening boundary restored: ${stored.allowGroups.length} group(s), ${stored.allowPrivate.length} private`,
-    )
-  }
-
-  /**
-   * Change the wake policy at runtime.
-   *
-   * Both lists of the listening boundary are written together and survive a
-   * restart: a boundary that reverted to the deployment seed on the next boot
-   * would readmit conversations nobody re-allowed, which is the failure mode
-   * that makes "configurable" mean nothing.
-   *
-   * @param patch - the fields to replace; omitted fields keep their value.
-   * @returns the policy afterwards.
-   */
-  async setGroupPolicy(patch: {
-    allowGroups?: readonly string[]
-    adminOnlyGroups?: readonly string[]
-    allowPrivate?: readonly string[]
-  }): Promise<GroupPolicyView> {
-    const config = this.options.config
-    if (patch.allowGroups !== undefined) config.allowGroups = [...patch.allowGroups]
-    if (patch.allowPrivate !== undefined) config.allowPrivate = [...patch.allowPrivate]
-    if (patch.allowGroups !== undefined || patch.allowPrivate !== undefined) {
-      try {
-        await this.persistence.writeListening({
-          allowGroups: [...(config.allowGroups ?? [])],
-          allowPrivate: [...(config.allowPrivate ?? [])],
-        })
-      } catch (error: unknown) {
-        // Remembering is a nicety; refusing the change would be worse, because
-        // the operator already made it and the live gate has to agree.
-        this.hostLog('warn', 'listening boundary not persisted: ' + (error instanceof Error ? error.message : String(error)))
-      }
-    }
-    if (patch.adminOnlyGroups !== undefined) {
-      // Rebuilt rather than merged: the panel sends the whole list, and a stale
-      // group left behind would stay locked without anybody being able to see it.
-      const next: Record<string, GroupPolicy> = {}
-      for (const groupId of patch.adminOnlyGroups) next[groupId] = { adminOnly: true }
-      this.groupOverrides = next
-      config.adminOnlyGroups = [...patch.adminOnlyGroups]
-      try {
-        await this.persistence.writeGroupPolicy(next)
-      } catch (error: unknown) {
-        this.hostLog('warn', 'group policy not persisted: ' + (error instanceof Error ? error.message : String(error)))
-      }
-    }
-    return this.groupPolicy()
   }
 
   /**
@@ -950,15 +876,6 @@ export class Super110 extends Service {
   /** The wake policy this deployment is running with. */
   groupPolicy(): GroupPolicyView {
     return this.core.groupPolicy()
-  }
-
-  /** Change the wake policy at runtime. */
-  setGroupPolicy(patch: {
-    allowGroups?: readonly string[]
-    adminOnlyGroups?: readonly string[]
-    allowPrivate?: readonly string[]
-  }): Promise<GroupPolicyView> {
-    return this.core.setGroupPolicy(patch)
   }
 
   /** Judge a reply without sending it. */

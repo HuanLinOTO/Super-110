@@ -33,12 +33,26 @@ describe('page shape', () => {
     expect(html).toContain('textContent')
   })
 
-  it('binds the form fields to the three editable allow lists plus the read-only owners', () => {
+  it('shows the group policy read-only, because config is written on the settings page', () => {
     for (const field of ['allowGroups', 'adminOnlyGroups', 'allowPrivate', 'owners']) {
       expect(html).toContain('id="' + field + '"')
     }
+    // A second write path over the profile document is a second truth: the block
+    // renders the lists and carries no form, no save button and no PUT.
+    expect(html).not.toContain('policyForm')
+    expect(html).not.toContain('"PUT"')
+    expect(html).not.toContain('/api/groups')
+    expect(html).not.toContain('保存')
+  })
+
+  it('still offers both outbound kinds in the preview', () => {
     expect(html).toContain('<option value="progress">')
     expect(html).toContain('<option value="conclusion">')
+  })
+
+  it('picks the policy up from the event stream, and from the read route when there is none', () => {
+    expect(html).toContain('policy(data.groups)')
+    expect(html).toContain('"/api/group-policy"')
   })
 
   it('derives every URL from the prefix it is served under', () => {

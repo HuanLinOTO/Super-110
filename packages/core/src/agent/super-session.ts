@@ -41,9 +41,7 @@ const ORDER = { send: 1, identity: 2, owner: 3 } as const
 export interface SuperSessionOptions {
   readonly ctx: Context
   readonly stateDir: string
-  readonly llmProvider: string
-  readonly llmModel: string
-  readonly reasoningEffort: 'off' | 'low' | 'high'
+
   readonly maxTokens: number
   readonly owners: readonly string[]
   /**
@@ -150,12 +148,11 @@ export class SuperSession {
     const workspacePath = join(stateDir, 'super')
     mkdirSync(workspacePath, { recursive: true })
     const workspace = await ctx.workspaceRegistry.create(workspacePath)
-    const agentOptions = {
-      provider: this.options.llmProvider,
-      model: this.options.llmModel,
-      reasoningEffort: this.options.reasoningEffort as never,
-      maxTokens: this.options.maxTokens,
-    }
+    // No provider, model or effort here on purpose. With none of its own this
+    // session runs on the harness's default model selection — the one place a
+    // person picks a route (十一灵 → 设置 → 模型) — so there is exactly one answer
+    // to "which model is the bot using" and it is not this package's.
+    const agentOptions = { maxTokens: this.options.maxTokens }
     const setup = (agentCtx: Context): void => {
       this.installPrompt(agentCtx)
       this.options.installTools?.(agentCtx)

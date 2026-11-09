@@ -27,6 +27,15 @@ export interface SubagentSpawnerOptions {
   readonly parent: () => Agent | undefined
   /** Preset carrying the work tools. */
   readonly agentPreset: string
+  /**
+   * Reasoning effort for a worker, read per spawn.
+   *
+   * Only the effort is ours: the child inherits the parent's provider and model
+   * from the delegation itself, so a deployment cannot end up with Super on one
+   * route and a worker on another. Undefined or blank means "inherit whatever
+   * the parent turn is running with".
+   */
+  readonly reasoningEffort?: () => string | undefined
   /** Per-ticket working directory. */
   readonly cwdFor: (ticketId: string) => string
 }
@@ -53,6 +62,7 @@ export class SubagentSpawner implements WorkerSpawner {
     // dispatch a ticket got "ENOENT ... super110\work" instead of an answer.
     const cwd = this.options.cwdFor(job.ticketId)
     mkdirSync(cwd, { recursive: true })
+    const effort = (this.options.reasoningEffort?.() ?? '').trim()
 
     const activation = await this.options.ctx.subagents.startActivation({
       provider: 'spawn',
@@ -62,6 +72,7 @@ export class SubagentSpawner implements WorkerSpawner {
         agentPreset: this.options.agentPreset,
         prompt: [{ type: 'text', text: job.task }],
         parent,
+        ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
       },
       // The ticket's signal, never the turn's. It is the activation's canonical
       // cancellation channel, so it belongs on the spec, not inside `request`.

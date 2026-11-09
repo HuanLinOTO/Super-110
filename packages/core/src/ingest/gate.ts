@@ -12,6 +12,7 @@
 
 import type { ThreadRef, Trigger } from '../domain/model.ts'
 import { threadKey } from '../domain/model.ts'
+import { check } from '../permission/fence.ts'
 
 /** Which conversations the deployment opened to the bot, and who may speak in them. */
 export interface IngestPolicy {
@@ -27,6 +28,10 @@ export interface IngestPolicy {
   readonly adminOnlyGroups?: readonly string[]
   /** The bot's owners: privileged everywhere, including in admin-only groups. */
   readonly owners?: readonly string[]
+  /** Uids that rank as an administrator. */
+  readonly admins?: readonly string[]
+  /** Capability to minimum role, overriding the built-in table. */
+  readonly permissionPolicy?: Readonly<Record<string, string>>
 }
 
 /** Why a message did not wake the model. */
@@ -91,18 +96,26 @@ export function isListenedThread(thread: ThreadRef, policy: IngestPolicy): boole
  * deciding that after handing the message to a worker would leave the worker
  * listening to strangers.
  *
+ * The decision itself lives in the permission fence rather than here: "may this
+ * person wake the bot" is one question with one table of answers, and the panel
+ * and the tools ask the same question with a different capability name.
+ *
  * @param trigger - the inbound event.
  * @param policy - the listening policy.
  * @returns true when the sender is allowed to wake the bot here.
  */
 export function maySpeak(trigger: Trigger, policy: IngestPolicy): boolean {
-  const adminOnly = policy.adminOnlyGroups ?? []
-  if (adminOnly.length === 0) return true
-  if (trigger.thread.channel !== 'group') return true
-  if (!adminOnly.includes(trigger.thread.channelId)) return true
-  if ((policy.owners ?? []).includes(trigger.sender.id)) return true
-  const roles = trigger.sender.roles ?? []
-  return roles.includes('owner') || roles.includes('admin')
+  return check(
+    'chat.wake',
+    { id: trigger.sender.id, ...trigger.sender.roles === undefined ? {} : { roles: trigger.sender.roles } },
+    {
+      owners: policy.owners ?? [],
+      admins: policy.admins ?? [],
+      adminOnlyGroups: policy.adminOnlyGroups ?? [],
+      ...policy.permissionPolicy === undefined ? {} : { overrides: policy.permissionPolicy },
+    },
+    { channel: trigger.thread.channel, channelId: trigger.thread.channelId },
+  ).allowed
 }
 
 export interface IngestGateInput {

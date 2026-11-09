@@ -1,0 +1,360 @@
+/**
+ * Schema to form fields, form values to a write patch.
+ *
+ * Kept free of React so it can be tested without a DOM: the panel ships no test
+ * renderer, and the interesting part of a settings form is the conversion, not
+ * the markup. Nothing here decides what is *valid* — the row's own Schemastery
+ * schema is the only authority — it only decides what to draw and what to send.
+ *
+ * @module @super110/panel/client/schema-patch
+ */
+
+/** Which control a field gets. Chosen from the schema, never configured. */
+export type FieldKind =
+  | 'text' | 'secret' | 'number' | 'boolean' | 'select' | 'stringList' | 'stringMap' | 'group'
+
+/** One choice of a `select`. */
+export interface SelectOption {
+  readonly value: string
+  readonly label: string
+}
+
+/** One row of a settings form. */
+export interface FieldSpec {
+  /** Dotted path from the entry root; nested objects keep their position through this. */
+  readonly path: string
+  readonly label: string
+  readonly kind: FieldKind
+  /** The schema default, shown in the empty control and deliberately not written unless the person typed. */
+  readonly placeholder?: string
+  readonly step?: number
+  readonly options?: readonly SelectOption[]
+  /** Present exactly on `group` fields. */
+  readonly fields?: readonly FieldSpec[]
+}
+
+/** Form values as the controls hold them: text or a tick, never a parsed number. */
+export type FormValues = Record<string, string | boolean>
+
+/**
+ * The shape `Schema#toJSON` produces. Every member is optional because the
+ * schema crosses the wire as plain JSON and a field this file does not know
+ * about must not crash the form.
+ */
+interface RawNode {
+  readonly type?: unknown
+  readonly meta?: Record<string, unknown>
+  readonly dict?: Record<string, unknown>
+  readonly list?: readonly unknown[]
+  readonly inner?: unknown
+  readonly value?: unknown
+  readonly refs?: Record<string, unknown>
+  readonly uid?: unknown
+}
+
+/**
+ * Narrow a value to a schema node.
+ *
+ * A Schemastery schema is a callable object, so a live Config handed straight to
+ * the form is a `function` to `typeof` while the same schema after a JSON round
+ * trip is an `object`. Both have to narrow, or the page draws an empty card for
+ * the one shape it happens to receive.
+ */
+function asNode(raw: unknown): RawNode | undefined {
+  if (raw === null || (typeof raw !== 'object' && typeof raw !== 'function')) return undefined
+  return typeof (raw as RawNode).type === 'string' ? (raw as RawNode) : undefined
+}
+
+/**
+ * Follow one edge of the schema graph.
+ *
+ * `toJSON()` deduplicates by emitting `{ uid, refs }` with numeric edges. A
+ * server that forwarded that JSON unchanged therefore hands us numbers where a
+ * tree would have nodes; both shapes are walked by resolving through `refs`.
+ */
+function deref(raw: unknown, refs: Record<string, unknown> | undefined): RawNode | undefined {
+  if (typeof raw === 'number') return refs === undefined ? undefined : asNode(refs[String(raw)])
+  return asNode(raw)
+}
+
+/** A schema value resolved to its object node, plus the ref table its edges point into. */
+interface Resolved {
+  readonly node: RawNode
+  readonly refs: Record<string, unknown> | undefined
+}
+
+/**
+ * Resolve a whole `schema` value, whichever of the three shapes arrived.
+ *
+ * A live schema is callable and carries its children directly; the same schema
+ * after `toJSON()` is either a node with numeric edges or a bare
+ * `{ uid, refs }` envelope with no type of its own. All three have to resolve,
+ * because which one reaches the browser depends on how the server forwarded it.
+ */
+function resolveSchema(schema: unknown): Resolved | undefined {
+  const direct = asNode(schema)
+  if (direct !== undefined) {
+    if (typeof direct.uid === 'number' && direct.refs !== undefined) {
+      const node = asNode(direct.refs[String(direct.uid)])
+      return node === undefined ? undefined : { node, refs: direct.refs }
+    }
+    return { node: direct, refs: direct.refs }
+  }
+  if (schema === null || typeof schema !== 'object') return undefined
+  const envelope = schema as RawNode
+  if (typeof envelope.uid !== 'number' || envelope.refs === undefined) return undefined
+  const node = asNode(envelope.refs[String(envelope.uid)])
+  return node === undefined ? undefined : { node, refs: envelope.refs }
+}
+
+/** Stringify a schema default for use as a placeholder, or nothing when it has no textual form. */
+function placeholderOf(meta: Record<string, unknown>): string | undefined {
+  const fallback = meta['default']
+  if (fallback === undefined || fallback === null) return undefined
+  if (typeof fallback === 'string') return fallback === '' ? undefined : fallback
+  if (typeof fallback === 'number' || typeof fallback === 'boolean') return String(fallback)
+  return undefined
+}
+
+/** Label a literal as it is written in the schema: an empty literal is the "follow the default" choice. */
+function labelOfLiteral(value: unknown): string {
+  const text = value === undefined || value === null ? '' : String(value)
+  return text === '' ? '默认' : text
+}
+
+/** Read a `union` of literals as a choice list; anything else is not an enumeration and gets no control. */
+function optionsOf(node: RawNode, refs: Record<string, unknown> | undefined): readonly SelectOption[] {
+  const options: SelectOption[] = []
+  for (const entry of node.list ?? []) {
+    const child = deref(entry, refs)
+    if (child === undefined || child.type !== 'const') return []
+    options.push({ value: String(child.value ?? ''), label: labelOfLiteral(child.value) })
+  }
+  return options
+}
+
+/** Every row of one object node. */
+function rowsOf(
+  dict: Record<string, unknown> | undefined,
+  refs: Record<string, unknown> | undefined,
+  prefix: string,
+): FieldSpec[] {
+  if (dict === undefined) return []
+  const rows: FieldSpec[] = []
+  for (const [key, edge] of Object.entries(dict)) {
+    const child = deref(edge, refs)
+    if (child === undefined) continue
+    // The schema's own description is the label when it has one: it is written
+    // next to the field it describes, in the same language as the rest of the
+    // page, and it beats a camelCase key printed at a person.
+    const described = child.meta?.['description']
+    const label = typeof described === 'string' && described !== '' ? described : key
+    const row = rowOf(prefix + key, label, child, refs)
+    if (row !== undefined) rows.push(row)
+  }
+  return rows
+}
+
+/** One schema node as a form row, or nothing when it has no control this form can draw honestly. */
+function rowOf(
+  path: string,
+  label: string,
+  node: RawNode,
+  refs: Record<string, unknown> | undefined,
+): FieldSpec | undefined {
+  const meta = node.meta ?? {}
+  const placeholder = placeholderOf(meta)
+  const carrier = placeholder === undefined ? {} : { placeholder }
+  switch (node.type) {
+    case 'object':
+      return { path, label, kind: 'group', fields: rowsOf(node.dict, refs, path + '.') }
+    case 'union': {
+      const options = optionsOf(node, refs)
+      // A union of anything but literals cannot be a `select`; guessing a control
+      // for it would offer values the schema then refuses.
+      return options.length === 0 ? undefined : { path, label, kind: 'select', options, ...carrier }
+    }
+    case 'const':
+      return {
+        path,
+        label,
+        kind: 'select',
+        options: [{ value: String(node.value ?? ''), label: labelOfLiteral(node.value) }],
+      }
+    case 'array': {
+      const inner = deref(node.inner, refs)
+      // Only a flat list of strings can be edited one-per-line.
+      return inner?.type === 'string' ? { path, label, kind: 'stringList', ...carrier } : undefined
+    }
+    case 'dict': {
+      const inner = deref(node.inner, refs)
+      return inner?.type === 'string' ? { path, label, kind: 'stringMap', ...carrier } : undefined
+    }
+    case 'number': {
+      const step = typeof meta['step'] === 'number' ? meta['step'] : undefined
+      return { path, label, kind: 'number', ...carrier, ...(step === undefined ? {} : { step }) }
+    }
+    case 'boolean':
+      return { path, label, kind: 'boolean' }
+    case 'string':
+      return { path, label, kind: meta['role'] === 'secret' ? 'secret' : 'text', ...carrier }
+    default:
+      // An unknown type is drawn as text rather than dropped: a field a person
+      // cannot see is a field they cannot fix, and the server still validates it.
+      return { path, label, kind: 'text', ...carrier }
+  }
+}
+
+/**
+ * The rows of an entry's form.
+ *
+ * @param schema - the entry's schema, nested or in `refs` form.
+ * @returns top-level rows; empty when the schema is not an object.
+ */
+export function fieldsOf(schema: unknown): readonly FieldSpec[] {
+  const resolved = resolveSchema(schema)
+  if (resolved === undefined || resolved.node.type !== 'object') return []
+  return rowsOf(resolved.node.dict, resolved.refs, '')
+}
+
+/** Read one dotted path out of a value object. */
+function readPath(value: unknown, path: string): unknown {
+  let cursor: unknown = value
+  for (const segment of path.split('.')) {
+    if (cursor === null || typeof cursor !== 'object') return undefined
+    cursor = (cursor as Record<string, unknown>)[segment]
+  }
+  return cursor
+}
+
+/** Render one value the way its control holds it. */
+function holdAs(kind: FieldKind, raw: unknown): string | boolean {
+  if (kind === 'boolean') return raw === true
+  if (kind === 'stringList') {
+    return Array.isArray(raw) ? raw.filter((item) => typeof item === 'string').join('\n') : ''
+  }
+  if (kind === 'stringMap') {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return ''
+    return Object.entries(raw as Record<string, unknown>)
+      .map(([key, value]) => key + '=' + String(value))
+      .join('\n')
+  }
+  return raw === undefined || raw === null ? '' : String(raw)
+}
+
+/**
+ * The starting values of a form.
+ *
+ * @param fields - rows from {@link fieldsOf}.
+ * @param value - the entry's current value.
+ * @returns one entry per row, keyed by dotted path.
+ */
+export function initialValues(fields: readonly FieldSpec[], value: unknown): FormValues {
+  const values: FormValues = {}
+  const visit = (rows: readonly FieldSpec[]): void => {
+    for (const row of rows) {
+      if (row.kind === 'group') {
+        visit(row.fields ?? [])
+        continue
+      }
+      values[row.path] = holdAs(row.kind, readPath(value, row.path))
+    }
+  }
+  visit(fields)
+  return values
+}
+
+/** Every row that holds a value (groups only hold children). */
+function leavesOf(fields: readonly FieldSpec[]): readonly FieldSpec[] {
+  const leaves: FieldSpec[] = []
+  const visit = (rows: readonly FieldSpec[]): void => {
+    for (const row of rows) {
+      if (row.kind === 'group') visit(row.fields ?? [])
+      else leaves.push(row)
+    }
+  }
+  visit(fields)
+  return leaves
+}
+
+/** Non-empty trimmed lines of a multi-line control. */
+function linesOf(raw: string | boolean | undefined): readonly string[] {
+  if (typeof raw !== 'string') return []
+  return raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '')
+}
+
+/** Convert one control value into what the schema expects, or nothing when it is not a value at all. */
+function valueOf(row: FieldSpec, raw: string | boolean | undefined): unknown {
+  if (raw === undefined) return undefined
+  switch (row.kind) {
+    case 'boolean':
+      return raw === true
+    case 'number': {
+      const text = typeof raw === 'string' ? raw.trim() : ''
+      // Empty means "left alone", not zero: writing 0 here would silently clamp a
+      // field the person never touched.
+      if (text === '') return undefined
+      const parsed = Number(text)
+      return Number.isFinite(parsed) ? parsed : undefined
+    }
+    case 'stringList':
+      return [...linesOf(raw)]
+    case 'stringMap': {
+      const map: Record<string, string> = {}
+      for (const line of linesOf(raw)) {
+        const at = line.indexOf('=')
+        // A line without `key=` is not a mapping entry; dropping it beats inventing a key.
+        if (at <= 0) continue
+        map[line.slice(0, at).trim()] = line.slice(at + 1).trim()
+      }
+      return map
+    }
+    default:
+      return typeof raw === 'string' ? raw : String(raw)
+  }
+}
+
+/** Write one dotted path into a growing object. */
+function assignAt(target: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  let cursor = target
+  for (let index = 0; index < path.length - 1; index++) {
+    const key = path[index]
+    if (key === undefined) return
+    const next = cursor[key]
+    if (next === null || typeof next !== 'object' || Array.isArray(next)) {
+      const created: Record<string, unknown> = {}
+      cursor[key] = created
+      cursor = created
+      continue
+    }
+    cursor = next as Record<string, unknown>
+  }
+  const last = path[path.length - 1]
+  if (last !== undefined) cursor[last] = value
+}
+
+/**
+ * Build the write patch.
+ *
+ * Only rows the person actually changed travel: sending untouched fields would
+ * write this form's idea of the defaults over whatever another writer just set.
+ *
+ * @param fields - rows from {@link fieldsOf}.
+ * @param values - current control values.
+ * @param dirty - paths the person edited.
+ * @returns the patch, nested the way the schema is.
+ */
+export function buildPatch(
+  fields: readonly FieldSpec[],
+  values: FormValues,
+  dirty: ReadonlySet<string>,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {}
+  for (const row of leavesOf(fields)) {
+    if (!dirty.has(row.path)) continue
+    const converted = valueOf(row, values[row.path])
+    if (converted === undefined) continue
+    assignAt(patch, row.path.split('.'), converted)
+  }
+  return patch
+}

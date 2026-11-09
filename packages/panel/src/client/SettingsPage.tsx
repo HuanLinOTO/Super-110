@@ -1,0 +1,191 @@
+/**
+ * The settings view: sections on the left, one card per config row on the right.
+ *
+ * Two panes rather than a router: the panel is one page inside the shell's main
+ * area, so a route would fight the shell's own. Which section is open is state
+ * the dashboard can set, which is how its cards link straight to a row.
+ *
+ * @module @super110/panel/client/SettingsPage
+ */
+
+import { useMemo, useState } from 'react'
+import type { ReactElement } from 'react'
+import type { ConfigEntry, ModelCatalog, SettingsSection, SettingsSnapshot } from './api.ts'
+import { saveSettings } from './api.ts'
+import { rowLabel } from './names.ts'
+import { sectionComponent } from './sections.ts'
+import { SchemaForm } from './schema-form.tsx'
+
+/** How a card reports the outcome of a write. */
+interface Note {
+  readonly tone: 'ok' | 'warn' | 'error'
+  readonly text: string
+}
+
+export interface SettingsPageProps {
+  readonly snapshot: SettingsSnapshot | undefined
+  readonly catalog: ModelCatalog | undefined
+  /** Section id — or a row id — to show; owned by the dashboard so a card can link in. */
+  readonly activeId: string | undefined
+  readonly onSelect: (id: string) => void
+  /** Reload the document; called after a write so the form shows what landed. */
+  readonly onReload: () => void
+  readonly error?: string | undefined
+}
+
+/**
+ * The section to show.
+ *
+ * A dashboard card links to a row, not to a section id, so a row id resolves to
+ * the section holding it. That keeps the link working when the host regroups
+ * its sections — which is its call, not this page's.
+ *
+ * @param sections - sections in display order.
+ * @param wanted - section id or a row id inside it.
+ * @returns the matching section, or the first one.
+ */
+function pickSection(
+  sections: readonly SettingsSection[],
+  wanted: string | undefined,
+): SettingsSection | undefined {
+  if (wanted === undefined) return sections[0]
+  const byId = sections.find((section) => section.id === wanted)
+  if (byId !== undefined) return byId
+  return sections.find((section) => section.entries.some((entry) => entry.ns === wanted)) ?? sections[0]
+}
+
+/** The outcome line a card shows after a write. */
+function NoteLine({ note }: { readonly note: Note | undefined }): ReactElement | null {
+  if (note === undefined) return null
+  const className = note.tone === 'error' ? 's110-error' : note.tone === 'warn' ? 's110-warn' : 's110-sub'
+  return <span className={className}>{note.text}</span>
+}
+
+/** One config row: its title, its schema-driven fields and its own save button. */
+function EntryCard({
+  entry,
+  onReload,
+}: {
+  readonly entry: ConfigEntry
+  readonly onReload: () => void
+}): ReactElement {
+  const [patch, setPatch] = useState<Record<string, unknown>>({})
+  const [note, setNote] = useState<Note | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const changed = Object.keys(patch).length > 0
+
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setNote(undefined)
+    try {
+      const result = await saveSettings(entry.ns, patch, entry.revision)
+      if (result.ok) {
+        setPatch({})
+        setNote({ tone: 'ok', text: '已保存' })
+        onReload()
+        return
+      }
+      setNote({ tone: result.conflict ? 'warn' : 'error', text: result.message })
+      // A conflict means someone else already wrote this row: their value is the
+      // newer truth, so reload instead of pushing our patch over it.
+      if (result.conflict) onReload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="s110-card">
+      <header>
+        <span>{rowLabel(entry.ns)}</span>
+        <span className="s110-spacer" />
+        <NoteLine note={note} />
+      </header>
+      <SchemaForm key={'fields-' + entry.revision} entry={entry} onChange={setPatch} />
+      <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
+        {busy ? '保存中' : '保存'}
+      </button>
+    </section>
+  )
+}
+
+/** Every row of a section that draws itself as schema-driven cards. */
+function GenericSection({
+  section,
+  onReload,
+}: {
+  readonly section: SettingsSection
+  readonly onReload: () => void
+}): ReactElement {
+  if (section.entries.length === 0) return <div className="s110-empty">没有可编辑的配置</div>
+  return (
+    <>
+      {section.entries.map((entry) => <EntryCard key={entry.ns} entry={entry} onReload={onReload} />)}
+    </>
+  )
+}
+
+/**
+ * Draw the settings view.
+ *
+ * @param props - the document, the open section and the reload sink.
+ * @returns the rail and the open section.
+ */
+export function SettingsPage({
+  snapshot,
+  catalog,
+  activeId,
+  onSelect,
+  onReload,
+  error,
+}: SettingsPageProps): ReactElement {
+  const sections = useMemo(
+    () => [...(snapshot === undefined ? [] : snapshot.sections)].sort((left, right) => left.order - right.order),
+    [snapshot],
+  )
+  const section = pickSection(sections, activeId)
+
+  if (snapshot === undefined || section === undefined) {
+    return (
+      <div className="s110-split">
+        <nav className="s110-rail" />
+        <div className="s110-stack">
+          {error === undefined
+            ? <div className="s110-empty">没有可编辑的配置</div>
+            : <div className="s110-error">{error}</div>}
+        </div>
+      </div>
+    )
+  }
+
+  // A section may draw itself (the model row is a picker, not three text
+  // boxes). Asked of this package's own claim map rather than of the shell's
+  // child-slot render face: that face renders an empty node for a slot nobody
+  // registered into and cannot be asked whether anyone did, so branching on it
+  // drew an empty pane. See sections.ts.
+  const Claimed = sectionComponent(section.id)
+
+  return (
+    <div className="s110-split">
+      <nav className="s110-rail">
+        {sections.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            aria-current={entry.id === section.id}
+            onClick={() => onSelect(entry.id)}
+          >
+            {entry.title}
+          </button>
+        ))}
+        <div className="s110-path" title={snapshot.documentPath}>{snapshot.documentPath}</div>
+      </nav>
+      <div className="s110-stack">
+        {error === undefined ? null : <div className="s110-error">{error}</div>}
+        {Claimed === undefined
+          ? <GenericSection section={section} onReload={onReload} />
+          : <Claimed section={section} catalog={catalog} onReload={onReload} />}
+      </div>
+    </div>
+  )
+}

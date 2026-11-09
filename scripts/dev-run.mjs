@@ -91,6 +91,12 @@ console.log('profile  ' + profile)
 console.log('secrets  ' + (Object.keys(refs).join(', ') || '(none)'))
 console.log('')
 
-const child = spawn(process.execPath, [bin, '--profile', profile, '--no-open'], { stdio: 'inherit', env })
+// `--expose-internals` is not optional: the HMR service refuses to construct
+// without `loader.internal` ("--expose-internals is required for HMR service"),
+// and a profile whose hmr row failed to load still lists it — the row exists,
+// nothing watches, and every build silently reaches nobody. That failure looks
+// exactly like "my change did nothing", so the flag lives here rather than in a
+// shell alias somebody forgets.
+const child = spawn(process.execPath, ['--expose-internals', bin, '--profile', profile, '--no-open'], { stdio: 'inherit', env })
 child.on('exit', (code, signal) => process.exit(code ?? (signal === null ? 0 : 1)))
 

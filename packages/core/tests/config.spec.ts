@@ -42,21 +42,29 @@ describe('Config', () => {
     expect(parsed.md2imgMaxMarkdownChars).toBe(8_000)
     expect(parsed.replyMaxChars).toBe(60)
     expect(parsed.maxOutputTokens).toBe(32_768)
-    expect(parsed.llmProvider).toBe('super110-gateway')
-    expect(parsed.llmModel).toBe('GLM5.2N')
     expect(parsed.workerAgentPreset).toBe('super110-worker')
-    // Super buys latency, workers buy quality: the two sides deliberately differ.
-    expect(parsed.superReasoningEffort).toBe('off')
-    expect(parsed.workerReasoningEffort).toBe('high')
+    // The route lives in the harness's own default-model row, not here, so this
+    // config has no provider or model field at all — only the worker's effort,
+    // which follows the parent turn until somebody chooses otherwise.
+    expect(parsed.llmProvider).toBeUndefined()
+    expect(parsed.llmModel).toBeUndefined()
+    expect(parsed.superReasoningEffort).toBeUndefined()
+    expect(parsed.workerReasoningEffort).toBe('')
     expect(parsed.owners).toEqual([])
+    expect(parsed.admins).toEqual([])
+    expect(parsed.permissionPolicy).toEqual({})
     // Listening defaults to nothing at all: an IM bot that answers every group
     // the account happens to sit in is a deployment accident waiting to happen.
     expect(parsed.allowGroups).toEqual([])
     expect(parsed.allowPrivate).toEqual([])
   })
 
-  it('rejects a reasoning strength the provider route does not publish', () => {
-    expect(() => Config({ superReasoningEffort: 'ultra' })).toThrow()
+  it('rejects a worker reasoning strength the model does not publish', () => {
+    expect(() => Config({ workerReasoningEffort: 'ultra' })).toThrow()
+  })
+
+  it('accepts an empty worker reasoning strength, which means "ask the parent"', () => {
+    expect(Config({ workerReasoningEffort: '' })).toMatchObject({ workerReasoningEffort: '' })
   })
 
   it('rejects a worker count of zero', () => {

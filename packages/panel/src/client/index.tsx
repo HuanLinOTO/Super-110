@@ -1,7 +1,7 @@
 /**
  * The browser half of @super110/panel: one sidebar entry, one page.
  *
- * The page talks to its own server half over the same origin (`/super110/api/*`),
+ * The page talks to its own server half over the same origin (/super110/api/*),
  * so there is no RPC plumbing and no second source of truth: the host side
  * already serves exactly the JSON this page renders.
  *
@@ -9,8 +9,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { MODEL_SECTION_ID } from './names.ts'
+import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
 import { PanelPage } from './PanelPage.tsx'
+import { registerSection } from './sections.ts'
 
 /** One id, used for both the rail entry and the page it opens. */
 export const PANEL_ID = 'super110'
@@ -37,6 +40,13 @@ export function apply(ctx: Context): void {
   // to their internal file layout.
   const slots = (ctx as unknown as { slots: SlotService }).slots
   const label = (): string => '十一灵'
+
+  // The model section draws itself — the row it edits is the harness's own
+  // default-model row, and three linked selects say more than three text boxes.
+  // Claimed here, at apply time, so the settings page always finds it: the
+  // claim lives in this package, which is the only thing that can write the
+  // page's own map.
+  ctx.effect(() => registerSection(MODEL_SECTION_ID, ModelSection))
 
   ctx.effect(() =>
     slots.inject('main', () =>

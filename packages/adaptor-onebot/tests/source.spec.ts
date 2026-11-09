@@ -43,6 +43,30 @@ function fakeServer(options: { retcode?: number } = {}): Fake {
           const payload =
             command.action === 'get_group_info'
               ? { status: 'ok', retcode: 0, data: { group_id: 747348481, group_name: 'sharepoint' }, echo: command.echo }
+              : command.action === 'get_group_root_files'
+              ? {
+                  status: 'ok',
+                  retcode: options.retcode ?? 0,
+                  data: {
+                    files: [
+                      {
+                        group_id: 747348481,
+                        file_id: '/aa11',
+                        file_name: '周报.pdf',
+                        busid: 102,
+                        file_size: 2048,
+                        // Seconds on the wire, like every OneBot timestamp.
+                        upload_time: 1_700_000_000,
+                        download_times: 3,
+                        uploader: 3509949348,
+                        uploader_name: '多玩幻灵qwq',
+                      },
+                      { file_id: '/bb22', file_name: 'notes.md', file_size: 12, upload_time: 1_700_000_100 },
+                      { file_name: 'no-id-so-unreadable' },
+                    ],
+                  },
+                  echo: command.echo,
+                }
               : {
                   status: 'ok',
                   retcode: options.retcode ?? 0,
@@ -258,5 +282,36 @@ describe('OneBotSource inbound', () => {
     await source.start()
     await source.stop()
     await expect(source.deliver(group, { text: '在' })).rejects.toThrow(/not connected/)
+  })
+})
+
+describe('OneBotSource group files', () => {
+  it('reads the group file list and turns wire seconds into epoch milliseconds', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    const files = await source.groupFiles('747348481')
+    // The row with no file_id is dropped: nothing could be done with it.
+    expect(files.map((entry) => entry.name)).toEqual(['周报.pdf', 'notes.md'])
+    expect(files[0]).toEqual({
+      id: '/aa11',
+      name: '周报.pdf',
+      bytes: 2048,
+      uploadedAt: 1_700_000_000_000,
+      uploaderId: '3509949348',
+      uploaderName: '多玩幻灵qwq',
+      downloads: 3,
+    })
+    expect(fake.sent[0]?.action).toBe('get_group_root_files')
+    expect((fake.sent[0]?.params as { group_id: number }).group_id).toBe(747348481)
+  })
+
+  it('throws instead of reporting an empty group when the implementation refuses', async () => {
+    const fake = fakeServer({ retcode: 1404 })
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    await expect(source.groupFiles('747348481')).rejects.toThrow(/get_group_root_files failed \(1404\)/)
   })
 })

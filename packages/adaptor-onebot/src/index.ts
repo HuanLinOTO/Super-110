@@ -14,17 +14,26 @@ import Schema from '@deepseek-ai/schemastery'
 import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import type { SourceFactory } from '@super110/core'
 import { OneBotSource } from './source.ts'
+import { groupFilesTool } from './tools.ts'
 
 export * from './client.ts'
 export * from './cq.ts'
 export * from './normalize.ts'
 export * from './reverse.ts'
 export * from './source.ts'
+export * from './tools.ts'
 
 export const name = 'super110-onebot'
 
-/** The core owns admission and routing; this plugin only needs it to exist. */
-export const inject = ['super110']
+/**
+ * The core owns admission and routing; this plugin only needs it to exist.
+ *
+ * `tools` is here for the other half of an adapter: a platform has capabilities
+ * the core contract has no word for, and those are registered straight onto the
+ * dsh registry. Global on purpose — a worker asking what a group keeps must see
+ * the same tool the router does.
+ */
+export const inject = ['super110', 'tools']
 
 export interface Config {
   /**
@@ -137,11 +146,16 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
+  // What the tool below closes over. A capability that arrives with this
+  // adapter is a property of the instance this row built, not of a global that
+  // has to guess which connection is meant.
+  let live: OneBotSource | undefined
+
   const factory: SourceFactory = {
     kind: 'onebot',
     create: (instance, raw, host) => {
       const options = raw as Config
-      return new OneBotSource(
+      const source = new OneBotSource(
         {
           instance,
           endpoint: options.endpoint,
@@ -155,10 +169,17 @@ export function apply(ctx: Context, config: Config): void {
         },
         host,
       )
+      live = source
+      return source
     },
   }
 
   ctx.super110.registerSource(factory)
+
+  // Global registration, not a per-session install: the registry gives every
+  // agent the same view, so the router and each worker get this without either
+  // knowing that OneBot exists. Per-session installs reached the router only.
+  ctx.effect(() => ctx.tools.register(groupFilesTool({ source: () => live })))
 
   ctx.effect(() => {
     let disposed = false

@@ -49,6 +49,24 @@ pnpm dev            # 构建后在前台起实例，Ctrl-C 停
 2. **固定 `DSH_HOME=.dsh-dev`**，绝不碰操作员自己的 `~/.dsh`。
 3. **密钥从 profile 的凭据文件读**（`.dsh-dev/.credentials.yaml` 的 `refs:`），转成环境变量再启动。密钥不进 shell 历史，也不进仓库。
 
+### 改完代码怎么办：`pnpm run build`
+
+**不用重启进程。** dsh 的 HMR 会热替换插件，条件是 profile 里给 `hmr` 行配了要监听的构建产物目录 —— dev profile 里已经写好：
+
+```yaml
+- id: hmr
+  config:
+    root: ['../../../packages/*/lib']
+```
+
+配置里那句 `root` 不能省：默认值 `[]` 只监听 composition 文件，`lib/` 变了没人管。所以循环是：
+
+```sh
+pnpm run build     # 插件原地换掉，pid 不变，OneBot 断一次重连
+```
+
+**改 `root` 这一行本身要重启实例** —— 在线改它会让 HMR 重载自己，然后它就对后续所有变更装死（见 `docs/STATUS.md` #39）。
+
 要后台跑就交给 shell —— `pnpm dev` 故意是前台阻塞的，和 `vite` / `next dev` 一致：
 
 ```powershell

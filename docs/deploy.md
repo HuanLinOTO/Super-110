@@ -129,6 +129,16 @@ node scripts/dev-run.mjs --foreground     # 前台
 
 `refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY` / `SUPER110_IMAGE_API_KEY`），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
 
+**改完代码只跑 `pnpm run build`，不要重启。** 前提是 profile 里有这一行：
+
+```yaml
+- id: hmr
+  config:
+    root: ['../../../packages/*/lib']    # 相对 profile 目录
+```
+
+dsh 的 HMR 会重新导入变了的模块并重启受影响的插件行，进程与 WebUI token 都不变。少了这句 `root`（默认 `[]`），它只监听 composition 文件，`lib/` 的变化要等到下次重启才生效。**这一行只能改完重启一次**：在线编辑 `- id: hmr` 会让它重载自身，此后静默失效。
+
 生产则直接：
 
 ```sh

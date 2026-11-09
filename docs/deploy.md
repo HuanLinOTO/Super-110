@@ -156,12 +156,14 @@ dsh --profile prod --no-open
 
 ## 四¾、两个预设都是 PTC
 
-`@super110/core` 的 bundle patch 里定义了两个 `@deepseek-ai/dsh-agent-preset` 行，都挂 `@deepseek-ai/dsh-tool-executor-ptc`：
+`@super110/core` 的 bundle patch 里定义了两个 `@super110/preset` 行，都挂 `@deepseek-ai/dsh-tool-executor-ptc`：
 
 - `super110-router`（`superAgentPreset`，默认）：只读文件、检索、召回、出图、出卡片；**没有 shell，没有写文件**；
-- `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图；**没有任何发送工具**。
+- `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图 + `@super110/worker-prompt`；**没有任何发送工具**。
 
-md2img / image-gen 由这两个预设挂载，不进 profile 的 bundles——但**必须留着 profile 的 dependency**，否则 preset 解析不到包名。image-gen 的 endpoint 走环境变量：
+`worker-prompt` 是工人读到的那段 YAGNI 干活准则（`super110:work-rules`，7 条：只做被要求的那一件、最小改动、看懂到能动手就停、只验改动那条路径、不碰无关代码、报告只写结论、做不到就说做不到）。它在预设里而不在任务文本里——「该做多少」是工人的属性，不是某一单的属性。
+
+md2img / image-gen / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。image-gen 的 endpoint 走环境变量：
 
 ```yaml
 refs:
@@ -207,4 +209,5 @@ pnpm --filter @super110/panel run build     # tsc -b（服务端）+ tsdown（li
 | `listen EADDRINUSE` | 端口被别的实例占着；给每个实例配独立端口 |
 | 机器人对每条消息都回两次 | 同一账号上还有另一个机器人在监听同一个群 |
 | 日志有 `super boundary: none of the work tools are present` | 这个 `DSH_HOME` 没有默认 agent preset，默认组装里**本来就没有** bash / fs / web。看它上面那行 `tools available in this deployment: …` 才是真实工具面 |
-| worker 什么活都干不了 | `super110-worker` preset 没装载：确认 profile 里那行 `@deepseek-ai/dsh-agent-preset` 存在，且 `tool-fs` / `tool-pwsh` 等包能解析 |
+| worker 什么活都干不了 | `super110-worker` preset 没装载：确认 profile 里那行 `@super110/preset` 存在，且 `tool-fs` / `tool-pwsh` 等包能解析 |
+| 派单一律失败，日志里又什么都没有 | 预设里某个 `name:` 解析不到：它的包不在 profile 的 `dependencies` 里，`mountPreset` 直接 throw，整个预设 broken，而这条失败**只走 `logger.warn`，不进 stdout**。把包 `link:` 进 profile 的 dependencies 再 `pnpm install`（别顺手加进 `bundles`） |

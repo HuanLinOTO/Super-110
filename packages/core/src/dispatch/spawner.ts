@@ -85,6 +85,12 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * be in here: what to achieve, where the conversation is, who spoke, and what
  * shape the report should take.
  *
+ * How *much* work to do is deliberately not here. That is a property of the
+ * worker, so it lives in the worker's system prompt (@super110/worker-prompt);
+ * a rule repeated in every task text reads as a request for this ticket, and
+ * the previous wording ("自包含、结构清晰、给出关键数据与来源依据") was read
+ * exactly that way — as an invitation to write more.
+ *
  * @param ticket - the ticket being dispatched.
  * @param trigger - the message that started it, if it started one.
  * @returns the task text.
@@ -103,8 +109,7 @@ export function buildWorkerTask(ticket: Ticket, trigger?: { text: string; sender
     '',
     '【交付要求】',
     '- 你与其他代理不共享对话历史，所需信息以本条消息为准；信息不足时按合理假设推进，不要反问。',
-    '- 做完直接给结论：结论先行，给出关键数据与来源依据，自包含、结构清晰。',
-    '- 报告的读者是另一个 AI 代理，它会决定怎么转述给人，所以不要客套，也不要编造没做过的事。',
+    '- 做完给结论：不要过程、不要客套，也不要编造没做过的事——读者是另一个 AI 代理，它会决定怎么转述给人。',
     '- 你无法直接与用户对话；需要人做决定时，在报告里明确写出要人做什么。',
   ].join('\n')
 }

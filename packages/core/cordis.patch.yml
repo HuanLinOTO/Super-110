@@ -49,6 +49,11 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-image-gen
             name: '@super110/tool-image-gen'
+          # YAGNI discipline. Part of the worker's assembly rather than of a
+          # task text: how much work to do is a property of the worker, and a
+          # rule repeated in every ticket reads as a request for this ticket.
+          - id: worker-prompt
+            name: '@super110/worker-prompt'
           - id: tool-executor-ptc
             name: '@deepseek-ai/dsh-tool-executor-ptc'
             config:

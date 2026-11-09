@@ -622,7 +622,7 @@ export class Orchestrator {
    * @returns earlier messages, oldest first; empty when nothing is available.
    */
   private async readLeadUp(trigger: Trigger, eventId: string): Promise<readonly ContextMessage[]> {
-    const window = this.options.config.contextWindow ?? 0
+    const window = this.options.config.leadUpCount ?? 0
     if (window <= 0) return []
     // One row more than the window, so this message can be recognized and dropped.
     const recent = await this.readHistory(trigger.thread, window + 1)

@@ -16,7 +16,7 @@ function config(overrides: Partial<Config> = {}): Config {
     watchdogIntervalMs: 5000,
     maxToolRounds: 20,
     longDocMinChars: 200,
-    contextWindow: 8,
+    leadUpCount: 8,
     md2imgMaxMarkdownChars: 8_000,
     replyMaxChars: 60,
     maxOutputTokens: 32_768,
@@ -97,7 +97,7 @@ function harness(options: { read?: 'ok' | 'absent' | 'throws'; window?: number; 
 
   const service = new Orchestrator({
     ctx,
-    config: config(options.window === undefined ? {} : { contextWindow: options.window }),
+    config: config(options.window === undefined ? {} : { leadUpCount: options.window }),
     stateDir: '/tmp/super110',
   })
   return { service, prompts, calls, source }

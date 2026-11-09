@@ -58,20 +58,66 @@ export interface Config {
 }
 
 export const Config: Schema<Config> = Schema.object({
-  endpoint: Schema.string().default(''),
-  endpointEnv: Schema.string().default('SUPER110_IMAGE_ENDPOINT'),
-  apiKeyEnv: Schema.string().default('SUPER110_IMAGE_API_KEY'),
-  model: Schema.string().default('gpt-image-2.5-flare'),
-  editMode: Schema.union(['edits', 'reference']).default('edits'),
-  timeoutMs: Schema.natural().min(1000).default(600_000),
-  requestTimeoutMs: Schema.natural().min(1000).default(240_000),
-  retry: Schema.natural().min(0).max(3).default(1),
-  maxRefImages: Schema.natural().min(0).max(8).default(3),
-  maxRefBytes: Schema.natural().min(1).default(8_388_608),
-  refTimeoutMs: Schema.natural().min(1000).default(30_000),
-  defaultSize: Schema.string().default(''),
-  defaultQuality: Schema.string().default(''),
-  outputDir: Schema.string().default(''),
+  endpoint: Schema.string()
+    .description('图片端点')
+    .comment('留空则读下面那个环境变量；通常和聊天网关不是同一台')
+    .default(''),
+  endpointEnv: Schema.string()
+    .description('端点环境变量')
+    .comment('端点写在环境里，才好跟着部署走')
+    .default('SUPER110_IMAGE_ENDPOINT'),
+  apiKeyEnv: Schema.string()
+    .description('密钥环境变量')
+    .comment('只写变量名，不要写密钥本身')
+    .default('SUPER110_IMAGE_API_KEY'),
+  model: Schema.string().description('模型').default('gpt-image-2.5-flare'),
+  editMode: Schema.union(['edits', 'reference'])
+    .description('改图方式')
+    .comment('edits 真编辑；reference 把参考图当输入重新生成')
+    .default('edits'),
+  timeoutMs: Schema.natural()
+    .min(1000)
+    .description('总预算')
+    .comment('毫秒，一次生成的整段预算')
+    .default(600_000),
+  requestTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('单请求超时')
+    .comment('毫秒')
+    .default(240_000),
+  retry: Schema.natural()
+    .min(0)
+    .max(3)
+    .description('重试次数')
+    .comment('只对网络错误和 5xx 重试，4xx 从不重试')
+    .default(1),
+  maxRefImages: Schema.natural()
+    .min(0)
+    .max(8)
+    .description('参考图张数')
+    .default(3),
+  maxRefBytes: Schema.natural()
+    .min(1)
+    .description('参考图体积上限')
+    .comment('字节')
+    .default(8_388_608),
+  refTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('参考图下载超时')
+    .comment('毫秒')
+    .default(30_000),
+  defaultSize: Schema.string()
+    .description('默认尺寸')
+    .comment('留空用模型自己的默认')
+    .default(''),
+  defaultQuality: Schema.string()
+    .description('默认质量')
+    .comment('留空用模型自己的默认')
+    .default(''),
+  outputDir: Schema.string()
+    .description('输出目录')
+    .comment('留空用 DSH_HOME/super110/images')
+    .default(''),
 })
 
 function resolveOutputDir(configured: string): string {

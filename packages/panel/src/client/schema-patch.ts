@@ -11,7 +11,7 @@
 
 /** Which control a field gets. Chosen from the schema, never configured. */
 export type FieldKind =
-  | 'text' | 'secret' | 'number' | 'boolean' | 'select' | 'stringList' | 'stringMap' | 'group'
+  | 'text' | 'multiline' | 'secret' | 'number' | 'boolean' | 'select' | 'stringList' | 'stringMap' | 'group'
 
 /** One choice of a `select`. */
 export interface SelectOption {
@@ -23,8 +23,21 @@ export interface SelectOption {
 export interface FieldSpec {
   /** Dotted path from the entry root; nested objects keep their position through this. */
   readonly path: string
+  /** The field's name: the schema's `description`, or its key when it has none. */
   readonly label: string
   readonly kind: FieldKind
+  /**
+   * What the field is for, in one line: the schema's `comment`.
+   *
+   * Separate from {@link label} on purpose — a name is a name, and the moment a
+   * parenthetical is glued onto it the form is explaining itself inside its own
+   * headings, which reads as neither a label nor a sentence.
+   */
+  readonly hint?: string
+  /** What kind of value it holds, short enough to sit at the end of the name's line. */
+  readonly type?: string
+  /** The bounds the schema enforces, e.g. `1–16`, when it has any. */
+  readonly range?: string
   /** The schema default, shown in the empty control and deliberately not written unless the person typed. */
   readonly placeholder?: string
   readonly step?: number
@@ -122,6 +135,50 @@ function labelOfLiteral(value: unknown): string {
   return text === '' ? '默认' : text
 }
 
+/** What a field holds, in the two or three characters that fit beside its name. */
+function typeOf(kind: FieldKind): string {
+  switch (kind) {
+    case 'number': return '数字'
+    case 'boolean': return '开关'
+    case 'select': return '枚举'
+    case 'secret': return '密钥'
+    case 'multiline': return '多行'
+    case 'stringList': return '列表'
+    case 'stringMap': return '键值'
+    default: return '文本'
+  }
+}
+
+/** The bounds a number schema enforces, when it enforces any. */
+function rangeOf(meta: Record<string, unknown>): string | undefined {
+  const min = typeof meta['min'] === 'number' ? meta['min'] : undefined
+  const max = typeof meta['max'] === 'number' ? meta['max'] : undefined
+  if (min !== undefined && max !== undefined) return min + '–' + max
+  if (min !== undefined) return '≥ ' + min
+  if (max !== undefined) return '≤ ' + max
+  return undefined
+}
+
+/** The parts every row shares: its path, its name, its type, and the line under it. */
+function headOf(
+  path: string,
+  label: string,
+  node: RawNode,
+  kind: FieldKind,
+): Pick<FieldSpec, 'path' | 'label' | 'type' | 'hint' | 'range'> {
+  const comment = node.meta?.['comment']
+  const hint = typeof comment === 'string' && comment !== '' ? comment : undefined
+  const range = kind === 'number' ? rangeOf(node.meta ?? {}) : undefined
+  return {
+    path,
+    label,
+    // A block has no value of its own, so it gets no type badge either.
+    ...(kind === 'group' ? {} : { type: typeOf(kind) }),
+    ...(hint === undefined ? {} : { hint }),
+    ...(range === undefined ? {} : { range }),
+  }
+}
+
 /** Read a `union` of literals as a choice list; anything else is not an enumeration and gets no control. */
 function optionsOf(node: RawNode, refs: Record<string, unknown> | undefined): readonly SelectOption[] {
   const options: SelectOption[] = []
@@ -167,41 +224,64 @@ function rowOf(
   const carrier = placeholder === undefined ? {} : { placeholder }
   switch (node.type) {
     case 'object':
-      return { path, label, kind: 'group', fields: rowsOf(node.dict, refs, path + '.') }
+      return {
+        ...headOf(path, label, node, 'group'),
+        kind: 'group',
+        fields: rowsOf(node.dict, refs, path + '.'),
+      }
     case 'union': {
       const options = optionsOf(node, refs)
       // A union of anything but literals cannot be a `select`; guessing a control
       // for it would offer values the schema then refuses.
-      return options.length === 0 ? undefined : { path, label, kind: 'select', options, ...carrier }
+      return options.length === 0
+        ? undefined
+        : { ...headOf(path, label, node, 'select'), kind: 'select', options, ...carrier }
     }
     case 'const':
       return {
-        path,
-        label,
+        ...headOf(path, label, node, 'select'),
         kind: 'select',
         options: [{ value: String(node.value ?? ''), label: labelOfLiteral(node.value) }],
       }
     case 'array': {
       const inner = deref(node.inner, refs)
       // Only a flat list of strings can be edited one-per-line.
-      return inner?.type === 'string' ? { path, label, kind: 'stringList', ...carrier } : undefined
+      return inner?.type === 'string'
+        ? { ...headOf(path, label, node, 'stringList'), kind: 'stringList', ...carrier }
+        : undefined
     }
     case 'dict': {
       const inner = deref(node.inner, refs)
-      return inner?.type === 'string' ? { path, label, kind: 'stringMap', ...carrier } : undefined
+      return inner?.type === 'string'
+        ? { ...headOf(path, label, node, 'stringMap'), kind: 'stringMap', ...carrier }
+        : undefined
     }
     case 'number': {
       const step = typeof meta['step'] === 'number' ? meta['step'] : undefined
-      return { path, label, kind: 'number', ...carrier, ...(step === undefined ? {} : { step }) }
+      return {
+        ...headOf(path, label, node, 'number'),
+        kind: 'number',
+        ...carrier,
+        ...(step === undefined ? {} : { step }),
+      }
     }
     case 'boolean':
-      return { path, label, kind: 'boolean' }
-    case 'string':
-      return { path, label, kind: meta['role'] === 'secret' ? 'secret' : 'text', ...carrier }
+      return { ...headOf(path, label, node, 'boolean'), kind: 'boolean' }
+    case 'string': {
+      // The role is what tells a one-line field from a paragraph from a
+      // credential: three shapes the schema already knows and a bare `string`
+      // does not say out loud.
+      const kind: FieldKind = meta['role'] === 'secret'
+        ? 'secret'
+        : meta['role'] === 'multiline'
+          ? 'multiline'
+          : 'text'
+      return { ...headOf(path, label, node, kind), kind, ...carrier }
+    }
     default:
       // An unknown type is drawn as text rather than dropped: a field a person
       // cannot see is a field they cannot fix, and the server still validates it.
-      return { path, label, kind: 'text', ...carrier }
+      return { ...headOf(path, label, node, 'text'), kind: 'text', ...carrier }
   }
 }
 
@@ -215,6 +295,64 @@ export function fieldsOf(schema: unknown): readonly FieldSpec[] {
   const resolved = resolveSchema(schema)
   if (resolved === undefined || resolved.node.type !== 'object') return []
   return rowsOf(resolved.node.dict, resolved.refs, '')
+}
+
+/** One titled block of a form. */
+export interface FormGroup {
+  /** The block's title; absent for the trailing block of fields nobody listed. */
+  readonly title?: string
+  readonly fields: readonly FieldSpec[]
+}
+
+/**
+ * A block of field names claimed for one row.
+ *
+ * Structurally the same shape the wire carries, declared here so this module
+ * keeps needing nothing but the schema it is handed.
+ */
+export interface GroupClaim {
+  readonly row: string
+  readonly title: string
+  /** Top-level field names, in display order. */
+  readonly fields: readonly string[]
+}
+
+/**
+ * Cut one row's form into titled blocks.
+ *
+ * A field no block names is not dropped: it lands in a trailing untitled block,
+ * so a schema that grew a field still shows it before anybody updates the list.
+ * A block whose fields have all gone is dropped for the mirror reason — an empty
+ * heading is a heading a person learns to skip.
+ *
+ * @param fields - rows from {@link fieldsOf}.
+ * @param groups - every block claimed for this section.
+ * @param row - the row being drawn.
+ * @returns the blocks in claimed order, then the leftovers; one untitled block
+ *   when the row claims none.
+ */
+export function splitIntoGroups(
+  fields: readonly FieldSpec[],
+  groups: readonly GroupClaim[],
+  row: string,
+): readonly FormGroup[] {
+  const mine = groups.filter((group) => group.row === row)
+  if (mine.length === 0) return [{ fields }]
+  const byPath = new Map(fields.map((field) => [field.path, field]))
+  const claimed = new Set<string>()
+  const blocks: FormGroup[] = []
+  for (const group of mine) {
+    const picked = group.fields.flatMap((name) => {
+      const field = byPath.get(name)
+      if (field === undefined) return []
+      claimed.add(name)
+      return [field]
+    })
+    if (picked.length > 0) blocks.push({ title: group.title, fields: picked })
+  }
+  const rest = fields.filter((field) => !claimed.has(field.path))
+  if (rest.length > 0) blocks.push({ fields: rest })
+  return blocks
 }
 
 /** Read one dotted path out of a value object. */

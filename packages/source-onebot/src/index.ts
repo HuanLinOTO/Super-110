@@ -52,18 +52,50 @@ export interface Config {
 }
 
 export const Config: Schema<Config> = Schema.object({
-  mode: Schema.union(['forward', 'reverse']).default('forward'),
-  endpoint: Schema.string().default(''),
-  token: Schema.string().role('secret').default(''),
-  selfId: Schema.string().default(''),
-  reconnectDelayMs: Schema.natural().min(100).default(5000),
-  requestTimeoutMs: Schema.natural().min(1000).default(15_000),
-  minSendIntervalMs: Schema.natural().min(0).default(800),
+  mode: Schema.union(['forward', 'reverse'])
+    .description('连接方向')
+    .comment('forward 主动连端点；reverse 等实现连进来')
+    .default('forward'),
+  endpoint: Schema.string()
+    .description('端点')
+    .comment('实现端的正向 WebSocket 地址')
+    .default(''),
+  token: Schema.string()
+    .role('secret')
+    .description('访问令牌')
+    .comment('实现端没设令牌就留空')
+    .default(''),
+  selfId: Schema.string()
+    .description('机器人 QQ')
+    .comment('自己的号，用来认出 at 和挡掉自发消息')
+    .default(''),
+  reconnectDelayMs: Schema.natural()
+    .min(100)
+    .description('重连间隔')
+    .comment('毫秒')
+    .default(5000),
+  requestTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('请求超时')
+    .comment('毫秒，单个 API 调用等多久')
+    .default(15_000),
+  minSendIntervalMs: Schema.natural()
+    .min(0)
+    .description('发送间隔')
+    .comment('毫秒，两条消息至少隔这么久，防风控')
+    .default(800),
   reverse: Schema.object({
-    host: Schema.string().default('127.0.0.1'),
-    port: Schema.natural().max(65_535).default(3002),
-    path: Schema.string().default('/onebot'),
-  }).default({ host: '127.0.0.1', port: 3002, path: '/onebot' }),
+    host: Schema.string().description('监听地址').default('127.0.0.1'),
+    port: Schema.natural()
+      .max(65_535)
+      .description('监听端口')
+      .comment('0 表示让系统挑一个空闲的')
+      .default(3002),
+    path: Schema.string().description('监听路径').default('/onebot'),
+  })
+    .description('反向监听')
+    .comment('只在连接方向为 reverse 时使用')
+    .default({ host: '127.0.0.1', port: 3002, path: '/onebot' }),
 })
 
 /** The instance name a single configured connection reports as. */

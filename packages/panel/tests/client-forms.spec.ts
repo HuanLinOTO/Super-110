@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Config } from '@super110/core'
-import { buildPatch, fieldsOf, initialValues } from '../src/client/schema-patch.ts'
+import { buildPatch, fieldsOf, initialValues, splitIntoGroups } from '../src/client/schema-patch.ts'
 import {
   choiceFrom,
   choicePatch,
@@ -29,7 +29,29 @@ describe('schema rows', () => {
     expect(byPath.get('permissionPolicy')?.kind).toBe('stringMap')
     expect(byPath.get('workerReasoningEffort')?.kind).toBe('select')
     expect(byPath.get('maxWorkers')?.kind).toBe('number')
-    expect(byPath.get('persona')?.kind).toBe('text')
+    // A persona runs for a paragraph; a one-line box would hide most of it.
+    expect(byPath.get('persona')?.kind).toBe('multiline')
+    expect(byPath.get('stateDir')?.kind).toBe('text')
+  })
+
+  it('gives every field a name and a sentence, instead of gluing one onto the other', () => {
+    // The description is the name on the page, the comment is the line under it.
+    // A field that carried its explanation inside its own label read as neither.
+    expect(byPath.get('stateDir')?.label).toBe('状态目录')
+    expect(byPath.get('stateDir')?.hint).toBe('留空用 DSH_HOME/super110')
+  })
+
+  it('says what kind of value a field takes before it is focused', () => {
+    expect(byPath.get('maxWorkers')?.type).toBe('数字')
+    expect(byPath.get('maxWorkers')?.range).toBe('1–16')
+    expect(byPath.get('watchdogIntervalMs')?.range).toBe('≥ 500')
+    expect(byPath.get('allowGroups')?.type).toBe('列表')
+    expect(byPath.get('permissionPolicy')?.type).toBe('键值')
+    expect(byPath.get('workerReasoningEffort')?.type).toBe('枚举')
+    expect(byPath.get('persona')?.type).toBe('多行')
+    expect(byPath.get('stateDir')?.type).toBe('文本')
+    const secret = fieldsOf({ type: 'object', dict: { token: { type: 'string', meta: { role: 'secret' } } } })
+    expect(secret[0]?.type).toBe('密钥')
   })
 
   it('reads the worker effort as its four choices, with the empty literal named', () => {
@@ -63,6 +85,43 @@ describe('schema rows', () => {
   it('draws an unknown type as text rather than dropping a field nobody can then fix', () => {
     const odd = fieldsOf({ type: 'object', dict: { strange: { type: 'nonsense' } } })
     expect(odd[0]?.kind).toBe('text')
+  })
+})
+
+describe('form blocks', () => {
+  /** Two blocks of the core row, and the rest left unclaimed on purpose. */
+  const claims = [
+    { row: 'super110-core', title: '规模', fields: ['maxWorkers', 'maxToolRounds'] },
+    { row: 'super110-core', title: '存储', fields: ['stateDir'] },
+  ]
+
+  it('cuts a row into the blocks its section claimed, in the claimed order', () => {
+    const blocks = splitIntoGroups(rows, claims, 'super110-core')
+    expect(blocks.map((block) => block.title)).toEqual(['规模', '存储', undefined])
+    expect(blocks[0]?.fields.map((field) => field.path)).toEqual(['maxWorkers', 'maxToolRounds'])
+    expect(blocks[1]?.fields.map((field) => field.path)).toEqual(['stateDir'])
+  })
+
+  it('keeps a field no block named in a trailing block, so a new field is never invisible', () => {
+    const blocks = splitIntoGroups(rows, claims, 'super110-core')
+    // Every field exactly once: a grouping table is a list written by hand, so
+    // the failure that has to be ruled out is a field falling between blocks.
+    const seen = blocks.flatMap((block) => block.fields.map((field) => field.path))
+    expect([...seen].sort()).toEqual(rows.map((row) => row.path).sort())
+    expect(blocks[blocks.length - 1]?.fields.map((field) => field.path)).toContain('allowGroups')
+  })
+
+  it('draws one flat column for a row nobody grouped', () => {
+    expect(splitIntoGroups(rows, claims, 'super110-onebot')).toEqual([{ fields: rows }])
+  })
+
+  it('drops a block whose fields have all gone, rather than an empty heading', () => {
+    const blocks = splitIntoGroups(
+      rows,
+      [{ row: 'super110-core', title: '改名了', fields: ['gone'] }],
+      'super110-core',
+    )
+    expect(blocks.map((block) => block.title)).toEqual([undefined])
   })
 })
 

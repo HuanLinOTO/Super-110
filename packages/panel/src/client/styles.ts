@@ -11,20 +11,34 @@
  */
 
 export const STYLES = [
-  '.s110 { display: grid; gap: 18px; padding: 20px 24px; font: 13px/1.5 system-ui, sans-serif; color: inherit; }',
-  '.s110-top { display: flex; align-items: center; gap: 16px; }',
+  // The shell's main panel is a flex column that clips: it hands a page the
+  // full height and scrolls nothing itself. A page that neither fills that
+  // height nor scrolls its own body therefore loses its tail — which is exactly
+  // what twenty-four config fields became. Every view below is a scroll
+  // container for that reason, and every scroll container needs min-height: 0
+  // to be allowed to shrink instead of pushing its parent open.
+  '.s110 { display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; height: 100%; min-height: 0; padding: 20px 24px; font: 13px/1.5 system-ui, sans-serif; color: inherit; }',
+  '.s110 ::-webkit-scrollbar { width: 10px; height: 10px; }',
+  '.s110 ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 8px; background-clip: content-box; background-color: color-mix(in srgb, currentColor 22%, transparent); }',
+  '.s110 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, currentColor 36%, transparent); }',
+  '.s110 ::-webkit-scrollbar-track { background: transparent; }',
+  '.s110-top { display: flex; flex: none; align-items: center; gap: 16px; }',
   '.s110-top .s110-spacer { flex: 1; }',
   '.s110-title { font-size: 15px; font-weight: 600; letter-spacing: .01em; }',
   '.s110-gear { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; cursor: pointer; opacity: .6; }',
   '.s110-gear:hover { opacity: 1; border-color: color-mix(in srgb, currentColor 22%, transparent); }',
   '.s110-gear[aria-pressed="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 32%, transparent); }',
-  '.s110-board { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }',
+  '.s110-board { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-content: start; }',
   // The ticket card carries the longest text on the page, so it gets the wide
   // slot; the two small ones stay readable at one column.
   '.s110-card[data-wide] { grid-column: span 2; }',
   '@media (max-width: 760px) { .s110-card[data-wide] { grid-column: auto; } }',
   '.s110-card { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; }',
-  '.s110-card > header { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }',
+  // The head sticks to the top of the scrolling column: the row it titles is
+  // taller than the viewport, and its save button belongs to the row, not to
+  // whichever part of it happens to be on screen. `Canvas` is the system's
+  // own surface colour, so the strip stays opaque in light and dark alike.
+  '.s110-card > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; font-weight: 600; background: Canvas; }',
   '.s110-card > header .s110-spacer { flex: 1; }',
   '.s110-figure { font-size: 22px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }',
   '.s110-figure > * + * { margin-left: 12px; }',
@@ -57,22 +71,41 @@ export const STYLES = [
   '.s110-empty { opacity: .55; font-size: 12px; }',
   '.s110-error { color: #b91c1c; font-size: 12px; }',
   '.s110-warn { color: #b45309; font-size: 12px; }',
-  '.s110-split { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 20px; align-items: start; }',
-  '.s110-rail { display: grid; gap: 2px; align-content: start; min-width: 0; }',
+  // Two panes that scroll independently: the rail keeps the section list in
+  // view while a long form moves under it.
+  '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',
+  '.s110-rail { display: grid; gap: 2px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; }',
   '.s110-rail button { font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-rail button:hover { opacity: 1; }',
   '.s110-rail button[aria-current="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }',
   '.s110-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; opacity: .45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  '.s110-stack { display: grid; gap: 14px; min-width: 0; }',
-  '.s110-form { display: grid; gap: 10px; }',
-  '.s110-field { display: grid; gap: 4px; min-width: 0; }',
-  '.s110-label { font-size: 12px; opacity: .68; }',
+  '.s110-stack { display: grid; gap: 14px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; padding-right: 4px; }',
+  '.s110-form { display: grid; gap: 18px; }',
+  // A titled block of fields: the heading says what the next few controls have
+  // in common, and the hairline under each field is what makes the block read as
+  // a list rather than as one tall box.
+  '.s110-block { display: grid; gap: 0; }',
+  '.s110-blockname { margin: 0 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; opacity: .48; }',
+  '.s110-field { display: grid; gap: 5px; min-width: 0; padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }',
+  '.s110-block > .s110-field:first-of-type, .s110-block > .s110-group:first-of-type { border-top: 0; padding-top: 2px; }',
+  // The name line: what it is called on the left, what kind of value it takes on
+  // the right — the second half is the answer to "is this a number or a list?",
+  // which a bare input box does not give until it is focused.
+  '.s110-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }',
+  '.s110-head .s110-spacer { flex: 1; }',
+  '.s110-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-type { flex: none; font-size: 11px; opacity: .42; white-space: nowrap; }',
+  '.s110-range { flex: none; font-size: 11px; opacity: .42; font-variant-numeric: tabular-nums; white-space: nowrap; }',
+  '.s110-hint { margin: 0; font-size: 11.5px; line-height: 1.45; opacity: .52; }',
+  '.s110-label { font-size: 12.5px; font-weight: 500; }',
   '.s110-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; background: transparent; color: inherit; }',
   '.s110-input:focus { outline: none; border-color: color-mix(in srgb, currentColor 45%, transparent); }',
   'textarea.s110-input { min-height: 60px; resize: vertical; font-family: inherit; }',
-  '.s110-group { display: grid; gap: 8px; padding-left: 10px; border-left: 1px solid color-mix(in srgb, currentColor 16%, transparent); }',
-  '.s110-tick { display: flex; align-items: center; gap: 8px; font-size: 12px; }',
-  '.s110-save { justify-self: start; font: inherit; font-size: 12px; padding: 5px 14px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 26%, transparent); background: transparent; color: inherit; cursor: pointer; }',
+  '.s110-group { display: grid; gap: 0; padding: 6px 0 6px 12px; border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent); }',
+  '.s110-groupname { font-size: 12px; font-weight: 600; opacity: .6; padding-bottom: 4px; }',
+  '.s110-group > .s110-field:first-of-type { border-top: 0; padding-top: 2px; }',
+  '.s110-tick { display: flex; align-items: center; gap: 8px; min-width: 0; }',
+  '.s110-save { flex: none; font: inherit; font-size: 12px; font-weight: 400; padding: 4px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 26%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-save:hover:not(:disabled) { border-color: currentColor; }',
   '.s110-save:disabled { opacity: .35; cursor: default; }',
   // The kind badge and the rendered message stack; side by side they fight for the same line.

@@ -56,11 +56,15 @@ function ModelCard({
         <span>{rowLabel(entry.ns)}</span>
         <span className="s110-spacer" />
         {note === undefined ? null : <span className={failed ? 's110-error' : 's110-sub'}>{note}</span>}
+        <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
+          {busy ? '保存中' : '保存'}
+        </button>
       </header>
       <ModelPicker catalog={catalog} value={choice} onChange={setChoice} />
-      <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
-        {busy ? '保存中' : '保存'}
-      </button>
+      {/* The row is the harness's default, so this is the one place where the
+          answer to "which model is the bot" is decided. Saying so costs one
+          line; leaving it out costs a person a search through the patch file. */}
+      <p className="s110-hint">十一灵和它的工人都跑在这条路由上；工人的思考等级在「机器人」里调。</p>
     </section>
   )
 }

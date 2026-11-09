@@ -35,7 +35,9 @@ export const ROW_LABELS: Readonly<Record<string, string>> = Object.freeze({
   [CORE_NS]: '核心',
   'super110-onebot': 'OneBot',
   'super110-panel': '面板',
-  [MODEL_NS]: '模型',
+  // The row is the harness's default, not "the model" — the section is already
+  // called that, and a card titled 模型 above a field named 模型 says nothing.
+  [MODEL_NS]: '默认模型',
 })
 
 /** The label for one config row. */

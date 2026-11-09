@@ -24,12 +24,23 @@ export interface ConfigEntry {
   readonly revision: string
 }
 
+/** A titled block of one row's fields, claimed with the section. */
+export interface SettingsGroup {
+  /** Row id whose fields this block draws. */
+  readonly row: string
+  readonly title: string
+  /** Top-level field names; a field left out lands in a trailing block. */
+  readonly fields: readonly string[]
+}
+
 /** One group of config rows, in sidebar order. */
 export interface SettingsSection {
   readonly id: string
   readonly title: string
   readonly order: number
   readonly entries: readonly ConfigEntry[]
+  /** Field blocks inside a row. Empty or absent draws one flat column. */
+  readonly groups?: readonly SettingsGroup[]
 }
 
 /** The whole settings document. */

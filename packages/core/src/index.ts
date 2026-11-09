@@ -129,31 +129,122 @@ export interface Config {
   allowPrivate: string[]
 }
 
+// Every field carries two strings, and they are not interchangeable: the
+// description is its *name* on the settings page, the comment is the one line
+// under it. Gluing a parenthetical onto a name (状态目录（留空用 …）) reads as
+// neither. Comments stay short and only say what the name cannot: units,
+// what empty means, what changes only take effect later.
 export const Config: Schema<Config> = Schema.object({
-  stateDir: Schema.string().description('状态目录（留空用 DSH_HOME/super110）').default(''),
-  maxWorkers: Schema.natural().min(1).max(16).description('同时干活的工人数').default(3),
-  heartbeatTimeoutMs: Schema.natural().min(1000).description('票据多久没回报算卡住').default(60_000),
-  workerTurnTimeoutMs: Schema.natural().min(1000).description('一个工人最多干多久').default(600_000),
-  backgroundJobLimitMs: Schema.natural().min(1000).description('后台任务的回收时限').default(1_800_000),
-  superTurnTimeoutMs: Schema.natural().min(1000).description('上级一次思考最多多久').default(900_000),
-  watchdogIntervalMs: Schema.natural().min(500).description('看门狗巡检间隔').default(5000),
-  maxToolRounds: Schema.natural().min(1).max(200).description('一次回话里最多几轮工具').default(20),
-  longDocMinChars: Schema.natural().min(1).description('超过多少字要转成图').default(200),
-  md2imgMaxMarkdownChars: Schema.natural().min(1).description('转图时最多接收多少 markdown').default(8_000),
-  replyMaxChars: Schema.natural().min(1).description('一句话结论的字数上限').default(60),
-  maxOutputTokens: Schema.natural().min(1).description('单次请求的输出上限').default(32_768),
-  workerReasoningEffort: Schema.union(['', 'off', 'low', 'high']).description('工人的思考等级（空=跟随上级）').default(''),
-  permissionPreset: Schema.string().description('上级会话的权限预设').default('workspace-write'),
-  workerAgentPreset: Schema.string().description('工人用的预设').default('super110-worker'),
-  superAgentPreset: Schema.string().description('上级用的预设').default('super110-router'),
-  owners: Schema.array(Schema.string()).description('主人 QQ 号').default([]),
-  admins: Schema.array(Schema.string()).description('管理员 QQ 号').default([]),
-  permissionPolicy: Schema.dict(Schema.string()).description('能力 → 最低角色（覆盖默认表）').default({}),
-  adminOnlyGroups: Schema.array(Schema.string()).description('只许管理员开口的群').default([]),
-  sendTargets: Schema.array(Schema.string()).description('允许发送的目标（channel:id）').default([]),
-  persona: Schema.string().description('覆盖内置人设（空=用内置）').default(''),
-  allowGroups: Schema.array(Schema.string()).description('允许唤醒的群').default([]),
-  allowPrivate: Schema.array(Schema.string()).description('允许唤醒的私聊').default([]),
+  stateDir: Schema.string()
+    .description('状态目录')
+    .comment('留空用 DSH_HOME/super110')
+    .default(''),
+  maxWorkers: Schema.natural()
+    .min(1)
+    .max(16)
+    .description('工人数')
+    .comment('同时干活的工人数；另外还给真人留一个位置')
+    .default(3),
+  heartbeatTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('卡住判定')
+    .comment('票据超过这么久没有回报就算卡住（毫秒）')
+    .default(60_000),
+  workerTurnTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('单个工人超时')
+    .comment('一个工人一次最多干多久（毫秒）')
+    .default(600_000),
+  backgroundJobLimitMs: Schema.natural()
+    .min(1000)
+    .description('后台任务回收')
+    .comment('后台任务跑过这么久就被收掉（毫秒）')
+    .default(1_800_000),
+  superTurnTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('上级思考超时')
+    .comment('十一灵一次思考最多多久（毫秒）')
+    .default(900_000),
+  watchdogIntervalMs: Schema.natural()
+    .min(500)
+    .description('巡检间隔')
+    .comment('看门狗多久巡一次（毫秒）')
+    .default(5000),
+  maxToolRounds: Schema.natural()
+    .min(1)
+    .max(200)
+    .description('工具轮数上限')
+    .comment('一次回话里最多调几轮工具')
+    .default(20),
+  longDocMinChars: Schema.natural()
+    .min(1)
+    .description('转图阈值')
+    .comment('正文超过这么多字就必须转成图发')
+    .default(200),
+  md2imgMaxMarkdownChars: Schema.natural()
+    .min(1)
+    .description('转图字数上限')
+    .comment('一次 md2img 最多接收多少 markdown 字')
+    .default(8_000),
+  replyMaxChars: Schema.natural()
+    .min(1)
+    .description('结论字数上限')
+    .comment('一句话结论最多几个字')
+    .default(60),
+  maxOutputTokens: Schema.natural()
+    .min(1)
+    .description('输出上限')
+    .comment('单次请求的 token 上限，思考也从这里花')
+    .default(32_768),
+  workerReasoningEffort: Schema.union(['', 'off', 'low', 'high'])
+    .description('工人思考等级')
+    .comment('空表示跟随上级这一轮')
+    .default(''),
+  permissionPreset: Schema.string()
+    .description('上级权限预设')
+    .comment('十一灵自己的会话用哪个 DSH 权限预设')
+    .default('workspace-write'),
+  workerAgentPreset: Schema.string()
+    .description('工人预设')
+    .comment('换预设是让工人比上级多拿工具的唯一办法')
+    .default('super110-worker'),
+  superAgentPreset: Schema.string()
+    .description('上级预设')
+    .comment('只对新建的会话生效，已开的会话保持原来的装配')
+    .default('super110-router'),
+  owners: Schema.array(Schema.string())
+    .description('主人')
+    .comment('QQ 号，一行一个；敏感文件也只认这个列表')
+    .default([]),
+  admins: Schema.array(Schema.string())
+    .description('管理员')
+    .comment('QQ 号，一行一个；能做主人的事，但不是主人')
+    .default([]),
+  permissionPolicy: Schema.dict(Schema.string())
+    .description('权限覆盖')
+    .comment('能力=角色，一行一条，例如 chat.wake=admin')
+    .default({}),
+  adminOnlyGroups: Schema.array(Schema.string())
+    .description('仅管理员群')
+    .comment('这些群里只有管理员和主人能唤醒')
+    .default([]),
+  sendTargets: Schema.array(Schema.string())
+    .description('发送白名单')
+    .comment('channel:id，一行一个；留空表示已在听的都可以')
+    .default([]),
+  persona: Schema.string()
+    .description('人设')
+    .comment('留空用内置人设')
+    .role('multiline')
+    .default(''),
+  allowGroups: Schema.array(Schema.string())
+    .description('允许的群')
+    .comment('QQ 群号，一行一个；留空表示不听任何群')
+    .default([]),
+  allowPrivate: Schema.array(Schema.string())
+    .description('允许的私聊')
+    .comment('QQ 号，一行一个；留空表示不听任何私聊')
+    .default([]),
 })
 
 /**

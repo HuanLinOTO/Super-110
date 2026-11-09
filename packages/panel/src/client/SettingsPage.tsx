@@ -15,6 +15,7 @@ import { saveSettings } from './api.ts'
 import { rowLabel } from './names.ts'
 import { sectionComponent } from './sections.ts'
 import { SchemaForm } from './schema-form.tsx'
+import type { GroupClaim } from './schema-patch.ts'
 
 /** How a card reports the outcome of a write. */
 interface Note {
@@ -64,9 +65,11 @@ function NoteLine({ note }: { readonly note: Note | undefined }): ReactElement |
 /** One config row: its title, its schema-driven fields and its own save button. */
 function EntryCard({
   entry,
+  groups,
   onReload,
 }: {
   readonly entry: ConfigEntry
+  readonly groups: readonly GroupClaim[]
   readonly onReload: () => void
 }): ReactElement {
   const [patch, setPatch] = useState<Record<string, unknown>>({})
@@ -96,15 +99,18 @@ function EntryCard({
 
   return (
     <section className="s110-card">
+      {/* The save sticks to the top with the title: a row of this height is
+          longer than the viewport, and a button at the bottom would mean
+          scrolling past everything you did not change to save what you did. */}
       <header>
         <span>{rowLabel(entry.ns)}</span>
         <span className="s110-spacer" />
         <NoteLine note={note} />
+        <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
+          {busy ? '保存中' : '保存'}
+        </button>
       </header>
-      <SchemaForm key={'fields-' + entry.revision} entry={entry} onChange={setPatch} />
-      <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
-        {busy ? '保存中' : '保存'}
-      </button>
+      <SchemaForm key={'fields-' + entry.revision} entry={entry} groups={groups} onChange={setPatch} />
     </section>
   )
 }
@@ -118,9 +124,12 @@ function GenericSection({
   readonly onReload: () => void
 }): ReactElement {
   if (section.entries.length === 0) return <div className="s110-empty">没有可编辑的配置</div>
+  const groups = section.groups ?? []
   return (
     <>
-      {section.entries.map((entry) => <EntryCard key={entry.ns} entry={entry} onReload={onReload} />)}
+      {section.entries.map((entry) => (
+        <EntryCard key={entry.ns} entry={entry} groups={groups} onReload={onReload} />
+      ))}
     </>
   )
 }

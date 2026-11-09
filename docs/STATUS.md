@@ -45,21 +45,21 @@ PASS: send_group_msg → {"message_id":1000000001}
 
 两件事同时成立：
 
-1. 代码里的 `ctx.tools.restrict({ deny })` 逐名尝试、未知名字忽略，所以在工具齐全的部署里它会禁掉 bash / pwsh / write / edit / subagent / present 等；诊断行 `tools available in this deployment: …` 让操作员一眼看到边界画在哪。
+1. 代码在 `setup` 里枚举全局层、一次 `ctx.tools.restrict({ deny: 全局层 − 白名单 })`：工具齐全的部署里整个全局层都被禁掉，诊断行 `super cannot use: …` 把禁掉的名字全列出来。白名单是 `SUPERVISOR_ALLOW`，默认空——router 的工具就是它 preset 的装配。
 2. 在瘦 profile 里，Super 本来就没有干活工具——边界是「空真」，而不是「假空」。
 
 ## 本轮补齐的清单（对应计划缺口）
 
 | 缺口 | 落点 |
 |---|---|
-| Super 侧能力边界 | `SUPERVISOR_DENY` + 在 `setup` 内逐名 `ctx.tools.restrict({deny})`；不可用时只告警不阻拦启动 |
+| Super 侧能力边界 | `SUPERVISOR_ALLOW`（默认空）+ 在 `setup` 内一次 `ctx.tools.restrict({deny})`，集合来自当刻的全局层；不可用时只告警不阻拦启动 |
 | 发信目标 | `Orchestrator.addressable()`：见过的会话 ∪ `listenGroups` / `listenPrivate`。`findThread` 搜索它，拒绝提示也列它——一张表。`sendTargets` 已删除：两张平行表一配就错配，且它列出的目标当时根本解析不出来 |
 | `adminOnlyGroups` | `gate.maySpeak()`：仅群 owner/admin 或配置里的 owner 能唤醒；与实际 store 覆盖合并 |
 | `persona` 可覆盖 | `SuperSession` 的 `persona` 选项，空则用内置十一灵 |
 | 启动恢复 | `Orchestrator.recover()` + `Dispatcher.retry()`：按票据里保存的原任务文本重新派发（worker 是 activation，活不过进程） |
 | 票据持久化 | `BoardPersistence`（`super110_ticket` / `super110_group` 两个域，写链串行，失败只告警）；没有 storage domain 时退化为内存 |
 | 待答问题注入情境 | `situationalContext()` 有「卡在等人回答」段，但 `report.questioned` **至今没有写入点**（工人没有回报工具，见陷阱 57），所以这段永远不会触发 |
-| 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/previewOutbound/currentAttachments/registerTool` |
+| 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/previewOutbound/currentAttachments` |
 | 契约测试套件 | `packages/core/src/testing/contract.ts` 导出 `describeSourceContract` / `describeToolContract`，并自证「会拒绝坏实现」 |
 | 打断 e2e 的 worker 半边 | `packages/core/tests/interrupt.spec.ts`：人插话 → turn 被 cancel、**worker 的 signal 仍未 abort**、worker 完成、结果进票据、`dispose` 次数为 0 |
 | panel 三块 + SSE | `packages/panel`：REST + 内容不变不重发的 SSE；界面只有一套（React，走 `dsh.client` 挂进 shell 侧栏），手写的那套 `page.ts` 已删——它长年停在「三栏平铺所有票」，没有二级票据页也没有删除控件，`GET /super110` 于是展示了一个更旧的产品 |

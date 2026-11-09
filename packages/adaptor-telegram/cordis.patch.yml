@@ -1,0 +1,31 @@
+# The @super110/adaptor-telegram bundle patch.
+#
+# Ships disabled and without a token: a half-configured row would poll
+# api.telegram.org forever with a rejected credential. Create a bot with
+# @BotFather, paste the token, then set disabled: false.
+#
+# There is no selfId here on purpose. OneBot asks the operator which QQ number
+# the bot is; Telegram answers that question itself, so asking for it twice would
+# be a second source of truth for the same fact.
+#
+# listenGroups / listenPrivate stay in core's config: the core decides admission
+# for every source at once, so a second platform cannot invent its own idea of
+# who may wake the bot. Write `telegram/<id>` there to keep one telegram chat
+# from sharing a number with a QQ group.
+
+- insert:
+    - id: super110-telegram
+      name: '@super110/adaptor-telegram'
+      disabled: true
+      config:
+        token: ''
+        # A private Bot API server is a deployment choice, not a rewrite.
+        apiBaseUrl: https://api.telegram.org
+        # Seconds the platform may hold a getUpdates call open. Nothing else in
+        # this adapter waits that long.
+        pollTimeoutSec: 30
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # Telegram allows roughly 20 messages a minute into one group; a burst of
+        # replies is how a bot gets its messages dropped.
+        minSendIntervalMs: 1000

@@ -33,6 +33,7 @@
     "paths": {
       "@super110/core": ["./packages/core/src"],
       "@super110/adaptor-onebot": ["./packages/adaptor-onebot/src"],
+      "@super110/adaptor-telegram": ["./packages/adaptor-telegram/src"],
       "@super110/tool-image-gen": ["./packages/tool-image-gen/src"],
       "@super110/tool-md2img": ["./packages/tool-md2img/src"],
       "@super110/panel": ["./packages/panel/src"]

@@ -31,26 +31,41 @@ describe('schema rows', () => {
     // A persona runs for a paragraph; a one-line box would hide most of it.
     expect(byPath.get('persona')?.kind).toBe('multiline')
     expect(byPath.get('stateDir')?.kind).toBe('text')
+    const secret = fieldsOf({ type: 'object', dict: { token: { type: 'string', meta: { role: 'secret' } } } })
+    expect(secret[0]?.kind).toBe('secret')
   })
 
-  it('gives every field a name and a sentence, instead of gluing one onto the other', () => {
-    // The description is the name on the page, the comment is the line under it.
-    // A field that carried its explanation inside its own label read as neither.
+  it('gives every field a name, and never glues a sentence onto it', () => {
+    // The description is the name on the page; a field that carried its
+    // explanation inside its own label read as neither a label nor a sentence.
     expect(byPath.get('stateDir')?.label).toBe('状态目录')
-    expect(byPath.get('stateDir')?.hint).toBe('留空用 DSH_HOME/super110')
+    expect(byPath.get('maxWorkers')?.label).toBe('工人数')
   })
 
-  it('says what kind of value a field takes before it is focused', () => {
-    expect(byPath.get('maxWorkers')?.type).toBe('数字')
+  it('puts the sentence where the control can carry it, and prints it only once', () => {
+    // The default fills the empty box, so the comment stays a line under the
+    // name: two things to say, two places to say them.
+    expect(byPath.get('maxWorkers')?.placeholder).toBe('3')
+    expect(byPath.get('maxWorkers')?.hint).toBe('同时干活的工人数；另外还给真人留一个位置')
+    // An empty-string default has no textual form, and these are the comments
+    // that say what empty means — those belong in the box, not under it.
+    expect(byPath.get('stateDir')?.placeholder).toBe('留空用 DSH_HOME/super110')
+    expect(byPath.get('stateDir')?.hint).toBeUndefined()
+    expect(byPath.get('allowGroups')?.placeholder).toBe('QQ 群号，一行一个；留空表示不听任何群')
+    expect(byPath.get('allowGroups')?.hint).toBeUndefined()
+  })
+
+  it('keeps the sentence under the name for controls that cannot hold one', () => {
+    // A choice list has no empty state to describe and a tick box has no box to
+    // write in, so moving these into the control would lose them outright.
+    expect(byPath.get('workerReasoningEffort')?.placeholder).toBeUndefined()
+    expect(byPath.get('workerReasoningEffort')?.hint).toBe('空表示跟随上级这一轮')
+  })
+
+  it('shows the bounds a number schema enforces, and none for the rest', () => {
     expect(byPath.get('maxWorkers')?.range).toBe('1–16')
     expect(byPath.get('watchdogIntervalMs')?.range).toBe('≥ 500')
-    expect(byPath.get('allowGroups')?.type).toBe('列表')
-    expect(byPath.get('permissionPolicy')?.type).toBe('键值')
-    expect(byPath.get('workerReasoningEffort')?.type).toBe('枚举')
-    expect(byPath.get('persona')?.type).toBe('多行')
-    expect(byPath.get('stateDir')?.type).toBe('文本')
-    const secret = fieldsOf({ type: 'object', dict: { token: { type: 'string', meta: { role: 'secret' } } } })
-    expect(secret[0]?.type).toBe('密钥')
+    expect(byPath.get('stateDir')?.range).toBeUndefined()
   })
 
   it('reads the worker effort as its four choices, with the empty literal named', () => {
@@ -65,11 +80,6 @@ describe('schema rows', () => {
     // only accepted a nested tree would draw an empty card on the real page.
     const wire: unknown = JSON.parse(JSON.stringify(Config))
     expect(fieldsOf(wire).map((row) => row.path)).toEqual(rows.map((row) => row.path))
-  })
-
-  it('offers a schema default as a placeholder so an untouched field can stay unwritten', () => {
-    expect(byPath.get('maxWorkers')?.placeholder).toBe('3')
-    expect(byPath.get('allowGroups')?.placeholder).toBeUndefined()
   })
 
   it('keeps a nested object as a block of rows addressed by their full path', () => {

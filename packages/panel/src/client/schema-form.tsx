@@ -26,6 +26,7 @@ import {
   fieldsOf,
   initialValues,
   splitIntoGroups,
+  type FieldKind,
   type FieldSpec,
   type FormValues,
   type GroupClaim,
@@ -58,21 +59,17 @@ function placeholderOf(row: FieldSpec): string | undefined {
   return row.kind === 'stringMap' ? 'key=value' : undefined
 }
 
-/** The name line: what the field is called, and what kind of value it takes. */
-function Head({ row, id }: { readonly row: FieldSpec; readonly id: string }): ReactElement {
+/** The left column: what the field is called, its bounds, and the sentence its box could not hold. */
+function Label({ row, id }: { readonly row: FieldSpec; readonly id: string }): ReactElement {
   return (
-    <div className="s110-head">
-      <label className="s110-name" htmlFor={id}>{row.label}</label>
-      <span className="s110-spacer" />
-      {row.range === undefined ? null : <span className="s110-range">{row.range}</span>}
-      {row.type === undefined ? null : <span className="s110-type">{row.type}</span>}
+    <div className="s110-label">
+      <div className="s110-head">
+        <label className="s110-name" htmlFor={id}>{row.label}</label>
+        {row.range === undefined ? null : <span className="s110-range">{row.range}</span>}
+      </div>
+      {row.hint === undefined ? null : <p className="s110-hint">{row.hint}</p>}
     </div>
   )
-}
-
-/** The line under a control, when the schema wrote one. */
-function Hint({ row }: { readonly row: FieldSpec }): ReactElement | null {
-  return row.hint === undefined ? null : <p className="s110-hint">{row.hint}</p>
 }
 
 /** The control itself, chosen by the field's kind. */
@@ -90,6 +87,17 @@ function Control({
   const text = typeof value === 'boolean' ? '' : value
   const placeholder = placeholderOf(row)
   const carrier = placeholder === undefined ? {} : { placeholder }
+  if (row.kind === 'boolean') {
+    return (
+      <input
+        id={id}
+        className="s110-check"
+        type="checkbox"
+        checked={value === true}
+        onChange={(event) => onEdit(row.path, event.currentTarget.checked)}
+      />
+    )
+  }
   if (row.kind === 'select') {
     return (
       <select
@@ -154,7 +162,10 @@ function Control({
   )
 }
 
-/** One field: its name line, its control, and the sentence under it. */
+/** Kinds whose control needs the width of the row rather than of a column. */
+const WIDE: ReadonlySet<FieldKind> = new Set<FieldKind>(['multiline', 'stringList', 'stringMap'])
+
+/** One field: what it is on the left, what holds it on the right. */
 function Field({
   row,
   value,
@@ -165,32 +176,12 @@ function Field({
   readonly onEdit: (path: string, next: string | boolean) => void
 }): ReactElement {
   const id = useId()
-  // A tick reads as its own row: the box, the name and the type on one line,
-  // because a switch with a label above it and its control below is two rows
-  // for something that has one bit of state.
-  if (row.kind === 'boolean') {
-    return (
-      <div className="s110-field">
-        <label className="s110-tick" htmlFor={id}>
-          <input
-            id={id}
-            type="checkbox"
-            checked={value === true}
-            onChange={(event) => onEdit(row.path, event.currentTarget.checked)}
-          />
-          <span className="s110-name">{row.label}</span>
-          <span className="s110-spacer" />
-          {row.type === undefined ? null : <span className="s110-type">{row.type}</span>}
-        </label>
-        <Hint row={row} />
-      </div>
-    )
-  }
   return (
-    <div className="s110-field">
-      <Head row={row} id={id} />
-      <Control row={row} id={id} value={value} onEdit={onEdit} />
-      <Hint row={row} />
+    <div className="s110-field" data-wide={WIDE.has(row.kind) ? '' : undefined}>
+      <Label row={row} id={id} />
+      <div className="s110-control">
+        <Control row={row} id={id} value={value} onEdit={onEdit} />
+      </div>
     </div>
   )
 }

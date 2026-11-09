@@ -32,7 +32,7 @@ export interface SourceFactory {
 ```
 packages/source-feishu/
 ├── package.json      # @super110/source-feishu，dsh.bundle.patch 指向自己的 patch
-├── tsconfig.json     # 照抄 source-onebot：paths: {} + references: [{path:'../core'}]
+├── tsconfig.json     # 照抄 adaptor-onebot：paths: {} + references: [{path:'../core'}]
 ├── cordis.patch.yml  # - insert: [{ id: super110-feishu, name: '@super110/source-feishu', disabled: true }]
 ├── src/index.ts      # name / inject: ['super110'] / Config / apply
 └── tests/*.spec.ts
@@ -89,7 +89,7 @@ export function apply(ctx, config) {
 
 ## 测什么
 
-参考 `packages/source-onebot/tests`：
+参考 `packages/adaptor-onebot/tests`：
 
 1. **归一化**：每种平台事件 → 期望的 `InboundEvent`，覆盖 `addressed` / `origin` 的边界；
 2. **投递**：群/私聊走对 API、参数对、非零返回码要抛而不是假装成功；

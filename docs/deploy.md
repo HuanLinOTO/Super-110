@@ -14,7 +14,7 @@
 ```sh
 export DSH_HOME=/srv/super110-dsh        # 独立 DSH_HOME，别和别的实例共用
 dsh plugin --profile prod add @super110/core
-dsh plugin --profile prod add @super110/source-onebot
+dsh plugin --profile prod add @super110/adaptor-onebot
 dsh plugin --profile prod add @super110/tool-md2img
 dsh plugin --profile prod add @super110/tool-image-gen
 dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.2-rc.1

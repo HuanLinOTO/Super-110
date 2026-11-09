@@ -10,7 +10,7 @@
  * be re-parsed as markup, and a message containing a URL-encoded comma is common
  * enough in Chinese chat that getting this wrong silently shreds text.
  *
- * @module @super110/source-onebot/cq
+ * @module @super110/adaptor-onebot/cq
  */
 
 import type { AttachmentRef } from '@super110/core'

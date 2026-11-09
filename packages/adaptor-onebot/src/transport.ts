@@ -7,7 +7,7 @@
  * implementation, reverse means it dials us — but the envelopes are identical,
  * so they are parsed here once and each transport only supplies the socket.
  *
- * @module @super110/source-onebot/transport
+ * @module @super110/adaptor-onebot/transport
  */
 
 /** The subset of the WebSocket API a OneBot transport uses. */

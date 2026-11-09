@@ -1,12 +1,12 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **551 tests passed / 2 skipped / 46 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **551 tests passed / 2 skipped / 46 spec files**，typecheck 覆盖 **8 个包**（core / adaptor-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
 | # | 验收项 | 状态 | 证据 |
 |---|---|---|---|
-| 1 | 仓库内 e2e | **达成** | `packages/source-onebot/tests/e2e-ingest.spec.ts` 8 项（真归一化 + 真闸门 + 真 Orchestrator + 仓库自带 MockOneBot） |
+| 1 | 仓库内 e2e | **达成** | `packages/adaptor-onebot/tests/e2e-ingest.spec.ts` 8 项（真归一化 + 真闸门 + 真 Orchestrator + 仓库自带 MockOneBot） |
 | 1b | 真机冒烟 | **部分** | 连接 / 解码 / 归一化 / 闸门 / 丢弃可观测性 / 派活 / 工人完工都已在真机验证。**「回话」这一步反而从来没走通**：那次真机请求（群 20002，非主人）派了 tk-8、17 秒收到工人报告，然后 `super110_reply` **一次都没发出去**——`sendTargets` 与 `listenGroups` 错配，而目标解析又不认白名单里的会话（陷阱 57）。已修，待真人再 @ 一次确认消息真的到了 |
 | 2 | 真实 LLM 端到端一次 | **达成** | `packages/core/tests/real-llm.spec.ts`：带 key 实跑 **2 passed**（788 ms / 827 ms），覆盖「出文字 + usage 真实」与「能被诱导调用 super110_dispatch 并给出 goal」；无 key 时 2 skipped |
 | 3 | WebUI 面板 | **达成** | 独立包 `@super110/panel`：REST + SSE + 看板 + 设置页。看板只放一张票（状态胶囊 / 来源 / 目标 / 报告原文，整卡可点），点进去是单列全宽的票据列表，右栏群策略，底部并排模型配置与出站预览，三个计数在标题行上；真机 `GET /super110` → 200，看板与悬停态见 `.dsh-dev/shot-board-top.png` / `shot-board-hover.png`。出站预览去掉「进度/结论」下拉，固定按结论模板检查——那是没人用的旋钮 |

@@ -6,7 +6,7 @@
  * a `raw_message` is. That boundary is the whole reason a second platform is a
  * new package rather than a refactor.
  *
- * @module @super110/source-onebot/normalize
+ * @module @super110/adaptor-onebot/normalize
  */
 
 import type { HistoryEntry, InboundEvent, ThreadRef } from '@super110/core'

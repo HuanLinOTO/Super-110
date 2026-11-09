@@ -1,5 +1,5 @@
 {
-  "name": "@super110/source-onebot",
+  "name": "@super110/adaptor-onebot",
   "version": "0.1.0",
   "description": "OneBot v11 source for Super-110: normalizes QQ events into triggers and delivers replies, with a mock server for tests",
   "license": "MIT",

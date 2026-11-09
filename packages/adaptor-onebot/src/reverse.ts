@@ -11,7 +11,7 @@
  * socket is upgraded. Anything else is refused with a status and destroyed, so an
  * unauthenticated peer never reaches the event pipeline.
  *
- * @module @super110/source-onebot/reverse
+ * @module @super110/adaptor-onebot/reverse
  */
 
 import { createHash } from 'node:crypto'

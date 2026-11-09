@@ -10,7 +10,7 @@
  * implementation dials us — is a deployment detail it hands to
  * {@link OneBotTransport}.
  *
- * @module @super110/source-onebot/source
+ * @module @super110/adaptor-onebot/source
  */
 
 import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, SourceStatus, ThreadRef } from '@super110/core'

@@ -19,7 +19,7 @@
     # deployment fills in endpoint, token and selfId — an enabled row with an
     # empty endpoint would sit in a reconnect loop.
     - id: super110-onebot
-      name: '@super110/source-onebot'
+      name: '@super110/adaptor-onebot'
       disabled: true
 
     # Browser half: the IM-specific panel (tickets / group policy / outbound

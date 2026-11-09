@@ -8,7 +8,7 @@
  * Everything protocol-shaped lives in {@link ActionChannel}; this module only
  * owns the dialling and the redial loop.
  *
- * @module @super110/source-onebot/client
+ * @module @super110/adaptor-onebot/client
  */
 
 import { ActionChannel, nodeSocketFactory } from './transport.ts'

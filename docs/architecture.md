@@ -26,7 +26,7 @@
 
 ```
 平台事件
-  ↓ source-onebot（归一化：CQ 码 → 文本 + 附件 + addressed + origin）
+  ↓ adaptor-onebot（归一化：CQ 码 → 文本 + 附件 + addressed + origin）
   ↓ Orchestrator.ingest
       ├─ origin === 'bot'                  → 丢（防自激）
       ├─ 已见过的 trigger id                → 丢（重连重放）

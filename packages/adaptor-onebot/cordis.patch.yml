@@ -1,4 +1,4 @@
-# The @super110/source-onebot bundle patch.
+# The @super110/adaptor-onebot bundle patch.
 #
 # Ships disabled: an enabled row with an empty endpoint would sit in a reconnect
 # loop against nothing. Fill in endpoint / token / selfId from your OneBot
@@ -10,7 +10,7 @@
 
 - insert:
     - id: super110-onebot
-      name: '@super110/source-onebot'
+      name: '@super110/adaptor-onebot'
       disabled: true
       config:
         # forward: we dial endpoint. reverse: the implementation dials the

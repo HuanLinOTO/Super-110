@@ -7,7 +7,7 @@
  * source — connect, group lookup, inbound events, outbound actions — with no port,
  * no dependency and no flakiness from a real socket.
  *
- * @module @super110/source-onebot/testing/mock-onebot
+ * @module @super110/adaptor-onebot/testing/mock-onebot
  */
 
 import type { SocketFactory } from '../client.ts'

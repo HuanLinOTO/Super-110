@@ -105,7 +105,10 @@ describe('Dispatcher dispatch', () => {
     const task = h.spawner.jobs[0]?.task ?? ''
     expect(task).toContain('sharepoint(20001)')
     expect(task).toContain('某甲(10001)')
-    expect(task).toContain('无法直接与用户对话')
+    // The delivery contract is not here: it is identical for every dispatch,
+    // and a fresh activation cannot reuse prompt cache for anything in this
+    // message. It lives in the worker's system prompt instead.
+    expect(task).not.toContain('无法直接与用户对话')
   })
 
   it('queues a ticket when no slot is free, and starts it when one frees', async () => {

@@ -81,15 +81,18 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
 /**
  * Build the self-contained task text a worker receives.
  *
- * A worker shares no history with the Super session, so anything it needs must
- * be in here: what to achieve, where the conversation is, who spoke, and what
- * shape the report should take.
+ * A worker shares no history with the Super session, so everything only this
+ * ticket knows has to be here: what to achieve, where the conversation is, who
+ * spoke.
  *
- * How *much* work to do is deliberately not here. That is a property of the
- * worker, so it lives in the worker's system prompt (@super110/worker-prompt);
- * a rule repeated in every task text reads as a request for this ticket, and
- * the previous wording ("自包含、结构清晰、给出关键数据与来源依据") was read
- * exactly that way — as an invitation to write more.
+ * Nothing that is the same for every ticket is, and the reason is mechanical
+ * rather than stylistic: an activation is a fresh session, so a task message
+ * can never reuse prompt cache. How much work to do and what shape the report
+ * takes are properties of the worker — they live in its system prompt
+ * (@super110/worker-prompt), where the identical text is a cache hit instead of
+ * a repeated prefill. The earlier wording was worse than wasteful: a per-ticket
+ * copy of the delivery contract read as a request for *this* ticket, which is
+ * how one `echo` came back as an essay.
  *
  * @param ticket - the ticket being dispatched.
  * @param trigger - the message that started it, if it started one.
@@ -106,10 +109,5 @@ export function buildWorkerTask(ticket: Ticket, trigger?: { text: string; sender
     '【上下文】',
     `会话：${places === '' ? '（未提供）' : places}`,
     ...(trigger === undefined ? [] : [`发起人：${trigger.sender}`, `原话：${trigger.text}`]),
-    '',
-    '【交付要求】',
-    '- 你与其他代理不共享对话历史，所需信息以本条消息为准；信息不足时按合理假设推进，不要反问。',
-    '- 做完给结论：不要过程、不要客套，也不要编造没做过的事——读者是另一个 AI 代理，它会决定怎么转述给人。',
-    '- 你无法直接与用户对话；需要人做决定时，在报告里明确写出要人做什么。',
   ].join('\n')
 }

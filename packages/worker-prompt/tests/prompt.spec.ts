@@ -57,6 +57,15 @@ describe('worker prompt', () => {
     expect(WORK_RULES).toContain('报告只写结论')
   })
 
+  // These two used to be appended to every task message instead. They are the
+  // same for every dispatch, and a fresh activation has no prompt cache to
+  // reuse, so per-ticket copies paid the prefill again on every dispatch.
+  it('carries the delivery contract, so no task message has to', () => {
+    expect(WORK_RULES).toContain('不要反问')
+    expect(WORK_RULES).toContain('要人做决定就写清要人做什么')
+    expect(WORK_RULES).toContain('读者是另一个 AI 代理')
+  })
+
   it('stays short enough not to become the thing it forbids', () => {
     // A discipline that grew into a policy document makes its own point moot,
     // so the length is a real assertion and not a style note.

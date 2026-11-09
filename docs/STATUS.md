@@ -159,7 +159,17 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 36. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
 37. **会话被归档 = 机器人静默哑掉**：DSH 的 `archived-session-gate` 在 `agent/pre-step` 直接 reject，turn 立刻以 `blocked` 结束——**不发请求、不打日志、不报错**。人从 WebUI 归档任意会话都算合法操作，归档到 resident 会话就成了「连着、在线、一个字都不回」。证据在 session 记录里：消息进来 → `turn/start` → 50 ms 后 `turn/end {kind:"blocked"}`，一个 step 都没有；`.dsh-dev/storages/workspace.json` 的 `archivedSessionIds` 里有 `super110-super`。修法：`SuperSession.ensure()` 每次唤醒前查归档集，命中就 `workspaceRegistry.unarchiveSession()` + warn 一行。**这条坑值半小时**：OneBot 明明 ESTABLISHED、3001 明明通、token 明明对。
 38. **storage domain 的 `global` schema 不接受 null**：`defineDomain` 直接拒——`null is the medium's "never written" sentinel, so a stored null could not round-trip`。所以「有没有配置过」不能靠 nullable 表达，必须显式建模成一个字段（`super110_listen` 的 `configured`）。否则「没人配过」和「配成空列表」会塌成同一种状态，前者会让部署种子失效、后者才是真的全部静音。
-39. **原生 HMR 对「link 进 profile 的仓库包」不替换模块——改完代码要 `build` + 重启**。这一段之前被写成「HMR 正常工作」，实测推翻了，三件事要分开看：
+39. **原生 HMR 能用，但要三件事同时到位**（前两版结论都错了，这次是实测到的）：改完 `pnpm run build` 之后插件**原地热替换**，进程不重启（pid 不变、`dsh web:` 的 token 不变），插件自己再 apply 一次。缺任何一条就**静默无反应**（没有报错、没有日志）：
+    (a) **`--expose-internals`**：`@deepseek-ai/dsh-hmr` 构造函数里 `if (!this.ctx.loader.internal) throw`。缺这个 flag 服务根本没构造出来，而 profile 里那一行**照旧存在**（`configEditor` 列的是配置，不看 fiber 状态）。`scripts/dev-run.mjs` 已带上。
+    (b) **`root` 要写真实目录**：它是 chokidar 5 的路径参数，**不支持 glob**，`packages/*/lib` 是字面路径，一个都不匹配、也不报错。
+    (c) **`ignored` 里的默认 `**/.*` 会把 profile 之外的模块全吃掉**（这条是真凶，藏得最深）：DSH 的实现是 `ignored: path => picomatch(ignored)(relative(baseDir, path))`，而 `baseDir` 是 **profile 目录**。link 进 profile 的仓库包算出来的相对路径是 `../../../packages/core/lib/index.js`，第一段 `..` 以点开头，正好命中 `**/.*` —— chokidar 认为那是隐藏目录，文件变了它一声不响。覆盖成 `ignored: ['**/node_modules', 'cache', 'data']` 之后立刻生效。
+    ```yaml
+    - id: hmr
+      config:
+        root: [ 'D:/Projects/Super-110/packages' ]
+        ignored: [ '**/node_modules', 'cache', 'data' ]
+    ```
+    另有两个操作面的坑：**这两行只在进程启动时读**，改完要重启一次；**别在线改 `- id: hmr` 这一行**（改它会重载 HMR 自身，`appReady.onReady` 不再回调，`applicationReady` 永久 pending，此后所有变更被静默丢弃）。`applicationReady` 还要等 Web 应用就绪——只用 curl 打 API 不算，得真的打开页面。判定「是不是热替换」只看两样：pid 不变 + `dsh web:` 从头到尾只有一条。
     (a) **HMR 服务需要 Node 的 `--expose-internals`**：`@deepseek-ai/dsh-hmr` 构造函数里 `if (!this.ctx.loader.internal) throw`。缺这个 flag 服务根本没构造出来，而 profile 里那一行**照旧存在**（`configEditor` 列的是一行配置，不看 fiber 状态），于是一切看起来正常、实际上没有任何东西在监听。`scripts/dev-run.mjs` 现在显式带上这个 flag。
     (b) **`root` 是 chokidar 5 的路径，不支持 glob**：`packages/*/lib` 被当成字面路径，一个都不匹配、不报错，watcher 永远不就绪。要写真实目录（`D:/Projects/Super-110/packages`）。
     (c) 即便 `root` 指向真实目录、且 `hmr.applicationReady` 实测已为 `true`，`tsc -b` 之后插件**仍然不会重新 apply**：文件变更被归到 `hmr/change` 事件（`packages/boot/hmr/src/index.ts:465`），而真正的模块替换只对 `profileRoots(profile.dir)` 之内的模块做。打进 profile `node_modules` 的仓库包不在那个集合里。诊断证据：`ctx.get('hmr')` 存在、`applicationReady === true`、pid 与 `dsh web:` token 全程不变、探针日志不出现、`hmr/change` 也没打到插件。

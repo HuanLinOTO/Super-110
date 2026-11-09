@@ -127,15 +127,20 @@ node scripts/dev-run.mjs --foreground     # 前台
 
 `refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY` / `SUPER110_IMAGE_API_KEY`），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
 
-**改完代码要 `pnpm run build` + 重启。** 原生 HMR 指望不上：`packages/*/lib` 的变化到不了模块替换那一步，插件会继续跑旧代码（`docs/STATUS.md` #39 有完整证据链）。原因之一是 `@deepseek-ai/dsh-hmr` 需要 node 的 `--expose-internals`，没有它服务的构造函数直接抛错、而 profile 里那行照旧存在——所以你看到的是「什么都没在监听」的静默。`scripts/dev-run.mjs` 已经带上了这个 flag。
+**改完代码只跑 `pnpm run build`，不用重启。** 原生 HMR 会原地换掉插件（pid 不变、`dsh web:` 的 token 不变）。三样要同时到位，缺一条都是静默失效：
 
-要是哪天想让 HMR 真的工作，它是这样配的（`root` 是 chokidar 5 的路径，**不支持 glob**，写真实目录；只在进程启动时读，改完要重启一次）：
+1. `scripts/dev-run.mjs` 带 `--expose-internals`（已带）——没有它 `@deepseek-ai/dsh-hmr` 的构造函数直接抛错，而 profile 里那行**照旧存在**。
+2. `root` 写**真实目录**（chokidar 5 不支持 glob）。
+3. 覆盖 `ignored`，去掉默认的 `**/.*` —— DSH 拿「相对 profile 目录」的路径去匹配它，profile 之外的模块算出来是 `../../../packages/…`，`..` 以点开头就被当成隐藏路径吃掉了。
 
 ```yaml
 - id: hmr
   config:
     root: ['/abs/path/to/repo/packages']
+    ignored: ['**/node_modules', 'cache', 'data']
 ```
+
+这两行只在**进程启动时**读，改完重启一次；别在线编辑 `- id: hmr` 本身（会重载 HMR 自身，之后 `applicationReady` 永久 pending，一切变更静默丢弃）。判定热替换只看两样：pid 不变 + `dsh web:` 从头到尾只有一条。
 
 生产则直接：
 

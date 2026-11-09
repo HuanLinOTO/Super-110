@@ -49,24 +49,35 @@ pnpm dev            # 构建后在前台起实例，Ctrl-C 停
 2. **固定 `DSH_HOME=.dsh-dev`**，绝不碰操作员自己的 `~/.dsh`。
 3. **密钥从 profile 的凭据文件读**（`.dsh-dev/.credentials.yaml` 的 `refs:`），转成环境变量再启动。密钥不进 shell 历史，也不进仓库。
 
-### 改完代码怎么办：`pnpm run build` + 重启
+### 改完代码怎么办：`pnpm run build`
 
-**要重启。** 我原以为 `pnpm run build` 之后 dsh 的原生 HMR 会把插件原地换掉（进程不重启、token 不变），实测不成立：`packages/*/lib` 的变更到不了替换那一步，插件继续跑旧代码。三个原因叠在一起，都写在 `docs/STATUS.md` #39 里，结论只有一句——**link 进 profile 的仓库包不在 HMR 的替换集合里**。
+**不用重启。** dsh 的原生 HMR 会原地换掉插件（pid 不变、token 不变、插件自己再 apply 一次）。前提是 profile 里这三样同时到位，dev profile 已经写好：
 
-所以 dev 循环是：
+```yaml
+- id: hmr
+  config:
+    root: [ 'D:/Projects/Super-110/packages' ]
+    # 默认 ignored 里有 '**/.*'，而 DSH 拿「相对 profile 目录」的路径去匹配：
+    # profile 之外的模块转出来是 '../../../packages/...'，'..' 以点开头，
+    # 正好被当成隐藏路径忽略——文件变了，watcher 一声不响。
+    ignored: [ '**/node_modules', 'cache', 'data' ]
+```
+
+所以改代码的循环就是一句 `pnpm run build`。这三条缺一条都是**静默失效**，没有报错也没有日志，细节和判定方法在 `docs/STATUS.md` #39。
+
+第一次起实例、或改了 `root`/`ignored`/`dev-run.mjs` 这类只在进程启动时读的东西，才需要重启：
 
 ```powershell
 # 停
 Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }
-# 重建，再起（后台；日志写在 .dsh-dev/）
-pnpm run build
-Start-Process node -ArgumentList 'scripts/dev-run.mjs','--no-build' -WindowStyle Hidden `
+# 起（后台；日志写在 .dsh-dev/）
+Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WindowStyle Hidden `
   -RedirectStandardOutput '.dsh-dev/dev.out.log' -RedirectStandardError '.dsh-dev/dev.err.log'
 ```
 
 `pnpm dev` 故意是前台阻塞的（和 `vite` / `next dev` 一致）；要后台跑就用上面那条 `Start-Process`。试过自带 detach 的 `dev:bg`：Windows 上 pnpm 会一直等那个脱离的子进程，命令永不返回 —— 后台化是 shell 的职责。
 
-顺带修掉的一个真 bug：`dev-run.mjs` 现在给 node 加 `--expose-internals`。没有它 `@deepseek-ai/dsh-hmr` 的构造函数直接抛错（`if (!this.ctx.loader.internal) throw`），而 profile 里那一行**照旧显示为存在** —— 服务没有、行还在，看起来一切正常，实际上什么都没在监听。
+`dev-run.mjs` 给 node 加了 `--expose-internals`：没有它 `@deepseek-ai/dsh-hmr` 的构造函数直接抛错（`if (!this.ctx.loader.internal) throw`），而 profile 里那一行**照旧显示为存在** —— 服务没有、行还在，看起来一切正常，实际上什么都没在监听。
 
 日志里的 `dsh web: http://127.0.0.1:3100/?token=…` 就是 GUI 地址，**每次重启 token 都会变**。停止：`Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`。
 

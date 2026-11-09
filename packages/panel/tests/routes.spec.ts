@@ -9,14 +9,16 @@ function panelOf(service: FakeService): Panel {
 }
 
 describe('route table', () => {
-  it('serves the page at the prefix and nothing but JSON elsewhere', async () => {
+  it('points the bare prefix at the sidebar instead of drawing a second panel', async () => {
     const panel = panelOf(new FakeService())
     const { response } = await call((req, res) => panel.handler(req, res), { url: BASE })
     expect(response.status).toBe(200)
     expect(response.headers['Content-Type']).toContain('text/html')
-    expect(response.body).toContain('票据')
-    expect(response.body).toContain('群策略')
-    expect(response.body).toContain('出站预览')
+    // A second rendition of the panel lived here and drifted: it never grew the
+    // single-ticket board, the ticket list or the delete control, so anyone who
+    // opened this URL saw an older product than the sidebar did.
+    expect(response.body).toContain('十一灵在侧栏')
+    expect(response.body).not.toContain('/api/')
   })
 
   it('answers 404 for a path it does not own, without leaking the page', async () => {

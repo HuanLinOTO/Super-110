@@ -18,7 +18,6 @@ import type {
   PanelResponse,
   PanelService,
 } from './contract.ts'
-import { pageHtml } from './page.ts'
 import {
   buildSections,
   createSectionRegistry,
@@ -37,6 +36,24 @@ const MAX_BODY_BYTES = 64 * 1024
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
 const HTML_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }
+
+/**
+ * What this route still owns: telling a person where the panel is.
+ *
+ * There used to be a second, hand-written UI here — no framework, inline CSS,
+ * its own DOM code. It drifted the moment the real one changed: the board grew
+ * a single-ticket layout and a second-level list that never reached it, so
+ * `GET /super110` showed an older product than the sidebar did, with no delete
+ * control and no counts. Two renditions of one panel is one too many, and the
+ * hand-written one is the copy nobody was looking at.
+ */
+const LANDING = [
+  '<!doctype html>',
+  '<html lang="zh"><head><meta charset="utf-8"><title>Super-110</title>',
+  '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText;',
+  'font:14px/1.7 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif}p{margin:0;opacity:.65}</style></head>',
+  '<body><p>十一灵在侧栏的「十一灵」里。</p></body></html>',
+].join('')
 const SSE_HEADERS = {
   'Content-Type': 'text/event-stream; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -305,7 +322,7 @@ export function createPanel(options: PanelOptions): Panel {
         }
         replied = true
         res.writeHead(200, HTML_HEADERS)
-        res.end(pageHtml(base))
+        res.end(LANDING)
         return
       }
 

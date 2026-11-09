@@ -5,7 +5,6 @@ import { createPanel, normalizeBase } from './routes.ts'
 import { createSectionRegistry } from './settings.ts'
 
 export * from './contract.ts'
-export * from './page.ts'
 export * from './routes.ts'
 export * from './settings.ts'
 export * from './validate.ts'

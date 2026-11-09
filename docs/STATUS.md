@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **554 tests passed / 2 skipped / 47 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **551 tests passed / 2 skipped / 46 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -62,7 +62,7 @@ PASS: send_group_msg → {"message_id":1000000001}
 | 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/previewOutbound/currentAttachments/registerTool` |
 | 契约测试套件 | `packages/core/src/testing/contract.ts` 导出 `describeSourceContract` / `describeToolContract`，并自证「会拒绝坏实现」 |
 | 打断 e2e 的 worker 半边 | `packages/core/tests/interrupt.spec.ts`：人插话 → turn 被 cancel、**worker 的 signal 仍未 abort**、worker 完成、结果进票据、`dispose` 次数为 0 |
-| panel 三块 + SSE | `packages/panel`（39 tests）：7 条路由 + 内容不变不重发的 SSE + 单页 HTML（无框架无 CDN） |
+| panel 三块 + SSE | `packages/panel`：REST + 内容不变不重发的 SSE；界面只有一套（React，走 `dsh.client` 挂进 shell 侧栏），手写的那套 `page.ts` 已删——它长年停在「三栏平铺所有票」，没有二级票据页也没有删除控件，`GET /super110` 于是展示了一个更旧的产品 |
 | 两个预设都是 PTC | `super110-router` 与 `super110-worker` 都挂 `dsh-tool-executor-ptc`；真机 GUI 会话头部显示 `Super-110 Router`，Super 在 PTC 下调 `super110_status` 拿到了真实票据；worker 在 PTC 下用 pwsh 查到 Node v26.8.1 |
 | client 半包 `sidebar.panellist` | `src/client/` → tsdown 打包成 `lib/client.js`（9.4 kB，CJS + `window.__ModuleLoader__` 封装）；真机 GUI 里侧边栏出现「十一灵」入口，点开是票据页（见下「真机证据」第 7 行） |
 | md2img 内联 marked / katex / mermaid | 生成 HTML 时就渲染公式；mermaid 按需内联 5.4 MB bundle，8 s 超时**降级成代码块**而不是整卡失败；真浏览器实测**零网络请求** |
@@ -194,5 +194,6 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 53. **干活纪律进系统提示词，不进任务文本**：工人的任务文本（`buildWorkerTask`）里原本写着「结论先行，给出关键数据与来源依据，自包含、结构清晰」，而实测的产出是：一句 `echo hello-super110` 换来一篇带粗体和代码块的报告，一次 `node --version` 换来三项元信息（工作目录、沙箱模式、有没有 escalation）。这不是工人坏，而是**整条链上只有人说「要做这些」，没人说「别多做」**——任务文本讲的是这一单要什么，工人于是把「全面」当成默认美德。修法分两半：(a) 纪律写进系统提示词（`@super110/worker-prompt`，order 850，在 `PTC_ONLY` 之后、工具手册之前）——它是工人的属性而不是某一单的属性，而且系统提示词每条消息都在，任务文本只出现在第一条；(b) 删掉任务文本里那句催长的措辞，两份要求方向相反时，工人只会听更长的那个。后来发现同一个道理对**成本**也成立：3 条【交付要求】本来贴在每张票的任务文本末尾，而每次派单都是全新会话，任务消息里的固定句子命中不了 prompt 缓存，每次都得重新 prefill、还把首 token 往后推。纪律和交付格式都是**工人的属性**，不是这一单的属性——判断标准很简单：这句话对两张不同的票是否逐字相同，相同就属于系统提示词。
 54. **预设里的行只从 profile 的 node_modules 解析**：`@super110/worker-prompt` 加进 core 的 bundle patch、加进 `@super110/bundle` 的 dependencies、`pnpm install` 与 `tsc -b` 全绿——然后它的 `apply` 一次都没跑，**而且没有任何日志**。preset 的 mount 在 profile 的解析根上 import 每一行，包不在 profile 的 `dependencies` 里就 import 失败 → `mountPreset` throw → 整个 `super110-worker` 变 broken（之后每一次派单一起失败），而 `logger.warn` 不进 stdout。判定用一个便宜的三态探针（这次实测踩的是下面第二种）：在包的**模块顶层**和 `apply` 里各放一行 `console.log`——只有顶层打印 = import 到了但 inject 没满足（pending）；两行都不打印 = 包根本没加载（缺依赖）；两行都打印 = 真的激活了。修法是把包 `link:` 进 profile 的 `dependencies`，**不要**加进 `dsh.profile.bundles`（那会让它成为全局世界的一份，Super 和操作员自己的会话也会读到「只做被要求的那一件」）。与第 33 条同源：bundles 决定谁是全局世界，dependencies 决定包在不在 node_modules——预设里用的包两处都不进 bundles，但必须在 dependencies。
 55. **看板上「已结束」是真话但没有用**：stage 只说明票停了，不说明它停得好不好——七张结束的票肩并肩写着「已结束」，人还是得逐张读报告才知道哪张成了。状态胶囊在结束之后改用最后一次报告的 kind（`ready`/`failed`/`dropped` → 就绪/失败/放弃），只有进行中才说阶段。同一条经验的另外两面：**一票一卡**（挤在同一列表里，目标、来源、结果抢一行，结果永远输），**操作按钮 hover 才出现**（每张票养两个按钮，比它上面那行结论更响）——但键盘 `:focus-within` 和 `@media (hover: none)` 都要能把按钮拿回来，只认鼠标的隐藏交互等于删功能。
+58. **一套面板只能有一个渲染**：`packages/panel` 曾同时有 `page.ts`（手写 HTML + 内联 CSS + 原生 DOM）和 `client/PanelPage.tsx`（React，走 `dsh.client` 挂进 shell）。两边都活着：侧栏点开是 React 的，直接开 `GET /super110` 是手写的。改一边另一边的界面就旧一版，到最后一屏 16 张票铺开、没有计数、没有删除按钮，却还是「能用」的样子——比坏掉更难发现。删掉手写那套，`/super110` 只留一句话指向侧栏。判据：如果两个东西都能渲染同一份数据，其中一个迟早不再是你以为的那个。
 56. **看板放不下「所有东西」**：一票一卡解决了「结果被挤没」，但七张票一屏放不完，看板于是又变成一张长列表——而看板要回答的只是「现在有没有要我处理的事」。所以看板只留**一张**票：等人 → 正在 → 最近结束，列表本身就是这个顺序，因此「第一张」就是全部规则。整卡可点进二级列表；列表是单列全宽、不带右栏，报告挤在 300px 的上下文列里就不叫报告了。入口提示只有 `7 ›` 两个字符——数字说明还有几条，箭头说明能点——但它随 hover 变亮：一张会动的卡不等于一张看得出来能点的卡。
 57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `allowGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `20002` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:20001` 和 `private:10001` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `allowGroups` / `allowPrivate`，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。

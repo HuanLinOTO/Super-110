@@ -41,7 +41,7 @@ import { TicketBoard } from './dispatch/tickets.ts'
 import { cancelTool, dispatchTool, retryTool, statusTool } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
-import { historyTool } from './tools/history.ts'
+import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import type { Ticket } from './domain/model.ts'
@@ -254,6 +254,11 @@ export class Orchestrator {
           resolveThread: (hint) => this.findThread(hint),
           defaultCount: 20,
           maxCount: 50,
+        }))
+        agentCtx.tools.register(forwardTool({
+          read: (thread, forwardId) => this.readForward(thread, forwardId),
+          currentThread: () => this.lastThread,
+          resolveThread: (hint) => this.findThread(hint),
         }))
         for (const install of this.externalTools) install(agentCtx)
       },
@@ -643,6 +648,24 @@ export class Orchestrator {
       return await source.history(thread, count)
     } catch (error: unknown) {
       this.hostLog('warn', 'history read failed on ' + thread.source + '/' + thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      return 'unreadable'
+    }
+  }
+
+  /**
+   * Expand one merged-forward chat record through the source that owns it.
+   *
+   * @param thread - the conversation the record was posted in.
+   * @param forwardId - id carried by the forward element.
+   * @returns the contained messages, or `'unreadable'`.
+   */
+  private async readForward(thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[] | 'unreadable'> {
+    const source = this.sources.get(thread.source, thread.instance)
+    if (source?.forward === undefined) return 'unreadable'
+    try {
+      return await source.forward(thread, forwardId)
+    } catch (error: unknown) {
+      this.hostLog('warn', 'forward read failed on ' + thread.source + '/' + thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
       return 'unreadable'
     }
   }

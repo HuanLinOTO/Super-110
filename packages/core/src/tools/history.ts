@@ -34,6 +34,13 @@ function lineOf(entry: HistoryEntry): string {
   return `${entry.sender.name}(${entry.sender.id}): ${entry.text.replace(/\s+/g, ' ').trim()}`
 }
 
+export interface ForwardToolOptions {
+  /** Expand one chat record, or `'unreadable'` when the source cannot. */
+  readonly read: (thread: ThreadRef, forwardId: string) => Promise<readonly HistoryEntry[] | 'unreadable'>
+  readonly currentThread: () => ThreadRef | undefined
+  readonly resolveThread: (hint: string) => ThreadRef | undefined
+}
+
 export function historyTool(options: HistoryToolOptions) {
   return defineTool({
     name: 'super110_history',
@@ -70,6 +77,49 @@ export function historyTool(options: HistoryToolOptions) {
         count: recent.length,
         lines: recent.map(lineOf),
       }
+    },
+  })
+}
+
+/**
+ * `super110_forward` — open a merged-forward chat record.
+ *
+ * A forward arrives as one opaque element, so the message itself says nothing
+ * but "[合并转发 id=…]". Someone pasting a whole conversation into the group
+ * is a common way to say "read this", and until it can be opened the bot is
+ * looking at a closed envelope.
+ *
+ * @param options - the read side and where a read goes by default.
+ * @returns the tool definition.
+ */
+export function forwardTool(options: ForwardToolOptions) {
+  return defineTool({
+    name: 'super110_forward',
+    description:
+      '展开一条合并转发的聊天记录。消息里出现 [合并转发 id=…] 时，用那个 id 把里面的内容读出来。只读，不发送。',
+    parameters: {
+      id: { type: 'string', required: true, description: '合并转发的 id，取自 [合并转发 id=…] 占位符。' },
+      to: { type: 'string', description: '可选。哪个会话，省略表示最近说话的地方。' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const forwardId = String(args.id ?? '').trim()
+      if (forwardId === '') return { ok: false, reason: 'empty-id', message: 'id 不能为空。' }
+      const thread = args.to === undefined ? options.currentThread() : options.resolveThread(args.to)
+      if (thread === undefined) {
+        return { ok: false, reason: 'no-thread', message: '找不到这个会话，没法展开。' }
+      }
+      const rows = await options.read(thread, forwardId)
+      if (rows === 'unreadable') {
+        return { ok: false, reason: 'unreadable', message: '这个平台不给我展开合并转发。' }
+      }
+      if (rows.length === 0) {
+        return { ok: false, reason: 'empty', message: '这条合并转发里没有内容，或者已经取不到了。' }
+      }
+      return { ok: true, count: rows.length, lines: rows.map(lineOf) }
     },
   })
 }

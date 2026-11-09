@@ -26,6 +26,7 @@ import {
   PERSONA,
   PERSONA_SECTION,
   SEND_RULES,
+  SENSITIVE_RULE,
   renderOwnerRule,
 } from '../prompt/persona.ts'
 
@@ -36,7 +37,7 @@ export const SUPER_SESSION_ID = 'super110-super'
 export const SUPER_SESSION_TITLE = '十一灵'
 
 /** Section orders are absolute and spaced, so a later section can slot between. */
-const ORDER = { send: 1, identity: 2, owner: 3 } as const
+const ORDER = { sensitive: 1, send: 2, identity: 3, owner: 4 } as const
 
 export interface SuperSessionOptions {
   readonly ctx: Context
@@ -202,6 +203,7 @@ export class SuperSession {
       order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
       text: override === '' ? PERSONA : override,
     })
+    prompt.section({ name: 'super110:sensitive', order: ORDER.sensitive, text: SENSITIVE_RULE })
     prompt.section({ name: 'super110:send-rules', order: ORDER.send, text: SEND_RULES })
     prompt.section({ name: 'super110:identity', order: ORDER.identity, text: IDENTITY_RULE })
     const owner = renderOwnerRule(this.options.owners)

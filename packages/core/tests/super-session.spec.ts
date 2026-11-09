@@ -195,16 +195,17 @@ describe('SuperSession', () => {
     expect(h.titles[0]?.title).toBe(SUPER_SESSION_TITLE)
   })
 
-  it('installs the four prompt sections in order, and the owner section only when configured', async () => {
+  it('installs the five prompt sections in order, and the owner section only when configured', async () => {
     const withOwner = harness()
     await session(withOwner, ['3509949348']).ensure()
     expect(withOwner.sections.map((s) => s.name)).toEqual([
       'deployment:persona-prefix',
+      'super110:sensitive',
       'super110:send-rules',
       'super110:identity',
       'super110:owner',
     ])
-    expect(withOwner.sections[3]?.text).toContain('3509949348')
+    expect(withOwner.sections[4]?.text).toContain('3509949348')
     // Orders are strictly increasing so the registry cannot interleave them.
     const orders = withOwner.sections.map((s) => s.order)
     expect([...orders].sort((a, b) => a - b)).toEqual(orders)
@@ -213,6 +214,7 @@ describe('SuperSession', () => {
     await session(withoutOwner, []).ensure()
     expect(withoutOwner.sections.map((s) => s.name)).toEqual([
       'deployment:persona-prefix',
+      'super110:sensitive',
       'super110:send-rules',
       'super110:identity',
     ])

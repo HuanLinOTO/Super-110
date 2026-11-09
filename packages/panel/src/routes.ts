@@ -461,6 +461,26 @@ export function createPanel(options: PanelOptions): Panel {
         return
       }
 
+      // Destructive: the conversation the bot was in is gone from its point of
+      // view. Origin-checked like every other write, and one confirmation away
+      // on the page rather than one click.
+      if (rest === '/api/session/reset') {
+        if (method !== 'POST') {
+          methodNotAllowed('POST')
+          return
+        }
+        if (!originAllowed(req)) {
+          fail(403, 'cross-origin write refused')
+          return
+        }
+        if (service.resetSession === undefined) {
+          fail(503, 'this deployment cannot reset the conversation')
+          return
+        }
+        send(200, await service.resetSession())
+        return
+      }
+
       if (rest === '/api/events') {
         if (method !== 'GET') {
           methodNotAllowed('GET')

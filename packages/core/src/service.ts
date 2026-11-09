@@ -671,6 +671,26 @@ export class Orchestrator {
   }
 
   /**
+   * Forget the conversation and open a fresh one.
+   *
+   * The session is the conversation, so this retires it rather than emptying
+   * it. Everything keyed to that conversation goes with it: who is waiting for
+   * an answer, and the attachments they mentioned. Answering from a context
+   * that no longer exists is worse than not answering.
+   *
+   * @returns the id of the session that replaced it.
+   */
+  async resetSession(): Promise<{ sessionId: string }> {
+    this.awaitingReply.clear()
+    this.lastAttachments = []
+    this.lastThread = undefined
+    const sessionId = await this.superSession.reset()
+    await this.superSession.ensure()
+    this.hostLog('info', 'conversation reset; new session ' + sessionId)
+    return { sessionId }
+  }
+
+  /**
    * What the system is doing right now, rendered into the prompt each request.
    *
    * Deliberately terse: a report line, a stage, and one instruction. A summary
@@ -1020,6 +1040,11 @@ export class Super110 extends Service {
   /** The wake policy this deployment is running with. */
   groupPolicy(): GroupPolicyView {
     return this.core.groupPolicy()
+  }
+
+  /** Forget the conversation and open a fresh one. */
+  resetSession(): Promise<{ sessionId: string }> {
+    return this.core.resetSession()
   }
 
   /** Judge a reply without sending it. */

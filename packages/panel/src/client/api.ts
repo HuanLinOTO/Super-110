@@ -86,6 +86,12 @@ export interface PreviewView {
   readonly message: string
 }
 
+/** Result of forgetting the conversation. */
+export interface ResetView {
+  /** Id of the session that replaced it. */
+  readonly sessionId: string
+}
+
 /** Outcome of a settings write, flattened so every branch is easy to show. */
 export interface SaveResult {
   readonly ok: boolean
@@ -115,6 +121,15 @@ export async function fetchSettings(): Promise<SettingsSnapshot> {
  *
  * @returns providers and the routes that failed.
  */
+/**
+ * Forget the conversation and start a new one.
+ *
+ * @returns the id of the session that replaced it.
+ */
+export async function resetSession(): Promise<ResetView> {
+  return readJson<ResetView>(await fetch(BASE + '/api/session/reset', { method: 'POST' }), '删除对话')
+}
+
 export async function fetchModels(): Promise<ModelCatalog> {
   return readJson<ModelCatalog>(await fetch(BASE + '/api/models'), '读取模型')
 }

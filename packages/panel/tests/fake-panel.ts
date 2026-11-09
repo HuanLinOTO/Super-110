@@ -41,6 +41,8 @@ export class FakeService implements PanelService {
   readonly cancelled: { id: string; reason: string }[] = []
   readonly retried: string[] = []
   readonly previewed: PreviewInput[] = []
+  /** How many times the conversation was dropped. */
+  resets = 0
   policy: GroupPolicyView = {
     allowGroups: ['1001'],
     adminOnlyGroups: ['2002'],
@@ -83,6 +85,11 @@ export class FakeService implements PanelService {
 
   stageOf(id: string): string | undefined {
     return this.stages.get(id)
+  }
+
+  resetSession(): Promise<{ sessionId: string }> {
+    this.resets += 1
+    return Promise.resolve({ sessionId: 'super110-super-test' })
   }
 
   groupPolicy(): GroupPolicyView {

@@ -92,6 +92,13 @@ export interface PanelService {
   /** Read-only: who may wake the bot is config, written through the config editor. */
   groupPolicy(): GroupPolicyView
   previewOutbound(input: PreviewInput): PreviewView
+  /**
+   * Forget the resident conversation and start a new one.
+   *
+   * Optional because the panel is also mounted against test doubles that
+   * only implement what a route under test needs.
+   */
+  resetSession?(): Promise<{ sessionId: string }>
 }
 
 /**

@@ -43,6 +43,12 @@ export const STYLES = [
   '.s110-stat[data-live] b { color: #2563eb; }',
   '.s110-gear { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; cursor: pointer; opacity: .6; }',
   '.s110-gear:hover { opacity: 1; border-color: color-mix(in srgb, currentColor 22%, transparent); }',
+  '.s110-confirm { display: inline-flex; align-items: center; gap: 2px; }',
+  '.s110-danger, .s110-plain { padding: 5px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }',
+  '.s110-danger { color: #b91c1c; border-color: color-mix(in srgb, #b91c1c 34%, transparent); }',
+  '.s110-danger:hover { background: color-mix(in srgb, #b91c1c 9%, transparent); }',
+  '.s110-plain { opacity: .65; }',
+  '.s110-plain:hover { opacity: 1; }',
   '.s110-gear[aria-pressed="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 32%, transparent); }',
   // Two columns: tickets own the width, the policy card is a fixed rail. The
   // whole thing scrolls as one, so a long ticket list never strands the rail.

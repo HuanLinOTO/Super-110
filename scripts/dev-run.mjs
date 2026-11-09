@@ -27,7 +27,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,6 +82,49 @@ if (!has('no-build')) {
     process.exit(1)
   }
 }
+
+/**
+ * Make sure the profile can hot-swap this repository's build output.
+ *
+ * Two settings have to be right, and both fail silently when they are not:
+ *
+ * - `root` is a chokidar path, not a glob (chokidar 5 dropped glob support), so
+ *   a `packages/<pkg>/lib` glob matches nothing, and the watcher never notices a build.
+ * - `ignored` defaults to a list that also drops every path segment starting with a
+ *   matches it against the path RELATIVE TO THE PROFILE DIRECTORY. A package
+ *   linked in from this working tree comes out as `../../../packages/core/lib/…`,
+ *   whose first segment `..` starts with a dot and is therefore treated as hidden:
+ *   chokidar treats the module as hidden and the build reaches nobody.
+ *
+ * Written here rather than left to documentation because a fresh clone has no
+ * hmr row at all, and the symptom is not an error — it is "my change did
+ * nothing". An existing row is never rewritten: whoever tuned it owns it.
+ *
+ * @param profileDir - the profile directory this run uses.
+ */
+function ensureHmr(profileDir) {
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const packagesDir = join(here, '..', 'packages').replace(/\\/g, '/')
+  const want = [
+    '# Native HMR over this repository build output (written by scripts/dev-run.mjs).',
+    '- id: hmr',
+    '  config:',
+    `    root: ['${packagesDir}']`,
+    // No '**/.*' here: see the function comment.
+    "    ignored: ['**/node_modules', 'cache', 'data']",
+    '',
+  ].join('\n')
+  const current = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
+  if (/-\s*id:\s*hmr\b/u.test(current)) {
+    if (!/ignored:/u.test(current)) {
+      console.log('warn     the profile has an hmr row without `ignored`; hot reload may silently do nothing')
+    }
+    return
+  }
+  appendFileSync(patchPath, (current.endsWith('\n') || current === '' ? '' : '\n') + want)
+  console.log('hmr      root + ignored written to ' + patchPath)
+}
+ensureHmr(join(home, 'profiles', profile))
 
 const refs = readRefs(join(home, '.credentials.yaml'))
 const env = { ...process.env, DSH_HOME: home, ...refs }

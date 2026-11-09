@@ -115,14 +115,6 @@ export interface Config {
   permissionPolicy: Record<string, string>
   /** Groups where only an admin (or an owner) may wake the bot. */
   adminOnlyGroups: string[]
-  /**
-   * Where the bot may send, as `channel:id` (for example `group:20001`).
-   *
-   * Empty means "anywhere it already listens". Setting it is how a test or a
-   * staged rollout keeps the bot loud in one room and silent everywhere else,
-   * even when the model asks for another.
-   */
-  sendTargets: string[]
   /** Replaces the built-in persona when non-empty. */
   persona: string
   /** Group ids Super-110 listens to. Empty means it listens to nothing. */
@@ -230,10 +222,6 @@ export const Config: Schema<Config> = Schema.object({
     .description('仅管理员群')
     .comment('这些群里只有管理员和主人能唤醒')
     .default([]),
-  sendTargets: Schema.array(Schema.string())
-    .description('发送白名单')
-    .comment('channel:id，一行一个；留空表示已在听的都可以')
-    .default([]),
   persona: Schema.string()
     .description('人设')
     .comment('留空用内置人设')
@@ -284,7 +272,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   {
     row: name,
     title: '派单',
-    fields: ['superAgentPreset', 'workerAgentPreset', 'workerReasoningEffort', 'permissionPreset', 'sendTargets'],
+    fields: ['superAgentPreset', 'workerAgentPreset', 'workerReasoningEffort', 'permissionPreset'],
   },
 ]
 

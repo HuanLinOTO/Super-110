@@ -28,7 +28,6 @@ function config(): Config {
     superAgentPreset: 'super110-router',
     owners: [],
     adminOnlyGroups: [],
-    sendTargets: [],
     persona: '',
     allowGroups: ['100', '200'],
     allowPrivate: ['900'],
@@ -40,7 +39,7 @@ interface ToolLike {
   execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-function harness() {
+function harness(overrides: Partial<Config> = {}) {
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const definitions = new Map<string, ToolLike>()
   const agent = {
@@ -89,7 +88,7 @@ function harness() {
     }),
   }
 
-  const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
+  const service = new Orchestrator({ ctx, config: { ...config(), ...overrides }, stateDir: '/tmp/super110' })
   return { service, definitions, delivered, source }
 }
 
@@ -109,14 +108,18 @@ function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): Inboun
 const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
 const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '200', channelName: '乙群' }
 
-async function ready(): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
-  const h = harness()
+async function readyWith(overrides: Partial<Config> = {}): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
+  const h = harness(overrides)
   await h.service.start()
   h.service.registerSource(h.source)
   await h.service.startSource('mem', 'default', {}, h.source)
   const reply = h.definitions.get('super110_reply')
   if (reply === undefined) throw new Error('super110_reply was not registered')
   return { ...h, reply }
+}
+
+function ready(): ReturnType<typeof readyWith> {
+  return readyWith()
 }
 
 describe('reply routing when several conversations wait', () => {
@@ -176,5 +179,35 @@ describe('reply routing when several conversations wait', () => {
     const result = await h.reply.execute({ text: '在的' })
     expect(result['ok']).toBe(true)
     expect(h.delivered[0]?.thread.channelId).toBe('100')
+  })
+})
+
+describe('reply targets come from the listening lists, not from history', () => {
+  it('sends to a configured conversation nobody has spoken in yet', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    // Nobody has ever messaged from private:900 — "tell the owner" is exactly
+    // this case, and only a config-derived target can serve it.
+    const result = await h.reply.execute({ text: '搞定了', to: 'private:900' })
+    expect(result['ok']).toBe(true)
+    expect(h.delivered.at(-1)?.thread).toMatchObject({ channel: 'private', channelId: '900' })
+  })
+
+  it('lists the conversations it would accept when it refuses a name', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    const result = await h.reply.execute({ text: '好', to: 'group:555' })
+    expect(result['reason']).toBe('unknown-target')
+    // One list: what the refusal names is what resolveThread would have taken.
+    const message = String(result['message'])
+    expect(message).toContain('group:100')
+    expect(message).toContain('private:900')
+  })
+
+  it('says the deployment can speak nowhere instead of naming a format', async () => {
+    const h = await readyWith({ allowGroups: [], allowPrivate: [] })
+    const result = await h.reply.execute({ text: '好' })
+    expect(result['reason']).toBe('no-thread')
+    expect(String(result['message'])).toContain('allowGroups')
   })
 })

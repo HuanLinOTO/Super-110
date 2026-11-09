@@ -123,13 +123,14 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 | `SUPER110_LLM_API_KEY` | 对话模型（OpenAI 兼容网关） |
 | `SUPER110_IMAGE_API_KEY` | 图片生成（与对话 key 是两把） |
 
-三个边界值得单独记住：
+两个边界值得单独记住：
 
 | 字段 | 管什么 | 空值含义 |
 |---|---|---|
-| `allowGroups` / `allowPrivate` | 机器人**听**哪些会话 | 什么都不听 |
-| `sendTargets` | 机器人**说**到哪（`channel:id`） | 允许回它正在听的会话 |
+| `allowGroups` / `allowPrivate` | 机器人听、也只能说到的这些会话 | 什么都不听，也就不说 |
 | `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
+
+听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。
 
 ## 文档
 

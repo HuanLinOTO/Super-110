@@ -70,8 +70,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     allowPrivate: ['你的QQ号']
     # 只有管理员（群 owner/admin 或上面的 owners）能叫醒机器人的群
     adminOnlyGroups: []
-    # 发信边界：channel:id。空 = 允许回 allowGroups / allowPrivate 内的会话
-    sendTargets: ['group:群号', 'private:你的QQ号']
+    # 没有第二个发信白名单：能发到哪就是上面这两张表
     # 非空则替换内置人设
     persona: ''
     workerReasoningEffort: 'high'

@@ -30,15 +30,11 @@ export interface ReplyPolicy {
   readonly replyMaxChars: number
   /** Body text beyond this must be rendered to a picture first. */
   readonly longDocMinChars: number
-  /**
-   * Where this deployment may send, as `channel:channelId`.
-   *
-   * A listening list says what the bot hears; this says what it may address.
-   * They are usually the same list, but not always — a bot under test listens
-   * in one place and must not be able to speak in another even if the model
-   * asks. Undefined or empty means "anywhere it already listens".
-   */
-  readonly allowedTargets?: readonly string[]
+  // Nothing about destinations here on purpose. Whether a thread may be
+  // addressed at all is decided by whoever resolves the target — one list of
+  // addressable conversations, checked once. A second whitelist in this layer
+  // meant the model could be told "not allowed" and "available" about the same
+  // id, and that contradiction is what it spent a turn retrying.
 }
 
 export interface ReplyInput {
@@ -76,7 +72,6 @@ export type ReplyRejection =
   | { readonly kind: 'empty' }
   | { readonly kind: 'too-long'; readonly chars: number; readonly limit: number }
   | { readonly kind: 'needs-picture'; readonly chars: number; readonly threshold: number }
-  | { readonly kind: 'target-denied'; readonly target: string; readonly allowed: readonly string[] }
 
 export type ReplyResult =
   | { readonly ok: true; readonly receipt: DeliverReceipt }
@@ -99,20 +94,6 @@ export class ReplyOrchestrator {
     const text = (input.text ?? '').trim()
     const hasAttachments = (input.attachments?.length ?? 0) > 0
     if (text === '' && !hasAttachments) return { kind: 'empty' }
-
-    // Checked first among the placement rules: a reply that may not go to this
-    // thread at all is refused before it is judged for length, so the model is
-    // told the real reason instead of being asked to shorten a message that was
-    // never going to be sent.
-    const allowed = this.policy.allowedTargets
-    if (allowed !== undefined && allowed.length > 0) {
-      const target = `${input.thread.channel}:${input.thread.channelId}`
-      // A bare id is accepted as "this conversation, whatever its kind": an
-      // operator naming a test group should not have to remember the prefix.
-      if (!allowed.includes(target) && !allowed.includes(input.thread.channelId)) {
-        return { kind: 'target-denied', target, allowed }
-      }
-    }
 
     if (text !== '') {
       const chars = [...text].length
@@ -145,8 +126,6 @@ export class ReplyOrchestrator {
         return `太长了：${rejection.chars} 字，单条上限 ${rejection.limit} 字且不能换行。缩成一句话，或改用 md2img 出图。`
       case 'needs-picture':
         return `正文 ${rejection.chars} 字超过 ${rejection.threshold} 字的阈值：先用 md2img 渲染成图片，再把图片路径放进 attachments 发出来。`
-      case 'target-denied':
-        return `这个部署不允许往 ${rejection.target} 发消息（允许：${rejection.allowed.join(', ')}）。换一个 to，或者只在这里说。`
     }
   }
 

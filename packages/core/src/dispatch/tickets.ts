@@ -33,6 +33,21 @@ export class TicketBoard {
    */
   constructor(private readonly onChanged?: TicketChanged) {}
 
+  /**
+   * Forget every ticket.
+   *
+   * A reset is not "some of this work ended", it is "this conversation never
+   * happened". Doing it one ticket at a time would leave the caller to
+   * remember which ones it had already dropped.
+   *
+   * @returns the ids that were removed, so the caller can make it durable.
+   */
+  clear(): string[] {
+    const ids = [...this.tickets.keys()]
+    this.tickets.clear()
+    return ids
+  }
+
   /** Monotonic id source; the prefix keeps ids readable in a log. */
   nextId(): string {
     this.sequence += 1

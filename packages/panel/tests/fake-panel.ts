@@ -87,9 +87,11 @@ export class FakeService implements PanelService {
     return this.stages.get(id)
   }
 
-  resetSession(): Promise<{ sessionId: string }> {
+  resetSession(): Promise<{ sessionId: string; tickets: number }> {
     this.resets += 1
-    return Promise.resolve({ sessionId: 'super110-super-test' })
+    const dropped = this.tickets.size
+    this.tickets.clear()
+    return Promise.resolve({ sessionId: 'super110-super-test', tickets: dropped })
   }
 
   groupPolicy(): GroupPolicyView {

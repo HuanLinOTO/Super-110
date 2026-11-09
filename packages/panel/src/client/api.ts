@@ -90,6 +90,8 @@ export interface PreviewView {
 export interface ResetView {
   /** Id of the session that replaced it. */
   readonly sessionId: string
+  /** Tickets that went with it. */
+  readonly tickets: number
 }
 
 /** Outcome of a settings write, flattened so every branch is easy to show. */

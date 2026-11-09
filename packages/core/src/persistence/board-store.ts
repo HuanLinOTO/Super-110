@@ -92,6 +92,28 @@ export class BoardPersistence {
     })
   }
 
+  /**
+   * Drop stored tickets.
+   *
+   * Queued on the same chain as the writes, so a save already in flight cannot
+   * land after the delete and resurrect a ticket the person just threw away.
+   *
+   * @param ids - tickets to remove; missing ones are ignored.
+   * @returns resolution once the removal is durable.
+   */
+  forget(ids: readonly string[]): Promise<void> {
+    const domain = this.tickets
+    if (domain === undefined || ids.length === 0) return Promise.resolve()
+    this.chain = this.chain.then(async () => {
+      try {
+        await domain.table('ticket').deleteMany(ids)
+      } catch (error: unknown) {
+        this.options.log('error', 'ticket purge failed: ' + describe(error))
+      }
+    })
+    return this.chain
+  }
+
   /** Every stored ticket, as of now. */
   loadTickets(): Ticket[] {
     const domain = this.tickets

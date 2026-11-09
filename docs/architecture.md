@@ -58,6 +58,8 @@ Super 调 super110_reply
 
 模型自己输出的正文**不发**。没有「过程卡片」（合并转发节点）：长内容走 `md2img` 出图。
 
+**被叫醒之前发生了什么**由 source 的读侧补齐：`Source.message(id)` 解析引用（`get_msg`），`Source.history(thread, n)` 带回上文（`get_group_msg_history` / `get_friend_msg_history`）。两条都是可选的，读不到时降级成「引用了一条我读不到的消息」或干脆不带上文——不能因为读不到就让人的消息进不来。合并转发同样在 `Source.forward(id)` 上，由 `super110_forward` 按需展开：它默认不展开，因为一张合并转发常有几十条，自动塞进每条 prompt 是拿便宜当免费。
+
 ## 派活与结算
 
 ```
@@ -125,6 +127,7 @@ Super 与 worker 是**两套预设组装**，不是两段提示。两个预设�
 | 呈现 | `md2img`、`generate_image` | `generate_image`（产出，不呈现） |
 | 发信 | `super110_reply`（scoped，由 core 注册） | **没有任何发送工具** |
 | 编排 | `super110_dispatch/status/cancel/retry/wait` | — |
+| 读平台 | `super110_history` / `super110_forward`（翻聊天记录、展开合并转发） | — |
 
 **边界现在靠「装配里没有」而不是「运行期禁掉」**：router 预设根本没有 shell 插件，`tool-fs` 也关掉了写。这比 `tools.restrict` 硬，因为不需要模型配合、也不依赖工具名的字符串匹配。
 

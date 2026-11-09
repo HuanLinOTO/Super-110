@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **522 tests passed / 2 skipped / 44 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **554 tests passed / 2 skipped / 47 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -15,6 +15,7 @@
 | 6 | 配置项全在 `cordis.patch.yml` + 看板/分栏设置页 + 插件可挂分区 | **达成** | 读写走 `ctx.configEditor`（schema 校验 → 文件锁 → 原子写 → 该行重载）；真机：`GET /api/settings` 五个分区（模型/核心/OneBot/面板/长文转图），一个包一个分区、`POST /api/settings/super110-core` 改 `maxWorkers` 落盘并重载（浏览器里改「工人数」→ 保存 → `maxWorkers: 4` 进 patch 文件 → 再改回 3）、旧 revision 写回 409；分区是 slot（`ctx.super110Settings`），**每个包在`apply` 里用 `claimSettingsSection`（`@super110/core`）认领自己那一项**，panel 只留它自己的两行（模型是宿主的行，面板是它自己）。页面自身是可滚的（左栏与表单各自滚，保存按钮吸顶）；一行内部再分块（`SettingsSection.groups`，核心行 7 块、OneBot 行 2 块）；每个字段三层：名字（`description`）/ 控件 / 说明（`comment`），右侧带类型与取值范围（`1–16 数字`） |
 | 7 | 模型交给 DSH 自己的模型管理 | **达成** | 删掉自带 `llmProvider`/`llmModel`/`superReasoningEffort`；`agents.create/resume` 的 `agentOptions` 只留 `maxTokens`，路由由 `ctx.agentDefaultModel`（`agent-default-model` 行）决定；设置页「模型」分区的选择器直接写那一行 |
 | 8 | 工人按 YAGNI 干活 | **达成** | 新包 `@super110/worker-prompt`：一条 `super110:work-rules` 段（order 850，在 `PTC_ONLY` 之后、工具手册之前）只讲「少做」，8 条逐条对应实测到的过度行为（tk-3 执行一句 `echo` 回来一篇带粗体和代码块的报告，tk-5 查个 Node 版本附上工作目录与沙箱模式）。它挂在 `super110-worker` 预设的 `plugins` 里，不进任务文本；同时删掉 `buildWorkerTask` 里那句「自包含、结构清晰、给出关键数据与来源依据」——那是同一单活收到的第二份要求，方向正好相反。后又把每张票都一样的 3 条【交付要求】（不共享历史 / 报告写结论 / 说不了话）从任务文本搬进同一段：激活是全新会话，任务消息里的任何固定句子都用不上 prompt 缓存，每次派单都要重新 prefill。搬完任务文本只剩「目标 / 会话 / 发起人 / 原话」，并有测试锁住「两张不同的票不共享任何一句话，除了两个小标题」。真机：重启后模块级与 `apply` 级探针各打印一次（行真的**激活**了，不只是配好），删探针后 `GET /api/settings` 五个分区不变 |
+| 9 | 看得见上下文 | **达成** | `Source` 加了读侧三件：`message(id)` 解析引用（`get_msg`）、`history(thread, n)` 带回上文（`get_group_msg_history` / `get_friend_msg_history`）、`forward(id)` 展开合并转发（`get_forward_msg`）。引用与上文在 `ingest` 里解析一次，worker 和 Super 共用；上文条数由 `leadUpCount` 控制（默认 8，0 关闭），单条截断 200 字。`super110_history` 让模型按需多翻，`super110_forward` 按需展开合并转发。三个 action 都在 SnowLuma 1.14.22 上实测过：引用 id `1774300180` → `lumiya-extra-billing-20261108.csv` |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）
 

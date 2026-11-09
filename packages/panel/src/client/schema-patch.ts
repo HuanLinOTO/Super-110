@@ -32,13 +32,20 @@ export interface FieldSpec {
    * Separate from {@link label} on purpose — a name is a name, and the moment a
    * parenthetical is glued onto it the form is explaining itself inside its own
    * headings, which reads as neither a label nor a sentence.
+   *
+   * Absent when the comment went into the empty control instead: see
+   * {@link placeholder}.
    */
   readonly hint?: string
-  /** What kind of value it holds, short enough to sit at the end of the name's line. */
-  readonly type?: string
   /** The bounds the schema enforces, e.g. `1–16`, when it has any. */
   readonly range?: string
-  /** The schema default, shown in the empty control and deliberately not written unless the person typed. */
+  /**
+   * What an empty control shows.
+   *
+   * The schema default when it has a textual form; the comment when it has
+   * none, because those are exactly the fields whose comment says what empty
+   * means (`留空用 …`). Deliberately not written unless the person typed.
+   */
   readonly placeholder?: string
   readonly step?: number
   readonly options?: readonly SelectOption[]
@@ -135,20 +142,6 @@ function labelOfLiteral(value: unknown): string {
   return text === '' ? '默认' : text
 }
 
-/** What a field holds, in the two or three characters that fit beside its name. */
-function typeOf(kind: FieldKind): string {
-  switch (kind) {
-    case 'number': return '数字'
-    case 'boolean': return '开关'
-    case 'select': return '枚举'
-    case 'secret': return '密钥'
-    case 'multiline': return '多行'
-    case 'stringList': return '列表'
-    case 'stringMap': return '键值'
-    default: return '文本'
-  }
-}
-
 /** The bounds a number schema enforces, when it enforces any. */
 function rangeOf(meta: Record<string, unknown>): string | undefined {
   const min = typeof meta['min'] === 'number' ? meta['min'] : undefined
@@ -159,24 +152,10 @@ function rangeOf(meta: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-/** The parts every row shares: its path, its name, its type, and the line under it. */
-function headOf(
-  path: string,
-  label: string,
-  node: RawNode,
-  kind: FieldKind,
-): Pick<FieldSpec, 'path' | 'label' | 'type' | 'hint' | 'range'> {
-  const comment = node.meta?.['comment']
-  const hint = typeof comment === 'string' && comment !== '' ? comment : undefined
-  const range = kind === 'number' ? rangeOf(node.meta ?? {}) : undefined
-  return {
-    path,
-    label,
-    // A block has no value of its own, so it gets no type badge either.
-    ...(kind === 'group' ? {} : { type: typeOf(kind) }),
-    ...(hint === undefined ? {} : { hint }),
-    ...(range === undefined ? {} : { range }),
-  }
+/** The parts every row shares: what it is called and the bounds it enforces. */
+function headOf(path: string, label: string, node: RawNode): Pick<FieldSpec, 'path' | 'label' | 'range'> {
+  const range = node.type === 'number' ? rangeOf(node.meta ?? {}) : undefined
+  return { path, label, ...(range === undefined ? {} : { range }) }
 }
 
 /** Read a `union` of literals as a choice list; anything else is not an enumeration and gets no control. */
@@ -212,6 +191,41 @@ function rowsOf(
   return rows
 }
 
+/** Whether a control can show a placeholder at all: a tick box and a choice list cannot. */
+function showsPlaceholder(kind: FieldKind): boolean {
+  return kind === 'text'
+    || kind === 'number'
+    || kind === 'secret'
+    || kind === 'multiline'
+    || kind === 'stringList'
+    || kind === 'stringMap'
+}
+
+/**
+ * The words a row carries: what its empty box says, and the line left under its
+ * name once that box has taken what it can.
+ *
+ * A default with a textual form is the placeholder — an empty box naming the
+ * value it will use is one field, not a field and a caption. The comment takes
+ * that place when the default has no textual form (an empty string, a list, a
+ * map), because those are the comments that say what empty means; and a comment
+ * that moved into the box is not printed again underneath it.
+ *
+ * @param row - the control this row got.
+ * @param node - its schema node, which is where both strings live.
+ * @returns the placeholder, the hint, or both.
+ */
+function textOf(row: FieldSpec, node: RawNode): Pick<FieldSpec, 'placeholder' | 'hint'> {
+  const comment = node.meta?.['comment']
+  const said = typeof comment === 'string' && comment !== '' ? comment : undefined
+  const fallback = placeholderOf(node.meta ?? {})
+  if (fallback !== undefined) {
+    return said === undefined ? { placeholder: fallback } : { placeholder: fallback, hint: said }
+  }
+  if (said === undefined) return {}
+  return showsPlaceholder(row.kind) ? { placeholder: said } : { hint: said }
+}
+
 /** One schema node as a form row, or nothing when it has no control this form can draw honestly. */
 function rowOf(
   path: string,
@@ -219,54 +233,48 @@ function rowOf(
   node: RawNode,
   refs: Record<string, unknown> | undefined,
 ): FieldSpec | undefined {
+  const row = draftOf(path, label, node, refs)
+  return row === undefined ? undefined : { ...row, ...textOf(row, node) }
+}
+
+/** The control one node gets, before the words that go with it. */
+function draftOf(
+  path: string,
+  label: string,
+  node: RawNode,
+  refs: Record<string, unknown> | undefined,
+): FieldSpec | undefined {
   const meta = node.meta ?? {}
-  const placeholder = placeholderOf(meta)
-  const carrier = placeholder === undefined ? {} : { placeholder }
   switch (node.type) {
     case 'object':
-      return {
-        ...headOf(path, label, node, 'group'),
-        kind: 'group',
-        fields: rowsOf(node.dict, refs, path + '.'),
-      }
+      return { ...headOf(path, label, node), kind: 'group', fields: rowsOf(node.dict, refs, path + '.') }
     case 'union': {
       const options = optionsOf(node, refs)
       // A union of anything but literals cannot be a `select`; guessing a control
       // for it would offer values the schema then refuses.
-      return options.length === 0
-        ? undefined
-        : { ...headOf(path, label, node, 'select'), kind: 'select', options, ...carrier }
+      return options.length === 0 ? undefined : { ...headOf(path, label, node), kind: 'select', options }
     }
     case 'const':
       return {
-        ...headOf(path, label, node, 'select'),
+        ...headOf(path, label, node),
         kind: 'select',
         options: [{ value: String(node.value ?? ''), label: labelOfLiteral(node.value) }],
       }
     case 'array': {
       const inner = deref(node.inner, refs)
       // Only a flat list of strings can be edited one-per-line.
-      return inner?.type === 'string'
-        ? { ...headOf(path, label, node, 'stringList'), kind: 'stringList', ...carrier }
-        : undefined
+      return inner?.type === 'string' ? { ...headOf(path, label, node), kind: 'stringList' } : undefined
     }
     case 'dict': {
       const inner = deref(node.inner, refs)
-      return inner?.type === 'string'
-        ? { ...headOf(path, label, node, 'stringMap'), kind: 'stringMap', ...carrier }
-        : undefined
+      return inner?.type === 'string' ? { ...headOf(path, label, node), kind: 'stringMap' } : undefined
     }
     case 'number': {
       const step = typeof meta['step'] === 'number' ? meta['step'] : undefined
-      return {
-        ...headOf(path, label, node, 'number'),
-        kind: 'number',
-        ...carrier,
-        ...(step === undefined ? {} : { step }),
-      }
+      return { ...headOf(path, label, node), kind: 'number', ...(step === undefined ? {} : { step }) }
     }
     case 'boolean':
-      return { ...headOf(path, label, node, 'boolean'), kind: 'boolean' }
+      return { ...headOf(path, label, node), kind: 'boolean' }
     case 'string': {
       // The role is what tells a one-line field from a paragraph from a
       // credential: three shapes the schema already knows and a bare `string`
@@ -276,12 +284,12 @@ function rowOf(
         : meta['role'] === 'multiline'
           ? 'multiline'
           : 'text'
-      return { ...headOf(path, label, node, kind), kind, ...carrier }
+      return { ...headOf(path, label, node), kind }
     }
     default:
       // An unknown type is drawn as text rather than dropped: a field a person
       // cannot see is a field they cannot fix, and the server still validates it.
-      return { ...headOf(path, label, node, 'text'), kind: 'text', ...carrier }
+      return { ...headOf(path, label, node), kind: 'text' }
   }
 }
 

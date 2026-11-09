@@ -6,8 +6,8 @@
  * parent would be a choice the new parent cannot honour, so the children reset
  * when the parent moves.
  *
- * Drawn as the same field three lines the schema-driven form uses — name and
- * type, control, nothing else — so the model page and the bot page read as one
+ * Drawn as the same two-column field the schema-driven form uses — name on the
+ * left, control on the right — so the model page and the bot page read as one
  * page with different contents.
  *
  * @module @super110/panel/client/ModelPicker
@@ -42,7 +42,7 @@ function keepEffort(
   return effortsOf(catalog, provider, model).some((entry) => entry.id === effort) ? effort : ''
 }
 
-/** One select with the form's field layout: name and type above, control below. */
+/** One select with the form's field layout: name on the left, control on the right. */
 function SelectField({
   label,
   value,
@@ -57,14 +57,16 @@ function SelectField({
   const id = useId()
   return (
     <div className="s110-field">
-      <div className="s110-head">
-        <label className="s110-name" htmlFor={id}>{label}</label>
-        <span className="s110-spacer" />
-        <span className="s110-type">枚举</span>
+      <div className="s110-label">
+        <div className="s110-head">
+          <label className="s110-name" htmlFor={id}>{label}</label>
+        </div>
       </div>
-      <select id={id} className="s110-input" value={value} onChange={(event) => onChange(event.currentTarget.value)}>
-        {children}
-      </select>
+      <div className="s110-control">
+        <select id={id} className="s110-input" value={value} onChange={(event) => onChange(event.currentTarget.value)}>
+          {children}
+        </select>
+      </div>
     </div>
   )
 }

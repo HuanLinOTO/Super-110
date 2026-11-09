@@ -143,26 +143,31 @@ export const STYLES = [
   // a list rather than as one tall box.
   '.s110-block { display: grid; gap: 0; }',
   '.s110-blockname { margin: 0 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; opacity: .48; }',
-  '.s110-field { display: grid; gap: 5px; min-width: 0; padding: 8px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }',
+  // One field is two columns: what it is on the left, the box that holds it on
+  // the right. The sentence belongs under the name, not under the box — a line
+  // below a control reads as that value's caption, and someone scanning a
+  // column of names never sees it.
+  '.s110-field { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 2px 20px; align-items: start; min-width: 0; padding: 11px 0; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }',
   '.s110-block > .s110-field:first-of-type, .s110-block > .s110-group:first-of-type { border-top: 0; padding-top: 2px; }',
-  // The name line: what it is called on the left, what kind of value it takes on
-  // the right — the second half is the answer to "is this a number or a list?",
-  // which a bare input box does not give until it is focused.
+  // A paragraph does not fit a column, so the row holding one keeps the width.
+  '.s110-field[data-wide] { grid-template-columns: minmax(0, 1fr); }',
+  '.s110-label { display: grid; gap: 2px; min-width: 0; }',
   '.s110-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }',
-  '.s110-head .s110-spacer { flex: 1; }',
-  '.s110-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  '.s110-type { flex: none; font-size: 11px; opacity: .42; white-space: nowrap; }',
+  '.s110-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-range { flex: none; font-size: 11px; opacity: .42; font-variant-numeric: tabular-nums; white-space: nowrap; }',
-  '.s110-hint { margin: 0; font-size: 11.5px; line-height: 1.45; opacity: .52; }',
+  '.s110-hint { margin: 0; font-size: 11.5px; line-height: 1.45; opacity: .55; }',
+  '.s110-control { display: grid; align-content: start; min-width: 0; }',
+  // A tick is its own control: it does not fill the column the boxes fill.
+  '.s110-check { justify-self: start; width: 15px; height: 15px; margin: 3px 0 0; cursor: pointer; }',
   '.s110-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; background: transparent; color: inherit; }',
   '.s110-input:focus { outline: none; border-color: color-mix(in srgb, currentColor 45%, transparent); }',
   'textarea.s110-input { min-height: 74px; resize: vertical; font-family: inherit; }',
   '.s110-group { display: grid; gap: 0; padding: 6px 0 6px 12px; border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent); }',
   '.s110-groupname { font-size: 12px; font-weight: 600; opacity: .6; padding-bottom: 4px; }',
   '.s110-group > .s110-field:first-of-type { border-top: 0; padding-top: 2px; }',
-  '.s110-tick { display: flex; align-items: center; gap: 8px; min-width: 0; }',
   '.s110-save { flex: none; font: inherit; font-size: 12px; font-weight: 400; padding: 4px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 26%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-save:hover:not(:disabled) { border-color: currentColor; }',
   '.s110-save:disabled { opacity: .35; cursor: default; }',
+  '@media (max-width: 820px) { .s110-field { grid-template-columns: minmax(0, 1fr); } }',
   '@media (max-width: 680px) { .s110-split { grid-template-columns: minmax(0, 1fr); } }',
 ].join('\n')

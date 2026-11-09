@@ -50,26 +50,50 @@ const EMPTY: Snapshot = { waiting: [], working: [], ended: [] }
 /** How many ids a summary card lists before it stops. */
 const IDS_SHOWN = 3
 
+/** What the pill on a ticket says, and which colour it takes. */
+interface Status {
+  /** Drives the badge colour through `data-kind`. */
+  readonly key: 'waiting' | 'working' | 'ready' | 'failed' | 'dropped' | 'ended'
+  readonly zh: string
+  readonly en: string
+}
+
 /**
- * The stage as a person reads it.
+ * The finished states, which are the ones a person actually reads for.
  *
- * Everything under `person/` is one thing to the reader — the bot is waiting
- * for a human — so the sub-stage is not shown; a stage this page does not know
- * is shown as it arrived rather than renamed into something wrong.
+ * A ticket's stage says how it ended ("ended"), not how it went — the answer to
+ * "did this work" is in its last report. So the pill switches vocabulary at the
+ * end of the lane instead of calling every finished ticket "已结束", which
+ * would be true and useless.
  */
-function stageLabel(stage: string): string {
-  if (stage.startsWith('person/')) return '等人'
-  if (stage === 'working') return '进行中'
-  if (stage === 'ended') return '已结束'
-  if (stage === 'unknown') return '未知'
-  return stage
+const ENDED_STATUS: Record<string, Status> = {
+  ready: { key: 'ready', zh: '就绪', en: 'Ready' },
+  failed: { key: 'failed', zh: '失败', en: 'Failed' },
+  dropped: { key: 'dropped', zh: '放弃', en: 'Dropped' },
 }
 
 /** Which colour the badge takes; unknown stages are drawn as finished, not as live. */
-function kindOf(stage: string): 'waiting' | 'working' | 'ended' {
+function laneOf(stage: string): 'waiting' | 'working' | 'ended' {
   if (stage.startsWith('person/')) return 'waiting'
   if (stage === 'ended' || stage === 'unknown') return 'ended'
   return 'working'
+}
+
+/**
+ * The pill for one ticket.
+ *
+ * @param ticket - the ticket as the board received it.
+ * @returns the label and the colour key.
+ */
+function statusOf(ticket: TicketRow): Status {
+  const lane = laneOf(ticket.stage)
+  if (lane === 'ended') {
+    const kind = ticket.latestReport?.kind
+    return (kind === undefined ? undefined : ENDED_STATUS[kind]) ?? { key: 'ended', zh: '已结束', en: 'Ended' }
+  }
+  return lane === 'waiting'
+    ? { key: 'waiting', zh: '等人', en: 'Waiting' }
+    : { key: 'working', zh: '进行中', en: 'Working' }
 }
 
 /** The gear: one control, one meaning — it toggles the settings view. */
@@ -87,25 +111,33 @@ function GearIcon(): ReactElement {
   )
 }
 
-function Row({ ticket, onAct }: { ticket: TicketRow; onAct: (id: string, action: 'cancel' | 'retry') => void }): ReactElement {
-  const kind = kindOf(ticket.stage)
+function TicketCard({ ticket, onAct }: { ticket: TicketRow; onAct: (id: string, action: 'cancel' | 'retry') => void }): ReactElement {
+  const status = statusOf(ticket)
   const thread = ticket.threads[0]
-  const place = thread === undefined ? '' : (thread.channelName ?? '') + ' ' + thread.channel + ':' + thread.channelId
+  const place = thread === undefined
+    ? ''
+    : [thread.channelName, thread.channel + ':' + thread.channelId].filter((part) => part !== undefined && part !== '').join(' ')
+  const report = ticket.latestReport
+  const live = laneOf(ticket.stage) !== 'ended'
   return (
-    <div className="s110-row">
-      <span className="s110-badge" data-kind={kind}>{stageLabel(ticket.stage)}</span>
-      <span>
-        <span className="s110-goal">{ticket.goal}</span>
-        <div className="s110-sub">
-          {ticket.latestReport === undefined ? '还没有回报' : ticket.latestReport.kind + ' · ' + ticket.latestReport.text}
-        </div>
-        <div className="s110-sub">{ticket.id} · {place} · {ticket.priority}</div>
-      </span>
-      <span className="s110-actions">
-        <button type="button" onClick={() => onAct(ticket.id, 'cancel')}>停</button>
-        <button type="button" onClick={() => onAct(ticket.id, 'retry')}>重跑</button>
-      </span>
-    </div>
+    <article className="s110-ticket">
+      <div className="s110-tickethead">
+        <span className="s110-badge" data-kind={status.key}>{status.zh} ({status.en})</span>
+        <span className="s110-meta">{ticket.id}{place === '' ? '' : ' · ' + place}</span>
+        <span className="s110-spacer" />
+        {/* Hidden until the card is under the pointer: a board's job is to be
+            read, and two buttons per ticket drown the one line that matters.
+            Keyboard focus brings them back (focus-within). */}
+        <span className="s110-actions s110-ticketact">
+          {live ? <button type="button" onClick={() => onAct(ticket.id, 'cancel')}>停</button> : null}
+          <button type="button" onClick={() => onAct(ticket.id, 'retry')}>重跑</button>
+        </span>
+      </div>
+      <div className="s110-goal" title={ticket.goal}>{ticket.goal}</div>
+      {report === undefined
+        ? null
+        : <div className="s110-report" title={report.text}>{report.kind} · {report.text}</div>}
+    </article>
   )
 }
 
@@ -130,15 +162,19 @@ function entryValue(snapshot: SettingsSnapshot | undefined, ns: string): Record<
 }
 
 /** Render a list summary: how many, then the first few. */
-function Summary({ label, ids }: { readonly label: string; readonly ids: readonly string[] }): ReactElement {
+function summarize(ids: readonly string[]): string {
+  if (ids.length === 0) return '无'
   const shown = ids.slice(0, IDS_SHOWN)
+  return ids.length + ' · ' + shown.join(' ') + (ids.length > shown.length ? ' …' : '')
+}
+
+/** One labelled id list on the policy card. */
+function PolicyGroup({ label, ids }: { readonly label: string; readonly ids: readonly string[] }): ReactElement {
   return (
-    <>
-      <dt>{label}</dt>
-      <dd>
-        {ids.length === 0 ? '无' : ids.length + ' · ' + shown.join(' ') + (ids.length > shown.length ? ' …' : '')}
-      </dd>
-    </>
+    <div>
+      <h4>{label}</h4>
+      <p title={ids.join(' ')}>{summarize(ids)}</p>
+    </div>
   )
 }
 
@@ -156,7 +192,6 @@ export function PanelPage(): ReactElement {
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
   const [section, setSection] = useState<string | undefined>(undefined)
   const [draft, setDraft] = useState('')
-  const [draftKind, setDraftKind] = useState<'progress' | 'conclusion'>('progress')
   const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
   const [previewError, setPreviewError] = useState<string | undefined>(undefined)
 
@@ -224,7 +259,7 @@ export function PanelPage(): ReactElement {
 
   const runPreview = (): void => {
     setPreviewError(undefined)
-    void previewOutbound(draft, draftKind)
+    void previewOutbound(draft, 'conclusion')
       .then((result) => setPreview(result))
       .catch((cause: unknown) => setPreviewError(cause instanceof Error ? cause.message : String(cause)))
   }
@@ -240,6 +275,11 @@ export function PanelPage(): ReactElement {
       <div className="s110-top">
         <span className="s110-title">十一灵</span>
         <span className="s110-spacer" />
+        <div className="s110-stats">
+          <span className="s110-stat"><b>{snapshot.waiting.length}</b><i>等人</i></span>
+          <span className="s110-stat" data-live=""><b>{snapshot.working.length}</b><i>正在</i></span>
+          <span className="s110-stat"><b>{snapshot.ended.length}</b><i>已结束</i></span>
+        </div>
         <button
           className="s110-gear"
           type="button"
@@ -265,76 +305,62 @@ export function PanelPage(): ReactElement {
           error={undefined}
         />
       ) : (
-        <div className="s110-board">
-          <section className="s110-card" data-wide>
-            <header>票据</header>
-            <div className="s110-figure">
-              <span>{snapshot.waiting.length}<span className="s110-unit">等人</span></span>
-              <span>{snapshot.working.length}<span className="s110-unit">在干</span></span>
-              <span>{snapshot.ended.length}<span className="s110-unit">已结束</span></span>
-            </div>
+        <div className="s110-main">
+          <div className="s110-col">
             {tickets.length === 0
               ? <div className="s110-empty">没有票据</div>
-              : (
-                <div className="s110-list">
-                  {tickets.map((ticket) => <Row key={ticket.id} ticket={ticket} onAct={onAct} />)}
-                </div>
-              )}
-          </section>
+              : tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} onAct={onAct} />)}
+
+            <div className="s110-pair">
+              <button className="s110-card s110-cardlink" type="button" onClick={() => openSettings(MODEL_NS)}>
+                <header>模型配置</header>
+                <dl className="s110-kv">
+                  <dt>服务商</dt>
+                  <dd>{modelText(choice.provider)}</dd>
+                  <dt>模型</dt>
+                  <dd>{modelText(choice.model)}</dd>
+                  <dt>思考</dt>
+                  <dd>{modelText(choice.effort)}</dd>
+                </dl>
+              </button>
+
+              <section className="s110-card">
+                <header>
+                  <span>出站预览</span>
+                  <span className="s110-spacer" />
+                  <button className="s110-text" type="button" onClick={runPreview}>预览</button>
+                </header>
+                <textarea
+                  className="s110-input"
+                  rows={3}
+                  placeholder="等待输出…"
+                  value={draft}
+                  onChange={(event) => setDraft(event.currentTarget.value)}
+                />
+                {previewError === undefined ? null : <div className="s110-error">{previewError}</div>}
+                {preview === undefined ? null : (
+                  <div
+                    className={preview.ok ? 's110-report' : 's110-error'}
+                    title={preview.message}
+                  >
+                    {preview.kind} · {preview.message}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
 
           <section className="s110-card">
             <header>
               <span>群策略</span>
               <span className="s110-spacer" />
-              <button className="s110-link" type="button" onClick={() => openSettings(CORE_NS)}>改</button>
+              <button className="s110-link" type="button" onClick={() => openSettings(CORE_NS)}>修改</button>
             </header>
-            <dl className="s110-kv">
-              <Summary label="群" ids={idList(core['allowGroups'])} />
-              <Summary label="私聊" ids={idList(core['allowPrivate'])} />
-              <Summary label="仅管理员" ids={idList(core['adminOnlyGroups'])} />
-            </dl>
-          </section>
-
-          <button className="s110-card s110-cardlink" type="button" onClick={() => openSettings(MODEL_NS)}>
-            <header>模型</header>
-            <dl className="s110-kv">
-              <dt>服务商</dt>
-              <dd>{modelText(choice.provider)}</dd>
-              <dt>模型</dt>
-              <dd>{modelText(choice.model)}</dd>
-              <dt>思考</dt>
-              <dd>{modelText(choice.effort)}</dd>
-            </dl>
-          </button>
-
-          <section className="s110-card">
-            <header>出站预览</header>
-            <textarea
-              className="s110-input"
-              rows={3}
-              value={draft}
-              onChange={(event) => setDraft(event.currentTarget.value)}
-            />
-            <div className="s110-actions">
-              <select
-                className="s110-input"
-                value={draftKind}
-                onChange={(event) => setDraftKind(event.currentTarget.value === 'conclusion' ? 'conclusion' : 'progress')}
-              >
-                <option value="progress">进度</option>
-                <option value="conclusion">结论</option>
-              </select>
-              <button type="button" onClick={runPreview}>预览</button>
+            <div className="s110-policy">
+              <PolicyGroup label="群 (GROUP)" ids={idList(core['allowGroups'])} />
+              <PolicyGroup label="私聊 (PRIVATE)" ids={idList(core['allowPrivate'])} />
+              <PolicyGroup label="仅管理员" ids={idList(core['adminOnlyGroups'])} />
             </div>
-            {previewError === undefined ? null : <div className="s110-error">{previewError}</div>}
-            {preview === undefined
-              ? null
-              : (
-                <div className="s110-result">
-                  <span className="s110-badge" data-kind={preview.ok ? 'working' : 'waiting'}>{preview.kind}</span>
-                  <pre className="s110-pre">{preview.message}</pre>
-                </div>
-              )}
           </section>
         </div>
       )}

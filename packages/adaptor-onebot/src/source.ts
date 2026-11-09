@@ -78,6 +78,23 @@ export type OneBotOutboundMessage = Omit<OutboundMessage, 'attachments'> & {
   readonly attachments?: readonly OneBotAttachment[]
 }
 
+/**
+ * One file as the group's own 群文件 panel lists it.
+ *
+ * `id` is the platform's handle, kept because a list that cannot be acted on is
+ * only half an answer — but nothing here reads the bytes.
+ */
+export interface GroupFileEntry {
+  readonly id: string
+  readonly name: string
+  readonly bytes: number
+  /** Epoch milliseconds, when the implementation reported one. */
+  readonly uploadedAt?: number
+  readonly uploaderId?: string
+  readonly uploaderName?: string
+  readonly downloads?: number
+}
+
 /** Where a reverse transport listens. */
 export interface ReverseEndpoint {
   readonly host: string
@@ -300,6 +317,28 @@ export class OneBotSource implements Source {
     return forwardEntriesOf(response.data, this.options.selfId)
   }
 
+  /**
+   * List the files one group has shared.
+   *
+   * A read, not a send: no throttle, because flood control is about what the
+   * group sees and a query shows up nowhere. A refusal throws, so the tool can
+   * tell "this group has no files" from "this implementation would not say".
+   *
+   * @param groupId - the group whose 群文件 to list.
+   * @returns the entries at the root of that list, order as the platform gave it.
+   */
+  async groupFiles(groupId: string): Promise<readonly GroupFileEntry[]> {
+    const response = await this.transport.call('get_group_root_files', { group_id: Number(groupId) })
+    if (response.retcode !== 0) {
+      throw new Error(`onebot: get_group_root_files failed (${response.retcode}): ${response.wording ?? response.status}`)
+    }
+    const files = (response.data as { files?: unknown } | undefined)?.files
+    if (!Array.isArray(files)) return []
+    return files
+      .map((raw) => groupFileOf(raw))
+      .filter((entry): entry is GroupFileEntry => entry !== undefined)
+  }
+
   /** Serialize sends with a minimum gap, because OneBot implementations rate-limit. */
   private throttle<T>(run: () => Promise<T>): Promise<T> {
     const minInterval = this.options.minSendIntervalMs ?? DEFAULT_MIN_SEND_INTERVAL
@@ -389,6 +428,31 @@ function describe(options: OneBotSourceOptions): string {
   if (options.mode !== 'reverse') return options.endpoint
   const reverse = options.reverse ?? { host: '127.0.0.1', port: 0, path: '/onebot' }
   return `ws://${reverse.host}:${reverse.port}${reverse.path}`
+}
+
+/** Read one entry of a `get_group_root_files` answer, or nothing when it is not one. */
+function groupFileOf(raw: unknown): GroupFileEntry | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const record = raw as Record<string, unknown>
+  const name = record['file_name']
+  const id = record['file_id']
+  if (typeof name !== 'string' || name === '' || typeof id !== 'string') return undefined
+  const bytes = Number(record['file_size'])
+  // Seconds on the wire, milliseconds in the core: every other timestamp here
+  // is epoch ms, and a row that mixes units sorts into the wrong decade.
+  const uploadedAt = Number(record['upload_time'])
+  const downloads = Number(record['download_times'])
+  const uploader = record['uploader']
+  const uploaderName = record['uploader_name']
+  return {
+    id,
+    name,
+    bytes: Number.isFinite(bytes) && bytes >= 0 ? bytes : 0,
+    ...(Number.isFinite(uploadedAt) && uploadedAt > 0 ? { uploadedAt: uploadedAt * 1000 } : {}),
+    ...(typeof uploader === 'number' || typeof uploader === 'string' ? { uploaderId: String(uploader) } : {}),
+    ...(typeof uploaderName === 'string' && uploaderName !== '' ? { uploaderName } : {}),
+    ...(Number.isFinite(downloads) && downloads >= 0 ? { downloads } : {}),
+  }
 }
 
 /** Pull the sent message id out of an OneBot send response. */

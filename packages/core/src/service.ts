@@ -33,7 +33,7 @@ import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
-import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo } from './source/contract.ts'
+import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
 import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
@@ -115,6 +115,14 @@ export interface GroupPolicyView {
   readonly adminOnlyGroups: readonly string[]
   readonly listenPrivate: readonly string[]
   readonly owners: readonly string[]
+}
+
+/** One live source's health, as the panel's card draws it. */
+export interface SourceHealthView {
+  readonly kind: string
+  readonly instance: string
+  /** Absent when the source keeps no self-description. */
+  readonly status?: SourceStatus
 }
 
 /** What happened to one inbound event. */
@@ -825,6 +833,22 @@ export class Orchestrator {
   }
 
   /**
+   * Health of every live source, as the panel draws it.
+   *
+   * Read-only for the same reason {@link Orchestrator.groupPolicy} is: the page
+   * reports, the source owns the measurement.
+   *
+   * @returns one row per running source, in kind then instance order.
+   */
+  sourceStatuses(): readonly SourceHealthView[] {
+    return this.sources.live().map((source) => ({
+      kind: source.kind,
+      instance: source.instance,
+      ...(source.status === undefined ? {} : { status: source.status() }),
+    }))
+  }
+
+  /**
    * Judge a reply without sending it — what the panel's preview shows.
    *
    * @param input - text, kind and attachments as they would be sent.
@@ -1054,6 +1078,11 @@ export class Super110 extends Service {
   /** The wake policy this deployment is running with. */
   groupPolicy(): GroupPolicyView {
     return this.core.groupPolicy()
+  }
+
+  /** What every live source says about itself right now. */
+  sourceStatuses(): readonly SourceHealthView[] {
+    return this.core.sourceStatuses()
   }
 
   /** Forget the conversation: its history, its tickets and its queued replies. */

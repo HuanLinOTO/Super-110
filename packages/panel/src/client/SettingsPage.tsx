@@ -10,10 +10,10 @@
 
 import { useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { ChoiceTable, ConfigEntry, ModelCatalog, SettingsSection, SettingsSnapshot } from './api.ts'
+import type { ChoiceTable, ConfigEntry, ModelCatalog, SettingsSection, SettingsSnapshot, SourceHealth } from './api.ts'
 import { saveSettings } from './api.ts'
 import { rowLabel } from './names.ts'
-import { sectionComponent } from './sections.ts'
+import { sectionComponent, sectionHeaderComponent } from './sections.ts'
 import { SchemaForm } from './schema-form.tsx'
 import type { GroupClaim } from './schema-patch.ts'
 
@@ -33,6 +33,8 @@ export interface SettingsPageProps {
   readonly onReload: () => void
   /** Value domains the host owns (agent presets, permission presets). */
   readonly choices?: ChoiceTable | undefined
+  /** What every live source says about itself; the header area draws it. */
+  readonly sources?: readonly SourceHealth[] | undefined
   readonly error?: string | undefined
 }
 
@@ -178,6 +180,7 @@ export function SettingsPage({
   onSelect,
   onReload,
   choices,
+  sources,
   error,
 }: SettingsPageProps): ReactElement {
   const sections = useMemo(
@@ -205,6 +208,7 @@ export function SettingsPage({
   // registered into and cannot be asked whether anyone did, so branching on it
   // drew an empty pane. See sections.ts.
   const Claimed = sectionComponent(section.id)
+  const Header = sectionHeaderComponent(section.id)
 
   return (
     <div className="s110-split">
@@ -223,6 +227,10 @@ export function SettingsPage({
       </nav>
       <div className="s110-stack">
         {error === undefined ? null : <div className="s110-error">{error}</div>}
+        {/* The header answers "is this running" before the fields answer "what
+            is it set to": a person opens an adapter's page to find out why it
+            went quiet, not to read its endpoint back. */}
+        {Header === undefined ? null : <Header section={section} sources={sources ?? []} />}
         {Claimed === undefined
           ? <GenericSection section={section} choices={choices} onReload={onReload} />
           : <Claimed section={section} catalog={catalog} onReload={onReload} />}

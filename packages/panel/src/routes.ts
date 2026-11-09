@@ -342,6 +342,16 @@ export function createPanel(options: PanelOptions): Panel {
         return
       }
 
+      // Read-only health: the source measures itself, the page only draws it.
+      if (rest === '/api/sources') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        send(200, { sources: service.sourceStatuses() })
+        return
+      }
+
       // Read-only. Which groups may wake the bot is config, and config is written
       // through the settings route below — one document, one writer path.
       if (rest === '/api/group-policy') {

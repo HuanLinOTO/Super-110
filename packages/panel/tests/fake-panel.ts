@@ -14,6 +14,7 @@ import type {
   PanelService,
   PreviewInput,
   PreviewView,
+  SourceHealthView,
   TicketView,
 } from '../src/contract.ts'
 
@@ -43,7 +44,10 @@ export class FakeService implements PanelService {
   readonly previewed: PreviewInput[] = []
   /** How many times the conversation was dropped. */
   resets = 0
+  /** What the health card draws; a test fills this in. */
+  sources: SourceHealthView[] = []
   policy: GroupPolicyView = {
+    listenMode: 'allowlist',
     listenGroups: ['1001'],
     adminOnlyGroups: ['2002'],
     listenPrivate: ['3003'],
@@ -96,6 +100,10 @@ export class FakeService implements PanelService {
 
   groupPolicy(): GroupPolicyView {
     return this.policy
+  }
+
+  sourceStatuses(): readonly SourceHealthView[] {
+    return this.sources
   }
 
   previewOutbound(input: PreviewInput): PreviewView {

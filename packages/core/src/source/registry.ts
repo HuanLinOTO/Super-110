@@ -115,6 +115,19 @@ export class SourceRegistry {
     await source.stop()
   }
 
+  /**
+   * Every live instance, for read-only reporting.
+   *
+   * @returns the running sources, in registration then instance-name order.
+   */
+  live(): readonly Source[] {
+    return [...this.entries.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([, entry]) => [...entry.instances.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([, source]) => source))
+  }
+
   /** Registered kinds with their live instance names, sorted for a stable panel. */
   list(): SourceInfo[] {
     return [...this.entries.entries()]

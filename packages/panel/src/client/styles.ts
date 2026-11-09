@@ -131,6 +131,19 @@ export const STYLES = [
   // A value the page states rather than edits: same grid as an input, without
   // the box that would promise typing into it.
   '.s110-value { display: block; padding: 6px 2px; overflow-wrap: anywhere; }',
+  // A live adapter, stated on one row: who it is, whether it is up, how much is
+  // moving. The dot carries the state, so the words do not have to.
+  '.s110-source { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px; }',
+  '.s110-source-face { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, currentColor 8%, transparent); }',
+  '.s110-source-face img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }',
+  '.s110-dot { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border: 2px solid Canvas; border-radius: 50%; background: #9ca3af; }',
+  '.s110-dot[data-link="up"] { background: #22c55e; }',
+  '.s110-dot[data-link="connecting"] { background: #f59e0b; }',
+  '.s110-dot[data-link="down"] { background: #ef4444; }',
+  '.s110-source-id { display: grid; gap: 1px; min-width: 0; }',
+  '.s110-source-id b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-source-id small { font-size: 11.5px; opacity: .55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-source-rate { margin-left: auto; flex: none; display: flex; gap: 14px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .7; }',
   // Two panes that scroll independently: the rail keeps the section list in
   // view while a long form moves under it.
   '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',

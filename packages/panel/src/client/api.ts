@@ -79,6 +79,25 @@ export interface ModelCatalog {
   readonly failures: readonly unknown[]
 }
 
+/** One live source's health, as its card draws it. */
+export interface SourceHealth {
+  readonly kind: string
+  readonly instance: string
+  /** Absent when the source keeps no self-description. */
+  readonly status?: {
+    readonly link: 'up' | 'connecting' | 'down'
+    readonly detail?: string
+    readonly inboundPerMinute: number
+    readonly outboundPerMinute: number
+    readonly self?: {
+      readonly id: string
+      readonly name: string
+      readonly avatar?: string
+    }
+    readonly endpoint?: string
+  }
+}
+
 /** One choice a config field offers, when its value domain lives in the host rather than in the schema. */
 export interface ChoiceOption {
   readonly value: string
@@ -128,11 +147,6 @@ export async function fetchSettings(): Promise<SettingsSnapshot> {
 }
 
 /**
- * Read the host model catalog.
- *
- * @returns providers and the routes that failed.
- */
-/**
  * Forget the conversation and start a new one.
  *
  * @returns the id of the session that replaced it.
@@ -141,8 +155,23 @@ export async function resetSession(): Promise<ResetView> {
   return readJson<ResetView>(await fetch(BASE + '/api/session/reset', { method: 'POST' }), '删除对话')
 }
 
+/**
+ * Read the host model catalog.
+ *
+ * @returns providers and the routes that failed.
+ */
 export async function fetchModels(): Promise<ModelCatalog> {
   return readJson<ModelCatalog>(await fetch(BASE + '/api/models'), '读取模型')
+}
+
+/**
+ * Read what each live source says about itself.
+ *
+ * @returns one row per running source.
+ */
+export async function fetchSources(): Promise<readonly SourceHealth[]> {
+  const body = await readJson<{ sources: readonly SourceHealth[] }>(await fetch(BASE + '/api/sources'), '读取适配器状态')
+  return body.sources
 }
 
 /**

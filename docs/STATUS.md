@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **514 tests passed / 2 skipped / 42 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **520 tests passed / 2 skipped / 44 spec files**，typecheck 覆盖 **8 个包**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -14,6 +14,7 @@
 | 5 | 权限栅栏（参考 koishi） | **达成** | `packages/core/src/permission`：`guest < member < admin < owner` + 五个 capability + 默认策略表 + `permissionPolicy` 覆盖；`gate.ts` 的 `maySpeak` 是它的一层皮；54 项测试含「capability × role」矩阵与 fail-closed |
 | 6 | 配置项全在 `cordis.patch.yml` + 看板/分栏设置页 + 插件可挂分区 | **达成** | 读写走 `ctx.configEditor`（schema 校验 → 文件锁 → 原子写 → 该行重载）；真机：`GET /api/settings` 五个分区（模型/核心/OneBot/面板/长文转图），一个包一个分区、`POST /api/settings/super110-core` 改 `maxWorkers` 落盘并重载（浏览器里改「工人数」→ 保存 → `maxWorkers: 4` 进 patch 文件 → 再改回 3）、旧 revision 写回 409；分区是 slot（`ctx.super110Settings`），**每个包在`apply` 里用 `claimSettingsSection`（`@super110/core`）认领自己那一项**，panel 只留它自己的两行（模型是宿主的行，面板是它自己）。页面自身是可滚的（左栏与表单各自滚，保存按钮吸顶）；一行内部再分块（`SettingsSection.groups`，核心行 7 块、OneBot 行 2 块）；每个字段三层：名字（`description`）/ 控件 / 说明（`comment`），右侧带类型与取值范围（`1–16 数字`） |
 | 7 | 模型交给 DSH 自己的模型管理 | **达成** | 删掉自带 `llmProvider`/`llmModel`/`superReasoningEffort`；`agents.create/resume` 的 `agentOptions` 只留 `maxTokens`，路由由 `ctx.agentDefaultModel`（`agent-default-model` 行）决定；设置页「模型」分区的选择器直接写那一行 |
+| 8 | 工人按 YAGNI 干活 | **达成** | 新包 `@super110/worker-prompt`：一条 `super110:work-rules` 段（order 850，在 `PTC_ONLY` 之后、工具手册之前）只讲「少做」，7 条逐条对应实测到的过度行为（tk-3 执行一句 `echo` 回来一篇带粗体和代码块的报告，tk-5 查个 Node 版本附上工作目录与沙箱模式）。它挂在 `super110-worker` 预设的 `plugins` 里，不进任务文本；同时删掉 `buildWorkerTask` 里那句「自包含、结构清晰、给出关键数据与来源依据」——那是同一单活收到的第二份要求，方向正好相反。真机：重启后模块级与 `apply` 级探针各打印一次（行真的**激活**了，不只是配好），删探针后 `GET /api/settings` 五个分区不变 |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）
 
@@ -189,3 +190,5 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 50. **认领要 `ctx.inject`，不能 `ctx.get` 读一次**：`get('super110Settings', false)` 在 `apply` 里只读一次，于是分区出不出现取决于 profile 的行序——panel 排在后面就被静默丢掉，没有任何报错。`ctx.inject(['super110Settings'], scope => …)` 是声明式依赖：面板起来时回调、面板走了回调里的 disposer 跑，与顺序无关。测试用一个假 `inject`（依赖齐了就回调，否则排队，`mountPanel()` 手动放行）就能覆盖「panel 后加载」这条路径。
 51. **HMR 不换已经 `provide` 出去的 service**（现象，根因未查）：热替换 panel 之后 `GET /api/settings` 同时返回旧的 `bot` 分区和新的 `core` 分区——旧实例的 registry 仍在被服务，新 core 的认领也写进了那个旧 registry；重启后一切正常。所以**动「谁 provide 什么」这类结构性改动别指望热替换**，`pnpm run check` 之后重启一次再验收；纯字段、文案、样式的改动热替换是可靠的（实测 pid 不变、`dsh web:` 全程一条）。
 52. **白名单属于配置，不属于存储**：`allowGroups`/`allowPrivate`/`adminOnlyGroups` 曾经在 `super110_listen` 存储域里存第二份，于是「谁能让机器人说话」有两个答案，第一个只写一边的人就开始怀疑人生。storage 只留票据（`super110_ticket`）；群策略的唯一真相是 profile patch，改它走设置页。运行时没有任何 setter——`groupPolicy()` 是只读的。
+53. **干活纪律进系统提示词，不进任务文本**：工人的任务文本（`buildWorkerTask`）里原本写着「结论先行，给出关键数据与来源依据，自包含、结构清晰」，而实测的产出是：一句 `echo hello-super110` 换来一篇带粗体和代码块的报告，一次 `node --version` 换来三项元信息（工作目录、沙箱模式、有没有 escalation）。这不是工人坏，而是**整条链上只有人说「要做这些」，没人说「别多做」**——任务文本讲的是这一单要什么，工人于是把「全面」当成默认美德。修法分两半：(a) 纪律写进系统提示词（`@super110/worker-prompt`，order 850，在 `PTC_ONLY` 之后、工具手册之前）——它是工人的属性而不是某一单的属性，而且系统提示词每条消息都在，任务文本只出现在第一条；(b) 删掉任务文本里那句催长的措辞，两份要求方向相反时，工人只会听更长的那个。
+54. **预设里的行只从 profile 的 node_modules 解析**：`@super110/worker-prompt` 加进 core 的 bundle patch、加进 `@super110/bundle` 的 dependencies、`pnpm install` 与 `tsc -b` 全绿——然后它的 `apply` 一次都没跑，**而且没有任何日志**。preset 的 mount 在 profile 的解析根上 import 每一行，包不在 profile 的 `dependencies` 里就 import 失败 → `mountPreset` throw → 整个 `super110-worker` 变 broken（之后每一次派单一起失败），而 `logger.warn` 不进 stdout。判定用一个便宜的三态探针（这次实测踩的是下面第二种）：在包的**模块顶层**和 `apply` 里各放一行 `console.log`——只有顶层打印 = import 到了但 inject 没满足（pending）；两行都不打印 = 包根本没加载（缺依赖）；两行都打印 = 真的激活了。修法是把包 `link:` 进 profile 的 `dependencies`，**不要**加进 `dsh.profile.bundles`（那会让它成为全局世界的一份，Super 和操作员自己的会话也会读到「只做被要求的那一件」）。与第 33 条同源：bundles 决定谁是全局世界，dependencies 决定包在不在 node_modules——预设里用的包两处都不进 bundles，但必须在 dependencies。

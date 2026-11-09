@@ -3,9 +3,9 @@
 ## 硬前提
 
 - DeepSeek Harness 运行时（本仓按 `0.2.2-rc.1` 开发，`dsh --version` 说了算）；
-- 一个 OpenAI 兼容的对话网关（实测 New API 部署 + `GLM5.2N`）；
+- 一条 OpenAI 兼容的对话 provider（实测 New API 部署 + `GLM5.2N`）——就是 `llm-pi-ai` 里的一条普通声明，和 dsh 自带的 provider 平级；
 - 一个 OneBot v11 实现（实测 SnowLuma 1.14.22，正向 WS）；
-- 图片生成另需一个图像接口（通常与对话网关**不同 host**）。
+- 图片生成另需一个图像接口（通常与对话 provider **不同 host**）。
 
 ## 一、装包
 
@@ -29,7 +29,7 @@ dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.2-rc.1
 配置里只出现**环境变量名**，不出现密钥：
 
 ```sh
-export SUPER110_LLM_API_KEY=…      # 对话网关
+export SUPER110_LLM_API_KEY=…      # 对话 provider
 export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 ```
 
@@ -41,7 +41,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 - id: llm-pi-ai
   config:
     providers:
-      super110-gateway:
+      newapi:                          # 名字随你起：这只是一条普通 provider
         api: openai-completions
         baseURL: https://your-gateway.example/v1
         apiKeyEnv: SUPER110_LLM_API_KEY
@@ -60,7 +60,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
             reasoningEfforts: { off: none, low: low, high: high }
 
 - id: agent-default-model
-  config: { provider: super110-gateway, model: GLM5.2N }
+  config: { provider: newapi, model: GLM5.2N }
 
 - id: super110-core
   config:

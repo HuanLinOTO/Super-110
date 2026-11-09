@@ -22,7 +22,7 @@ function config(): Config {
     md2imgMaxMarkdownChars: 8_000,
     replyMaxChars: 60,
     maxOutputTokens: 32_768,
-    llmProvider: 'super110-gateway',
+    llmProvider: 'newapi',
     llmModel: 'GLM5.2N',
     superReasoningEffort: 'off',
     workerReasoningEffort: 'high',

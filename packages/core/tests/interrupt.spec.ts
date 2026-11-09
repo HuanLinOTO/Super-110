@@ -31,8 +31,8 @@ function config(): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    allowGroups: ['20001'],
-    allowPrivate: ['10001'],
+    listenGroups: ['20001'],
+    listenPrivate: ['10001'],
   }
 }
 

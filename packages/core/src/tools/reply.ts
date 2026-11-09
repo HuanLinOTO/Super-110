@@ -78,7 +78,7 @@ export function replyTool(options: ReplyToolOptions) {
           message:
             'to="' + args.to + '" 不是我认识的一个会话。能发的会话：' +
             (known.length === 0
-              ? '（一个都没有：allowGroups / allowPrivate 都是空的）'
+              ? '（一个都没有：名单是空的，也没见过任何会话）'
               : known.map((entry) => entry.channel + ':' + entry.channelId).join('、')) +
             '。省略 to 就发回最近说话的地方。',
         }
@@ -106,7 +106,7 @@ export function replyTool(options: ReplyToolOptions) {
           ok: false,
           reason: 'no-thread',
           message: known.length === 0
-            ? '没有可发送的会话：allowGroups / allowPrivate 都是空的。'
+            ? '没有可发送的会话：名单是空的，也没见过任何会话。'
             : '现在没有人在等你回话，用 to 指定发给谁：' +
               known.map((entry) => entry.channel + ':' + entry.channelId).join('、'),
         }

@@ -55,8 +55,8 @@ describe('Config', () => {
     expect(parsed.permissionPolicy).toEqual({})
     // Listening defaults to nothing at all: an IM bot that answers every group
     // the account happens to sit in is a deployment accident waiting to happen.
-    expect(parsed.allowGroups).toEqual([])
-    expect(parsed.allowPrivate).toEqual([])
+    expect(parsed.listenGroups).toEqual([])
+    expect(parsed.listenPrivate).toEqual([])
   })
 
   it('rejects a worker reasoning strength the model does not publish', () => {

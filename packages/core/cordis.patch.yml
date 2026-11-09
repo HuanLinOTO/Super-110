@@ -124,5 +124,6 @@
         owners: []
         admins: []
         permissionPolicy: {}
-        allowGroups: []
-        allowPrivate: []
+        listenMode: allowlist
+        listenGroups: []
+        listenPrivate: []

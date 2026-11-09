@@ -14,10 +14,15 @@ import type { ThreadRef, Trigger } from '../domain/model.ts'
 import { threadKey } from '../domain/model.ts'
 import { check } from '../permission/fence.ts'
 
+/** How the two lists below are read: the sessions they name are the only ones, or the only ones not. */
+export type ListenMode = 'allowlist' | 'denylist'
+
 /** Which conversations the deployment opened to the bot, and who may speak in them. */
 export interface IngestPolicy {
-  readonly allowGroups: readonly string[]
-  readonly allowPrivate: readonly string[]
+  /** Whether the two lists admit what they name, or exclude it. Absent reads as {@link ListenMode} allowlist. */
+  readonly listenMode?: ListenMode
+  readonly listenGroups: readonly string[]
+  readonly listenPrivate: readonly string[]
   /**
    * Groups where only an administrator may wake the bot.
    *
@@ -79,13 +84,18 @@ export class SeenTriggers {
   }
 }
 
-/** Whether the thread is on the configured list at all. */
+/** Whether this thread passes the listening list, read the way the deployment chose to read it. */
 export function isListenedThread(thread: ThreadRef, policy: IngestPolicy): boolean {
-  if (thread.channel === 'group') return policy.allowGroups.includes(thread.channelId)
-  if (thread.channel === 'private') return policy.allowPrivate.includes(thread.channelId)
-  // Unknown channel kinds are not silently admitted: a new platform must say how
-  // its threads are authorized before it can wake the bot.
-  return false
+  const listed = thread.channel === 'group'
+    ? policy.listenGroups.includes(thread.channelId)
+    : thread.channel === 'private'
+      ? policy.listenPrivate.includes(thread.channelId)
+      // Unknown channel kinds are neither admitted nor excluded by a list that was
+      // never written for them: a new platform must say how its threads are
+      // authorized before it can wake the bot.
+      : undefined
+  if (listed === undefined) return false
+  return policy.listenMode === 'denylist' ? !listed : listed
 }
 
 /**

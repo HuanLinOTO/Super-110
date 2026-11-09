@@ -30,8 +30,8 @@ function config(): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    allowGroups: ['100', '200'],
-    allowPrivate: ['900'],
+    listenGroups: ['100', '200'],
+    listenPrivate: ['900'],
   }
 }
 
@@ -206,9 +206,9 @@ describe('reply targets come from the listening lists, not from history', () => 
   })
 
   it('says the deployment can speak nowhere instead of naming a format', async () => {
-    const h = await readyWith({ allowGroups: [], allowPrivate: [] })
+    const h = await readyWith({ listenGroups: [], listenPrivate: [] })
     const result = await h.reply.execute({ text: '好' })
     expect(result['reason']).toBe('no-thread')
-    expect(String(result['message'])).toContain('allowGroups')
+    expect(String(result['message'])).toContain('名单是空的')
   })
 })

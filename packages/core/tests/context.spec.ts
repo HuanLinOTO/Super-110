@@ -27,8 +27,8 @@ function config(overrides: Partial<Config> = {}): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    allowGroups: ['100'],
-    allowPrivate: ['900'],
+    listenGroups: ['100'],
+    listenPrivate: ['900'],
     ...overrides,
   }
 }

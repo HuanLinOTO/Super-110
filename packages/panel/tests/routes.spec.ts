@@ -140,9 +140,9 @@ describe('group policy', () => {
     })
     expect(response.status).toBe(200)
     expect(json).toEqual({
-      allowGroups: ['1001'],
+      listenGroups: ['1001'],
       adminOnlyGroups: ['2002'],
-      allowPrivate: ['3003'],
+      listenPrivate: ['3003'],
       owners: ['4004'],
     })
   })
@@ -153,11 +153,11 @@ describe('group policy', () => {
     const { response } = await call((req, res) => panel.handler(req, res), {
       url: BASE + '/api/group-policy',
       method: 'PUT',
-      body: { allowGroups: [] },
+      body: { listenGroups: [] },
     })
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
-    expect(service.policy.allowGroups).toEqual(['1001'])
+    expect(service.policy.listenGroups).toEqual(['1001'])
   })
 })
 

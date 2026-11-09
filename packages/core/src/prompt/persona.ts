@@ -166,6 +166,30 @@ export function renderOwnerRule(owners: readonly string[]): string {
 }
 
 /**
+ * Who the bot itself is, per connected platform.
+ *
+ * The one thing the model cannot infer from a transcript. Every line it reads
+ * carries other people's uids; its own appears only when somebody @-mentions
+ * it, and that reads exactly like being addressed by a third party — the bot
+ * answers as if a stranger called 示例机器人 had been summoned. Naming the account
+ * in the prompt is the cheapest fix and the only one that scales to a second
+ * platform, where the account is a different number.
+ *
+ * @param rows - one `platform/instance: name(uid)` line per connected source.
+ * @returns one prompt section, or an empty string before any source reports.
+ */
+export function renderSelfRule(rows: readonly string[]): string {
+  if (rows.length === 0) return ''
+  return [
+    '【你自己】：',
+    '',
+    ...rows,
+    '',
+    '这些号就是你自己。消息里 @ 到它们，就是在叫你本人；不要把自己的号当成另一个人，也不要对着 @ 自己的消息去猜「他要找谁」。',
+  ].join('\n')
+}
+
+/**
  * Render one inbound message the way the model reads it: the conversation's
  * context as attributes, then the words.
  *

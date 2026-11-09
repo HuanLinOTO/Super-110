@@ -75,11 +75,20 @@ function orchestrator(): { service: Orchestrator; contexts: { name: string; text
   return { service: new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' }), contexts }
 }
 
+/** The situation half of the two registered contexts; the other one is identity. */
+function situation(contexts: { name: string; text: () => string }[]): string {
+  return contexts.find((entry) => entry.name === 'super110:situation')?.text() ?? ''
+}
+
 describe('situational context', () => {
   it('is empty while nothing is running, so an idle prompt stays small', async () => {
     const { service, contexts } = orchestrator()
     await service.start()
-    expect(contexts).toHaveLength(1)
+    // Identity and situation; both say nothing useful yet.
+    expect(contexts.map((entry) => entry.name)).toEqual(['super110:self', 'super110:situation'])
+    expect(situation(contexts)).toBe('')
+    // No source connected, so the bot has no account to name — and inventing
+    // one would be worse than saying nothing.
     expect(contexts[0]?.text()).toBe('')
   })
 
@@ -93,7 +102,7 @@ describe('situational context', () => {
     })
     service['board'].report(dispatched.ticket.id, { kind: 'progress', text: '已经看到控制台报错', at: Date.now() })
 
-    const text = contexts[0]?.text() ?? ''
+    const text = situation(contexts)
     expect(text).toContain('【正在进行的活】')
     expect(text).toContain(dispatched.ticket.id)
     expect(text).toContain('找到移动端白屏的根因')
@@ -105,7 +114,7 @@ describe('situational context', () => {
   it('is re-evaluated per request rather than frozen at session open', async () => {
     const { service, contexts } = orchestrator()
     await service.start()
-    const read = contexts[0]?.text
+    const read = contexts.find((entry) => entry.name === 'super110:situation')?.text
     expect(read?.()).toBe('')
     await service['dispatcher'].dispatch({
       goal: '第二件事',
@@ -126,7 +135,6 @@ describe('situational context', () => {
         originTriggerId: 'super110/tool',
       })
     }
-    const text = contexts[0]?.text() ?? ''
-    expect(text).toMatch(/还有 [0-9]+ 件未列出/)
+    expect(situation(contexts)).toMatch(/还有 [0-9]+ 件未列出/)
   })
 })

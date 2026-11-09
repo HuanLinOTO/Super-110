@@ -28,6 +28,7 @@ import {
   SEND_RULES,
   SENSITIVE_RULE,
   renderOwnerRule,
+  renderSelfRule,
 } from '../prompt/persona.ts'
 
 /** Durable identity of the resident session; stable across restarts on purpose. */
@@ -128,6 +129,14 @@ export interface SuperSessionOptions {
    * section entirely, which keeps an idle bot's prompt small.
    */
   readonly situationalContext?: () => string
+  /**
+   * The accounts this bot is signed in as, one line per platform.
+   *
+   * A function, not a value: a source knows its own identity only after it has
+   * connected, and a session opened before the first connection would otherwise
+   * cache "I have no account" for its whole life.
+   */
+  readonly selfIdentity?: () => readonly string[]
 }
 
 export class SuperSession {
@@ -307,6 +316,14 @@ export class SuperSession {
     prompt.section({ name: 'super110:identity', order: ORDER.identity, text: IDENTITY_RULE })
     const owner = renderOwnerRule(this.options.owners)
     if (owner !== '') prompt.section({ name: 'super110:owner', order: ORDER.owner, text: owner })
+
+    if (this.options.selfIdentity !== undefined) {
+      prompt.context({
+        name: 'super110:self',
+        order: prompt.getContextOrder('TEAM_IDENTITY'),
+        text: () => renderSelfRule(this.options.selfIdentity?.() ?? []),
+      })
+    }
 
     // A *context* rather than a section: it is re-evaluated per request, and an
     // empty result drops out instead of leaving a stale paragraph behind.

@@ -127,7 +127,7 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 | 字段 | 管什么 | 空值含义 |
 |---|---|---|
-| `allowGroups` / `allowPrivate` | 机器人听、也只能说到的这些会话 | 什么都不听，也就不说 |
+| `listenMode` + `listenGroups` / `listenPrivate` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
 | `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
 
 听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。

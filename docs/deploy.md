@@ -66,19 +66,21 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
   config:
     # …重述全部键…
     owners: ['你的QQ号']
-    allowGroups: ['群号']
-    allowPrivate: ['你的QQ号']
+    # allowlist：只回应名单里的会话；denylist：名单之外都回应
+    listenMode: 'allowlist'
+    listenGroups: ['群号']
+    listenPrivate: ['你的QQ号']
     # 只有管理员（群 owner/admin 或上面的 owners）能叫醒机器人的群
     adminOnlyGroups: []
     # 叫醒时带回前几句，0 表示不带（省一次平台往返）
     leadUpCount: 8
-    # 没有第二个发信白名单：能发到哪就是上面这两张表
+    # 没有第二个发信名单：能发到哪就是上面这两张表
     # 非空则替换内置人设
     persona: ''
     workerReasoningEffort: 'high'
 ```
 
-`allowGroups` / `allowPrivate` / `adminOnlyGroups` **只存在这一处**。改它们不必手改文件：WebUI 左侧栏 →「十一灵」→ 右上角齿轮 →「机器人」分区，保存后写回的就是这个 `cordis.patch.yml`（走 dsh 的 `configEditor`：该行 schema 校验 → 文件锁 → 原子写 → 触发那一行重载）。代价是保存时 `super110-core` 会重启一次，会话本身持久化，历史不丢。
+`listenMode` / `listenGroups` / `listenPrivate` / `adminOnlyGroups` **只存在这一处**。改它们不必手改文件：WebUI 左侧栏 →「十一灵」→ 右上角齿轮 →「机器人」分区，保存后写回的就是这个 `cordis.patch.yml`（走 dsh 的 `configEditor`：该行 schema 校验 → 文件锁 → 原子写 → 触发那一行重载）。代价是保存时 `super110-core` 会重启一次，会话本身持久化，历史不丢。
 
 这块以前在 `storages/super110_listen.json` 里存过第二份，已经删掉了 —— 同一个问题有两个答案时，只写一边的人就开始怀疑人生。
 
@@ -178,7 +180,7 @@ refs:
 
 同一个 OneBot 账号可以被多个客户端连接，但**两个机器人都监听同一个群就会各回一次**。
 
-Super-110 侧用 `allowGroups` / `allowPrivate` 收紧；对端机器人（例如 koishi 里的 chat110）也要配它自己的白名单，把 Super-110 的群排除掉。两边都收紧之后才谈得上共存。
+Super-110 侧把共存的群列进黑名单（`listenMode: 'denylist'` + `listenGroups`），或只列自己要听的群；对端机器人（例如 koishi 里的 chat110）也要配它自己的名单，把 Super-110 的群排除掉。两边都收紧之后才谈得上共存。
 
 ## 六、开 md2img 的渲染后端
 

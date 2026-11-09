@@ -7,7 +7,7 @@ const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'grou
 const privateChat: ThreadRef = { source: 'onebot', instance: 'default', channel: 'private', channelId: '3509949348' }
 const otherGroup: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '999' }
 
-const policy: IngestPolicy = { allowGroups: ['747348481'], allowPrivate: ['3509949348'] }
+const policy: IngestPolicy = { listenGroups: ['747348481'], listenPrivate: ['3509949348'] }
 
 function trigger(overrides: Partial<Trigger> = {}): Trigger {
   return {
@@ -31,11 +31,29 @@ describe('isListenedThread', () => {
   })
 
   it('admits nothing when the lists are empty — a bot must not answer by accident', () => {
-    expect(isListenedThread(group, { allowGroups: [], allowPrivate: [] })).toBe(false)
+    expect(isListenedThread(group, { listenGroups: [], listenPrivate: [] })).toBe(false)
   })
 
   it('refuses a channel kind it has no rule for', () => {
     expect(isListenedThread({ ...group, channel: 'issue' }, policy)).toBe(false)
+  })
+
+  it('reads the same lists as exclusions under a denylist', () => {
+    const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
+    expect(isListenedThread(group, deny)).toBe(false)
+    expect(isListenedThread(privateChat, deny)).toBe(false)
+    expect(isListenedThread(otherGroup, deny)).toBe(true)
+  })
+
+  it('admits everything under an empty denylist, which is what makes it a denylist', () => {
+    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: [] }
+    expect(isListenedThread(group, deny)).toBe(true)
+    expect(isListenedThread(otherGroup, deny)).toBe(true)
+  })
+
+  it('still refuses a channel kind it has no rule for, either way', () => {
+    const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
+    expect(isListenedThread({ ...group, channel: 'issue' }, deny)).toBe(false)
   })
 })
 

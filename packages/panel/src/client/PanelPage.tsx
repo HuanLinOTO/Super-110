@@ -336,6 +336,9 @@ export function PanelPage(): ReactElement {
   }
 
   const core = entryValue(settings, CORE_NS)
+  // The two lists mean opposite things under a denylist, so the card has to say
+  // which way it is reading them.
+  const denylist = core['listenMode'] === 'denylist'
   const choice = choiceFrom(entryValue(settings, MODEL_NS))
   const modelText = (value: string): string => (value === '' ? '默认' : value)
   const tickets = [...snapshot.waiting, ...snapshot.working, ...snapshot.ended]
@@ -466,13 +469,13 @@ export function PanelPage(): ReactElement {
 
           <section className="s110-card">
             <header>
-              <span>群策略</span>
+              <span>{denylist ? '群策略 · 黑名单' : '群策略 · 白名单'}</span>
               <span className="s110-spacer" />
               <button className="s110-link" type="button" onClick={() => openSettings(CORE_NS)}>修改</button>
             </header>
             <div className="s110-policy">
-              <PolicyGroup label="群 (GROUP)" ids={idList(core['allowGroups'])} />
-              <PolicyGroup label="私聊 (PRIVATE)" ids={idList(core['allowPrivate'])} />
+              <PolicyGroup label="群" ids={idList(core['listenGroups'])} />
+              <PolicyGroup label="私聊" ids={idList(core['listenPrivate'])} />
               <PolicyGroup label="仅管理员" ids={idList(core['adminOnlyGroups'])} />
             </div>
           </section>

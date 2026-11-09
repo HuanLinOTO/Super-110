@@ -60,9 +60,11 @@ export interface TicketView {
 
 /** Who may talk to Super-110, and who is privileged. */
 export interface GroupPolicyView {
-  readonly allowGroups: readonly string[]
+  /** Whether the two lists admit or exclude. */
+  readonly listenMode: 'allowlist' | 'denylist'
+  readonly listenGroups: readonly string[]
   readonly adminOnlyGroups: readonly string[]
-  readonly allowPrivate: readonly string[]
+  readonly listenPrivate: readonly string[]
   readonly owners: readonly string[]
 }
 

@@ -44,9 +44,9 @@ export class FakeService implements PanelService {
   /** How many times the conversation was dropped. */
   resets = 0
   policy: GroupPolicyView = {
-    allowGroups: ['1001'],
+    listenGroups: ['1001'],
     adminOnlyGroups: ['2002'],
-    allowPrivate: ['3003'],
+    listenPrivate: ['3003'],
     owners: ['4004'],
   }
 

@@ -30,7 +30,7 @@
   ↓ Orchestrator.ingest
       ├─ origin === 'bot'                  → 丢（防自激）
       ├─ 已见过的 trigger id                → 丢（重连重放）
-      ├─ 会话不在 allowGroups/allowPrivate  → 丢（不替没请它的群干活）
+      ├─ 名单挡掉（白名单：不在名单里；黑名单：在名单里）→ 丢（不替没请它的群干活）
       ├─ 该会话有 open 票据                 → 扇出给那个 worker（不过 gate）
       └─ 其余
            ├─ 没 @ 也没引用机器人            → 丢（ambient）

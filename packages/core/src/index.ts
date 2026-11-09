@@ -126,10 +126,18 @@ export interface Config {
   adminOnlyGroups: string[]
   /** Replaces the built-in persona when non-empty. */
   persona: string
-  /** Group ids Super-110 listens to. Empty means it listens to nothing. */
-  allowGroups: string[]
-  /** Private (direct message) uids Super-110 listens to. Empty means none. */
-  allowPrivate: string[]
+  /**
+   * Which way the two lists below are read.
+   *
+   * An allowlist says which conversations exist for the bot; a denylist says
+   * which ones do not. Both are the same field because they answer the same
+   * question — "is this thread mine" — and a deployment picks one answer.
+   */
+  listenMode: 'allowlist' | 'denylist'
+  /** Group ids the list names: the only groups it answers, or the only ones it does not. */
+  listenGroups: string[]
+  /** Private uids the list names, read the way {@link Config.listenMode} says. */
+  listenPrivate: string[]
 }
 
 // Every field carries two strings, and they are not interchangeable: the
@@ -247,13 +255,17 @@ export const Config: Schema<Config> = Schema.object({
     .comment('留空用内置人设')
     .role('multiline')
     .default(''),
-  allowGroups: Schema.array(Schema.string())
-    .description('允许的群')
-    .comment('QQ 群号，一行一个；留空表示不听任何群')
+  listenMode: Schema.union(['allowlist', 'denylist'])
+    .description('名单模式')
+    .comment('白名单：只回应名单里的会话；黑名单：名单之外都回应')
+    .default('allowlist'),
+  listenGroups: Schema.array(Schema.string())
+    .description('群名单')
+    .comment('QQ 群号，一行一个')
     .default([]),
-  allowPrivate: Schema.array(Schema.string())
-    .description('允许的私聊')
-    .comment('QQ 号，一行一个；留空表示不听任何私聊')
+  listenPrivate: Schema.array(Schema.string())
+    .description('私聊名单')
+    .comment('QQ 号，一行一个')
     .default([]),
 })
 
@@ -287,7 +299,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   {
     row: name,
     title: '谁能用',
-    fields: ['allowGroups', 'allowPrivate', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
+    fields: ['listenMode', 'listenGroups', 'listenPrivate', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
   },
   {
     row: name,

@@ -28,7 +28,7 @@ import type { Config } from './index.ts'
 import type { ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey } from './domain/model.ts'
 import type { HistoryEntry } from './source/contract.ts'
-import { decideIngest, SeenTriggers, type DropReason } from './ingest/gate.ts'
+import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
@@ -109,9 +109,11 @@ export const SUPERVISOR_DENY = [
 
 /** What a deployment allows, as the panel edits it. */
 export interface GroupPolicyView {
-  readonly allowGroups: readonly string[]
+  /** Whether the two lists admit or exclude. */
+  readonly listenMode: ListenMode
+  readonly listenGroups: readonly string[]
   readonly adminOnlyGroups: readonly string[]
-  readonly allowPrivate: readonly string[]
+  readonly listenPrivate: readonly string[]
   readonly owners: readonly string[]
 }
 
@@ -468,8 +470,9 @@ export class Orchestrator {
     const decision = decideIngest({
       trigger,
       policy: {
-        allowGroups: config.allowGroups ?? [],
-        allowPrivate: config.allowPrivate ?? [],
+        listenMode: config.listenMode ?? 'allowlist',
+        listenGroups: config.listenGroups ?? [],
+        listenPrivate: config.listenPrivate ?? [],
         adminOnlyGroups: config.adminOnlyGroups ?? [],
         owners: config.owners,
         admins: config.admins ?? [],
@@ -813,9 +816,10 @@ export class Orchestrator {
   groupPolicy(): GroupPolicyView {
     const config = this.options.config
     return {
-      allowGroups: [...(config.allowGroups ?? [])],
+      listenMode: config.listenMode ?? 'allowlist',
+      listenGroups: [...(config.listenGroups ?? [])],
       adminOnlyGroups: [...(config.adminOnlyGroups ?? [])],
-      allowPrivate: [...(config.allowPrivate ?? [])],
+      listenPrivate: [...(config.listenPrivate ?? [])],
       owners: [...(config.owners ?? [])],
     }
   }
@@ -943,9 +947,12 @@ export class Orchestrator {
     for (const thread of this.threads.values()) out.set(threadKey(thread), thread)
     const origin = this.sourceFor()
     if (origin === undefined) return [...out.values()]
+    // A denylist names conversations the bot must stay out of, so folding it into
+    // the addressable set would hand the model a target it may not speak in.
+    if ((this.options.config.listenMode ?? 'allowlist') === 'denylist') return [...out.values()]
     const lists: readonly (readonly [string, readonly string[]])[] = [
-      ['group', this.options.config.allowGroups ?? []],
-      ['private', this.options.config.allowPrivate ?? []],
+      ['group', this.options.config.listenGroups ?? []],
+      ['private', this.options.config.listenPrivate ?? []],
     ]
     for (const [channel, ids] of lists) {
       for (const raw of ids) {

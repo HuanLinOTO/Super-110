@@ -40,5 +40,43 @@ export const GROUP_DOMAIN = defineDomain({
   tables: {},
 })
 
+/** Which conversations may wake the bot at all. */
+export interface Listening {
+  readonly allowGroups: string[]
+  readonly allowPrivate: string[]
+}
+
+/**
+ * The stored boundary. `configured` has to be its own field: the medium treats
+ * an absent record and null as the same thing, and "nobody set a boundary here"
+ * must stay distinguishable from "somebody set it to nothing" — the first keeps
+ * the deployment's Config, the second deliberately mutes every conversation.
+ */
+export const listeningSchema = z.object({
+  configured: z.boolean(),
+  allowGroups: z.array(z.string()),
+  allowPrivate: z.array(z.string()),
+})
+
+export type StoredListening = z.infer<typeof listeningSchema>
+
+/**
+ * The listening boundary as an operator last set it.
+ *
+ * Once `configured` is true this value wins over the plugin Config, because a
+ * boundary edited in the panel that silently reverted on the next restart is
+ * indistinguishable from one that never applied.
+ */
+export const LISTEN_DOMAIN = defineDomain({
+  name: 'super110_listen',
+  version: 1,
+  global: {
+    schema: listeningSchema,
+    initial: { configured: false, allowGroups: [], allowPrivate: [] } as StoredListening,
+  },
+  tables: {},
+})
+
 export type TicketDomain = typeof TICKET_DOMAIN
 export type GroupDomain = typeof GROUP_DOMAIN
+export type ListenDomain = typeof LISTEN_DOMAIN

@@ -289,6 +289,7 @@ export class Orchestrator {
   async start(): Promise<void> {
     await this.persistence.open()
     this.groupOverrides = this.persistence.readGroupPolicy()
+    this.applyStoredListening()
     await this.superSession.ensure()
     await this.recover()
   }
@@ -711,12 +712,32 @@ export class Orchestrator {
   }
 
   /**
+   * Prefer the listening boundary an operator last set over the deployment seed.
+   *
+   * Config says where the boundary starts; storage says where it went once
+   * someone changed it. Applying it here keeps one answer for every reader —
+   * admission, the outbound allow-list and the panel all read this same config
+   * object, so nothing has to know that a stored value exists.
+   */
+  private applyStoredListening(): void {
+    const stored = this.persistence.readListening()
+    if (stored === undefined) return
+    const config = this.options.config
+    config.allowGroups = [...stored.allowGroups]
+    config.allowPrivate = [...stored.allowPrivate]
+    this.hostLog(
+      'info',
+      `listening boundary restored: ${stored.allowGroups.length} group(s), ${stored.allowPrivate.length} private`,
+    )
+  }
+
+  /**
    * Change the wake policy at runtime.
    *
-   * The listening lists change in memory only — they mirror configuration, and
-   * persisting a config shadow would leave two sources of truth. The admin-only
-   * override is persisted, because it is the one value an operator is expected
-   * to toggle without redeploying.
+   * Both lists of the listening boundary are written together and survive a
+   * restart: a boundary that reverted to the deployment seed on the next boot
+   * would readmit conversations nobody re-allowed, which is the failure mode
+   * that makes "configurable" mean nothing.
    *
    * @param patch - the fields to replace; omitted fields keep their value.
    * @returns the policy afterwards.
@@ -729,6 +750,18 @@ export class Orchestrator {
     const config = this.options.config
     if (patch.allowGroups !== undefined) config.allowGroups = [...patch.allowGroups]
     if (patch.allowPrivate !== undefined) config.allowPrivate = [...patch.allowPrivate]
+    if (patch.allowGroups !== undefined || patch.allowPrivate !== undefined) {
+      try {
+        await this.persistence.writeListening({
+          allowGroups: [...(config.allowGroups ?? [])],
+          allowPrivate: [...(config.allowPrivate ?? [])],
+        })
+      } catch (error: unknown) {
+        // Remembering is a nicety; refusing the change would be worse, because
+        // the operator already made it and the live gate has to agree.
+        this.hostLog('warn', 'listening boundary not persisted: ' + (error instanceof Error ? error.message : String(error)))
+      }
+    }
     if (patch.adminOnlyGroups !== undefined) {
       // Rebuilt rather than merged: the panel sends the whole list, and a stale
       // group left behind would stay locked without anybody being able to see it.

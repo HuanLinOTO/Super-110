@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **369 tests passed / 2 skipped / 32 spec files**，typecheck 覆盖 **6 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **387 tests passed / 2 skipped / 34 spec files**，typecheck 覆盖 **6 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / bundle）。
 
 ## DoD 对照
 
@@ -155,3 +155,4 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 35. **`packages/*/src` 里会有编译脏产物，且它们会遮蔽源码**：一次没有 `outDir` 的 `tsc` 把 42 个 `.js`/`.d.ts` 吐在了源码旁边，之后 vitest 解析 `@super110/core` → `src/index.js`（旧产物）而不是 `src/index.ts`，**测试一直在跑旧代码**。症状是「源码明明改了、测试还是老行为」。修法：删掉它们，并在 `.gitignore` 里挡住。
 36. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
 37. **会话被归档 = 机器人静默哑掉**：DSH 的 `archived-session-gate` 在 `agent/pre-step` 直接 reject，turn 立刻以 `blocked` 结束——**不发请求、不打日志、不报错**。人从 WebUI 归档任意会话都算合法操作，归档到 resident 会话就成了「连着、在线、一个字都不回」。证据在 session 记录里：消息进来 → `turn/start` → 50 ms 后 `turn/end {kind:"blocked"}`，一个 step 都没有；`.dsh-dev/storages/workspace.json` 的 `archivedSessionIds` 里有 `super110-super`。修法：`SuperSession.ensure()` 每次唤醒前查归档集，命中就 `workspaceRegistry.unarchiveSession()` + warn 一行。**这条坑值半小时**：OneBot 明明 ESTABLISHED、3001 明明通、token 明明对。
+38. **storage domain 的 `global` schema 不接受 null**：`defineDomain` 直接拒——`null is the medium's "never written" sentinel, so a stored null could not round-trip`。所以「有没有配置过」不能靠 nullable 表达，必须显式建模成一个字段（`super110_listen` 的 `configured`）。否则「没人配过」和「配成空列表」会塌成同一种状态，前者会让部署种子失效、后者才是真的全部静音。

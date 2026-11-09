@@ -58,7 +58,7 @@ export function apply(ctx: Context, config: Config): void {
 把包名加进 `super110-worker` preset 的 `plugins` 列表（在 `packages/core/cordis.patch.yml`）：
 
 ```yaml
-- id: super110-worker-preset
+- id: super110-worker
   name: '@deepseek-ai/dsh-agent-preset'
   config:
     id: super110-worker

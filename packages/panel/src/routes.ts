@@ -11,16 +11,19 @@
 
 import { Buffer } from 'node:buffer'
 import type {
+  AgentPresetService,
   ConfigEditorService,
   GroupPolicyView,
   LlmService,
   PanelRequest,
   PanelResponse,
   PanelService,
+  PermissionPresetService,
 } from './contract.ts'
 import {
   buildSections,
   createSectionRegistry,
+  describeChoices,
   describeModels,
   readRow,
   readRows,
@@ -80,6 +83,10 @@ export interface PanelOptions {
   readonly configEditor?: ConfigEditorService | undefined
   /** The host model catalog; optional for the same reason. */
   readonly llm?: LlmService | undefined
+  /** The host agent-preset roster; optional for the same reason. */
+  readonly agentPresets?: AgentPresetService | undefined
+  /** The host permission-preset catalog; optional for the same reason. */
+  readonly permissionPresets?: PermissionPresetService | undefined
   /** Where plugins announce their config sections. */
   readonly registry?: SectionRegistry | undefined
 }
@@ -252,7 +259,7 @@ interface Stream {
  * @returns the handler plus the push and teardown handles.
  */
 export function createPanel(options: PanelOptions): Panel {
-  const { service, base, endedLimit, sseIntervalMs, configEditor, llm } = options
+  const { service, base, endedLimit, sseIntervalMs, configEditor, llm, agentPresets, permissionPresets } = options
   const registry = options.registry ?? createSectionRegistry()
   const streams = new Map<Stream, () => void>()
   let timer: ReturnType<typeof setInterval> | undefined
@@ -452,6 +459,18 @@ export function createPanel(options: PanelOptions): Panel {
           return
         }
         send(200, await describeModels(llm))
+        return
+      }
+
+      // The value domains a schema cannot spell out: which agent presets and
+      // which permission presets this process registered. Read per request, so
+      // a preset registered a second ago is already offered.
+      if (rest === '/api/choices') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        send(200, await describeChoices(agentPresets, permissionPresets))
         return
       }
 

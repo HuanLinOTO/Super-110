@@ -79,6 +79,15 @@ export interface ModelCatalog {
   readonly failures: readonly unknown[]
 }
 
+/** One choice a config field offers, when its value domain lives in the host rather than in the schema. */
+export interface ChoiceOption {
+  readonly value: string
+  readonly label: string
+}
+
+/** Choice lists keyed by the schema `role` that asks for one. */
+export type ChoiceTable = Readonly<Record<string, readonly ChoiceOption[]>>
+
 /** What an outbound preview renders to. */
 export interface PreviewView {
   readonly ok: boolean
@@ -134,6 +143,15 @@ export async function resetSession(): Promise<ResetView> {
 
 export async function fetchModels(): Promise<ModelCatalog> {
   return readJson<ModelCatalog>(await fetch(BASE + '/api/models'), '读取模型')
+}
+
+/**
+ * Read the value domains the host owns: agent presets and permission presets.
+ *
+ * @returns one list per schema role that has one.
+ */
+export async function fetchChoices(): Promise<ChoiceTable> {
+  return readJson<ChoiceTable>(await fetch(BASE + '/api/choices'), '读取可选项')
 }
 
 /**

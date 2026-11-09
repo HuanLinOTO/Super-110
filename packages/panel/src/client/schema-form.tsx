@@ -26,6 +26,7 @@ import {
   fieldsOf,
   initialValues,
   splitIntoGroups,
+  type ChoiceTable,
   type FieldKind,
   type FieldSpec,
   type FormValues,
@@ -38,6 +39,8 @@ export interface SchemaFormProps {
   readonly skip?: readonly string[]
   /** Blocks claimed for this row; a field outside every block lands in a trailing one. */
   readonly groups?: readonly GroupClaim[]
+  /** Value domains the host owns, keyed by schema role; see {@link ChoiceTable}. */
+  readonly choices?: ChoiceTable | undefined
   /** Receives the patch of the fields the person actually edited. */
   readonly onChange: (patch: Record<string, unknown>) => void
 }
@@ -90,6 +93,11 @@ function Control({
     )
   }
   if (row.kind === 'select') {
+    const options = row.options ?? []
+    // A value the host stopped publishing still has to be visible: a select
+    // that renders blank reads as "nothing set", and the next save would write
+    // whichever option the browser fell back to.
+    const stray = text !== '' && !options.some((option) => option.value === text)
     return (
       <select
         id={id}
@@ -97,7 +105,8 @@ function Control({
         value={text}
         onChange={(event) => onEdit(row.path, event.currentTarget.value)}
       >
-        {(row.options ?? []).map((option) => (
+        {stray ? <option value={text}>{text}</option> : null}
+        {options.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>
         ))}
       </select>
@@ -207,8 +216,11 @@ function Row({
  * @param props - the entry, the paths to leave out, the claimed blocks, and the patch sink.
  * @returns the fields, or nothing when the row has none to edit.
  */
-export function SchemaForm({ entry, skip, groups, onChange }: SchemaFormProps): ReactElement | null {
-  const rows = useMemo(() => omitting(fieldsOf(entry.schema), skip ?? []), [entry.schema, skip])
+export function SchemaForm({ entry, skip, groups, choices, onChange }: SchemaFormProps): ReactElement | null {
+  const rows = useMemo(
+    () => omitting(fieldsOf(entry.schema, choices), skip ?? []),
+    [entry.schema, skip, choices],
+  )
   const blocks = useMemo(() => splitIntoGroups(rows, groups ?? [], entry.ns), [rows, groups, entry.ns])
   const baseline = useMemo(() => initialValues(rows, entry.value), [rows, entry.value])
   const [values, setValues] = useState<FormValues>(() => baseline)

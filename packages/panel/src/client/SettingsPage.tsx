@@ -10,7 +10,7 @@
 
 import { useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { ConfigEntry, ModelCatalog, SettingsSection, SettingsSnapshot } from './api.ts'
+import type { ChoiceTable, ConfigEntry, ModelCatalog, SettingsSection, SettingsSnapshot } from './api.ts'
 import { saveSettings } from './api.ts'
 import { rowLabel } from './names.ts'
 import { sectionComponent } from './sections.ts'
@@ -31,6 +31,8 @@ export interface SettingsPageProps {
   readonly onSelect: (id: string) => void
   /** Reload the document; called after a write so the form shows what landed. */
   readonly onReload: () => void
+  /** Value domains the host owns (agent presets, permission presets). */
+  readonly choices?: ChoiceTable | undefined
   readonly error?: string | undefined
 }
 
@@ -67,12 +69,14 @@ function EntryCard({
   entry,
   groups,
   showTitle,
+  choices,
   onReload,
 }: {
   readonly entry: ConfigEntry
   readonly groups: readonly GroupClaim[]
   /** Whether the section shows more than one row; one row is already named by the rail. */
   readonly showTitle: boolean
+  readonly choices?: ChoiceTable | undefined
   readonly onReload: () => void
 }): ReactElement {
   const [patch, setPatch] = useState<Record<string, unknown>>({})
@@ -122,7 +126,13 @@ function EntryCard({
           {busy ? '保存中' : '保存'}
         </button>
       </header>
-      <SchemaForm key={'fields-' + entry.revision} entry={entry} groups={groups} onChange={setPatch} />
+      <SchemaForm
+        key={'fields-' + entry.revision}
+        entry={entry}
+        groups={groups}
+        choices={choices}
+        onChange={setPatch}
+      />
     </section>
   )
 }
@@ -130,9 +140,11 @@ function EntryCard({
 /** Every row of a section that draws itself as schema-driven cards. */
 function GenericSection({
   section,
+  choices,
   onReload,
 }: {
   readonly section: SettingsSection
+  readonly choices?: ChoiceTable | undefined
   readonly onReload: () => void
 }): ReactElement {
   if (section.entries.length === 0) return <div className="s110-empty">没有可编辑的配置</div>
@@ -145,6 +157,7 @@ function GenericSection({
           entry={entry}
           groups={groups}
           showTitle={section.entries.length > 1}
+          choices={choices}
           onReload={onReload}
         />
       ))}
@@ -164,6 +177,7 @@ export function SettingsPage({
   activeId,
   onSelect,
   onReload,
+  choices,
   error,
 }: SettingsPageProps): ReactElement {
   const sections = useMemo(
@@ -210,7 +224,7 @@ export function SettingsPage({
       <div className="s110-stack">
         {error === undefined ? null : <div className="s110-error">{error}</div>}
         {Claimed === undefined
-          ? <GenericSection section={section} onReload={onReload} />
+          ? <GenericSection section={section} choices={choices} onReload={onReload} />
           : <Claimed section={section} catalog={catalog} onReload={onReload} />}
       </div>
     </div>

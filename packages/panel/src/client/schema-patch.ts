@@ -19,6 +19,15 @@ export interface SelectOption {
   readonly label: string
 }
 
+/**
+ * Value domains the host owns, keyed by the schema `role` that asks for one.
+ *
+ * A preset field is a `string` to Schemastery and an enumeration to the running
+ * process; the role in the schema is the one place that says so, so the form can
+ * draw a choice list without this file knowing what a preset is.
+ */
+export type ChoiceTable = Readonly<Record<string, readonly SelectOption[]>>
+
 /** One row of a settings form. */
 export interface FieldSpec {
   /** Dotted path from the entry root; nested objects keep their position through this. */
@@ -171,6 +180,7 @@ function rowsOf(
   dict: Record<string, unknown> | undefined,
   refs: Record<string, unknown> | undefined,
   prefix: string,
+  choices: ChoiceTable | undefined,
 ): FieldSpec[] {
   if (dict === undefined) return []
   const rows: FieldSpec[] = []
@@ -182,7 +192,7 @@ function rowsOf(
     // page, and it beats a camelCase key printed at a person.
     const described = child.meta?.['description']
     const label = typeof described === 'string' && described !== '' ? described : key
-    const row = rowOf(prefix + key, label, child, refs)
+    const row = rowOf(prefix + key, label, child, refs, choices)
     if (row !== undefined) rows.push(row)
   }
   return rows
@@ -216,8 +226,9 @@ function rowOf(
   label: string,
   node: RawNode,
   refs: Record<string, unknown> | undefined,
+  choices: ChoiceTable | undefined,
 ): FieldSpec | undefined {
-  const row = draftOf(path, label, node, refs)
+  const row = draftOf(path, label, node, refs, choices)
   return row === undefined ? undefined : { ...row, ...textOf(node) }
 }
 
@@ -227,11 +238,16 @@ function draftOf(
   label: string,
   node: RawNode,
   refs: Record<string, unknown> | undefined,
+  choices: ChoiceTable | undefined,
 ): FieldSpec | undefined {
   const meta = node.meta ?? {}
   switch (node.type) {
     case 'object':
-      return { ...headOf(path, label, node), kind: 'group', fields: rowsOf(node.dict, refs, path + '.') }
+      return {
+        ...headOf(path, label, node),
+        kind: 'group',
+        fields: rowsOf(node.dict, refs, path + '.', choices),
+      }
     case 'union': {
       const options = optionsOf(node, refs)
       // A union of anything but literals cannot be a `select`; guessing a control
@@ -263,12 +279,19 @@ function draftOf(
       // The role is what tells a one-line field from a paragraph from a
       // credential: three shapes the schema already knows and a bare `string`
       // does not say out loud.
-      const kind: FieldKind = meta['role'] === 'secret'
-        ? 'secret'
-        : meta['role'] === 'multiline'
-          ? 'multiline'
-          : 'text'
-      return { ...headOf(path, label, node), kind }
+      const role = typeof meta['role'] === 'string' ? meta['role'] : undefined
+      // A role the host also publishes a value domain for is an enumeration in
+      // disguise: `workerAgentPreset` is a string to Schemastery and a roster to
+      // the running process. The host's list wins, because only it knows which
+      // presets were registered this boot.
+      const options = role === undefined ? undefined : choices?.[role]
+      if (options !== undefined && options.length > 0) {
+        return { ...headOf(path, label, node), kind: 'select', options }
+      }
+      if (role === 'secret') {
+        return { ...headOf(path, label, node), kind: 'secret' }
+      }
+      return { ...headOf(path, label, node), kind: role === 'multiline' ? 'multiline' : 'text' }
     }
     default:
       // An unknown type is drawn as text rather than dropped: a field a person
@@ -281,12 +304,14 @@ function draftOf(
  * The rows of an entry's form.
  *
  * @param schema - the entry's schema, nested or in `refs` form.
+ * @param choices - value domains the host owns, keyed by schema role; a role
+ *   with no list leaves its field as the plain string the schema declared.
  * @returns top-level rows; empty when the schema is not an object.
  */
-export function fieldsOf(schema: unknown): readonly FieldSpec[] {
+export function fieldsOf(schema: unknown, choices?: ChoiceTable): readonly FieldSpec[] {
   const resolved = resolveSchema(schema)
   if (resolved === undefined || resolved.node.type !== 'object') return []
-  return rowsOf(resolved.node.dict, resolved.refs, '')
+  return rowsOf(resolved.node.dict, resolved.refs, '', choices)
 }
 
 /** One titled block of a form. */

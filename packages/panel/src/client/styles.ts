@@ -131,8 +131,11 @@ export const STYLES = [
   // Two panes that scroll independently: the rail keeps the section list in
   // view while a long form moves under it.
   '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',
-  '.s110-rail { display: grid; gap: 2px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; }',
-  '.s110-rail button { font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-rail { display: grid; gap: 8px; align-content: start; min-width: 0; min-height: 0; overflow-y: auto; }',
+  // A column of identical buttons reads as one list of equivalent switches.
+  // The hairline is what says where one section stops and the next begins.
+  '.s110-rail button { position: relative; font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-rail button + button::before { content: ""; position: absolute; left: 10px; right: 10px; top: -5px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }',
   '.s110-rail button:hover { opacity: 1; }',
   '.s110-rail button[aria-current="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }',
   '.s110-path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; opacity: .45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',

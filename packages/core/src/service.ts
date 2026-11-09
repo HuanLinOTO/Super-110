@@ -30,7 +30,7 @@ import { threadKey } from './domain/model.ts'
 import { decideIngest, SeenTriggers, type DropReason } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
-import { renderInbound, type QuotedMessage } from './prompt/persona.ts'
+import { renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo } from './source/contract.ts'
 import { Dispatcher } from './dispatch/dispatcher.ts'
@@ -485,6 +485,9 @@ export class Orchestrator {
     // fans out to and the router that answers it — need the same resolved
     // words. Resolved once here, before either of them is built.
     const quoted = await this.resolveQuote(kind, instance, trigger)
+    // The lead-up is fetched rather than remembered: only the messages that
+    // get here are worth the round trip, and ambient traffic never does.
+    const context = await this.readLeadUp(kind, instance, trigger, event.eventId)
 
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
@@ -501,6 +504,7 @@ export class Orchestrator {
         addressed: trigger.addressed,
         at: trigger.receivedAt,
         ...(quoted === undefined ? {} : { quoted }),
+        ...(context.length === 0 ? {} : { context }),
       })
       for (const id of followers) {
         const ticket = this.board.get(id)
@@ -547,6 +551,7 @@ export class Orchestrator {
               addressed: trigger.addressed,
               at: trigger.receivedAt,
               ...(quoted === undefined ? {} : { quoted }),
+              ...(context.length === 0 ? {} : { context }),
             }),
           },
         ],
@@ -595,6 +600,38 @@ export class Orchestrator {
     } catch (error: unknown) {
       this.hostLog('warn', 'quote lookup failed on ' + kind + '/' + instance + ': ' + (error instanceof Error ? error.message : String(error)))
       return 'unavailable'
+    }
+  }
+
+  /**
+   * Read back what was said in this conversation just before a message.
+   *
+   * Bounded by configuration and by `clip` at render time: a window that grows
+   * with the group's chatter is a prompt that grows with it.
+   *
+   * @param kind - source kind that reported the trigger.
+   * @param instance - that kind's instance name.
+   * @param trigger - the inbound event.
+   * @param eventId - platform id of the trigger itself, excluded from the answer.
+   * @returns earlier messages, oldest first; empty when nothing is available.
+   */
+  private async readLeadUp(
+    kind: string,
+    instance: string,
+    trigger: Trigger,
+    eventId: string,
+  ): Promise<readonly ContextMessage[]> {
+    const window = this.options.config.contextWindow ?? 0
+    if (window <= 0) return []
+    const source = this.sources.get(kind, instance)
+    if (source?.history === undefined) return []
+    try {
+      const recent = await source.history(trigger.thread, window + 1)
+      // The newest row is the message being answered; it is already in the prompt.
+      return recent.filter((entry) => entry.id !== eventId).slice(-window)
+    } catch (error: unknown) {
+      this.hostLog('warn', 'lead-up read failed on ' + kind + '/' + instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      return []
     }
   }
 

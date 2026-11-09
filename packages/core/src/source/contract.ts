@@ -128,6 +128,21 @@ export interface Source {
    * @returns the message, or undefined when the platform will not give it up.
    */
   message?(thread: ThreadRef, messageId: string): Promise<HistoryEntry | undefined>
+  /**
+   * Read back the last few messages of one conversation.
+   *
+   * People answer in the middle of a conversation: "这个" only means
+   * something next to what was said a minute ago. Ambient traffic is dropped
+   * before it reaches the model, so that lead-up cannot be remembered — it has
+   * to be fetched at the moment somebody finally asks.
+   *
+   * Optional for the same reason `message` is.
+   *
+   * @param thread - the conversation to read.
+   * @param limit - the most messages to return.
+   * @returns the messages, oldest first; empty when the platform will not say.
+   */
+  history?(thread: ThreadRef, limit: number): Promise<readonly HistoryEntry[]>
 }
 
 /**

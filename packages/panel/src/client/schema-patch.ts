@@ -40,11 +40,8 @@ export interface FieldSpec {
   /** The bounds the schema enforces, e.g. `1–16`, when it has any. */
   readonly range?: string
   /**
-   * What an empty control shows.
-   *
-   * The schema default when it has a textual form; the comment when it has
-   * none, because those are exactly the fields whose comment says what empty
-   * means (`留空用 …`). Deliberately not written unless the person typed.
+   * The schema default, shown in the empty control and deliberately not written
+   * unless the person typed. Never anything else: see {@link textOf}.
    */
   readonly placeholder?: string
   readonly step?: number
@@ -191,39 +188,26 @@ function rowsOf(
   return rows
 }
 
-/** Whether a control can show a placeholder at all: a tick box and a choice list cannot. */
-function showsPlaceholder(kind: FieldKind): boolean {
-  return kind === 'text'
-    || kind === 'number'
-    || kind === 'secret'
-    || kind === 'multiline'
-    || kind === 'stringList'
-    || kind === 'stringMap'
-}
-
 /**
- * The words a row carries: what its empty box says, and the line left under its
- * name once that box has taken what it can.
+ * The words a row carries: what its empty box shows, and the line under its name.
  *
- * A default with a textual form is the placeholder — an empty box naming the
- * value it will use is one field, not a field and a caption. The comment takes
- * that place when the default has no textual form (an empty string, a list, a
- * map), because those are the comments that say what empty means; and a comment
- * that moved into the box is not printed again underneath it.
+ * The placeholder is the schema default and nothing else. An empty box that
+ * names the value it will write is telling the truth; an empty box that carries
+ * a sentence about the field is claiming it will write that sentence, so a
+ * comment never goes there — it is the answer to a different question and stays
+ * under the name, where the person choosing a value actually reads it.
  *
- * @param row - the control this row got.
- * @param node - its schema node, which is where both strings live.
+ * @param node - the schema node, which is where both strings live.
  * @returns the placeholder, the hint, or both.
  */
-function textOf(row: FieldSpec, node: RawNode): Pick<FieldSpec, 'placeholder' | 'hint'> {
+function textOf(node: RawNode): Pick<FieldSpec, 'placeholder' | 'hint'> {
   const comment = node.meta?.['comment']
-  const said = typeof comment === 'string' && comment !== '' ? comment : undefined
+  const hint = typeof comment === 'string' && comment !== '' ? comment : undefined
   const fallback = placeholderOf(node.meta ?? {})
-  if (fallback !== undefined) {
-    return said === undefined ? { placeholder: fallback } : { placeholder: fallback, hint: said }
+  return {
+    ...(fallback === undefined ? {} : { placeholder: fallback }),
+    ...(hint === undefined ? {} : { hint }),
   }
-  if (said === undefined) return {}
-  return showsPlaceholder(row.kind) ? { placeholder: said } : { hint: said }
 }
 
 /** One schema node as a form row, or nothing when it has no control this form can draw honestly. */
@@ -234,7 +218,7 @@ function rowOf(
   refs: Record<string, unknown> | undefined,
 ): FieldSpec | undefined {
   const row = draftOf(path, label, node, refs)
-  return row === undefined ? undefined : { ...row, ...textOf(row, node) }
+  return row === undefined ? undefined : { ...row, ...textOf(node) }
 }
 
 /** The control one node gets, before the words that go with it. */

@@ -51,14 +51,6 @@ function omitting(rows: readonly FieldSpec[], skip: readonly string[]): readonly
   })
 }
 
-/** The text a multi-line control shows when the schema default has no textual form. */
-function placeholderOf(row: FieldSpec): string | undefined {
-  if (row.placeholder !== undefined) return row.placeholder
-  // A map has to be typed with its separator; without this hint the field is a
-  // box that refuses every line for a reason nobody can see.
-  return row.kind === 'stringMap' ? 'key=value' : undefined
-}
-
 /** The left column: what the field is called, its bounds, and the sentence its box could not hold. */
 function Label({ row, id }: { readonly row: FieldSpec; readonly id: string }): ReactElement {
   return (
@@ -85,8 +77,7 @@ function Control({
   readonly onEdit: (path: string, next: string | boolean) => void
 }): ReactElement {
   const text = typeof value === 'boolean' ? '' : value
-  const placeholder = placeholderOf(row)
-  const carrier = placeholder === undefined ? {} : { placeholder }
+  const carrier = row.placeholder === undefined ? {} : { placeholder: row.placeholder }
   if (row.kind === 'boolean') {
     return (
       <input

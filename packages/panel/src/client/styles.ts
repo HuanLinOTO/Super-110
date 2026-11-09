@@ -128,6 +128,9 @@ export const STYLES = [
   '.s110-empty { opacity: .55; font-size: 12px; }',
   '.s110-error { color: #b91c1c; font-size: 12px; }',
   '.s110-warn { color: #b45309; font-size: 12px; }',
+  // A value the page states rather than edits: same grid as an input, without
+  // the box that would promise typing into it.
+  '.s110-value { display: block; padding: 6px 2px; overflow-wrap: anywhere; }',
   // Two panes that scroll independently: the rail keeps the section list in
   // view while a long form moves under it.
   '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',

@@ -1,86 +1,74 @@
 /**
- * The model section: three linked selects on the harness's own row.
+ * The model section: what the bot runs on, said rather than chosen.
  *
- * A section of its own rather than a field of the bot row because the row it
- * edits is `agent-default-model` — the same value DSH uses when an agent has no
- * explicit choice, so there is exactly one model picker in the deployment.
+ * The row is the harness's own `agent-default-model` — the value every agent
+ * without an explicit choice inherits. It has exactly one writer already: the
+ * model selector in a session saves its pick as the default, so anything drawn
+ * here would be a second writer of the same row. Worse, it would be the writer
+ * that cannot show what a provider contributes to that selector.
  *
  * @module @super110/panel/client/ModelSection
  */
 
-import { useState } from 'react'
 import type { ReactElement } from 'react'
-import type { ConfigEntry, ModelCatalog } from './api.ts'
-import { saveSettings } from './api.ts'
-import { ModelPicker } from './ModelPicker.tsx'
-import { choiceFrom, choicePatch, type ModelChoice } from './model-choice.ts'
-import { MODEL_NS, rowLabel } from './names.ts'
+import type { ModelCatalog } from './api.ts'
+import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './model-choice.ts'
+import { MODEL_NS } from './names.ts'
 import type { SectionProps } from './sections.ts'
 
-/** The one row this section edits, drawn by a picker instead of three text boxes. */
-function ModelCard({
-  entry,
-  catalog,
-  onReload,
-}: {
-  readonly entry: ConfigEntry
-  readonly catalog: ModelCatalog | undefined
-  readonly onReload: () => void
-}): ReactElement {
-  const [choice, setChoice] = useState<ModelChoice>(() => choiceFrom(entry.value))
-  const [note, setNote] = useState<string | undefined>(undefined)
-  const [failed, setFailed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const patch = choicePatch(choiceFrom(entry.value), choice)
-  const changed = Object.keys(patch).length > 0
+/** An id the catalog does not know still has to render as something. */
+function named(id: string): string {
+  return id === '' ? '默认' : id
+}
 
-  const save = async (): Promise<void> => {
-    setBusy(true)
-    setNote(undefined)
-    try {
-      const result = await saveSettings(entry.ns, patch, entry.revision)
-      setFailed(!result.ok && !result.conflict)
-      if (result.ok) setNote('已保存')
-      else setNote(result.message)
-      // A conflict means someone else already wrote this row: their value is the
-      // newer truth, so reload instead of pushing our patch over it.
-      if (result.ok || result.conflict) onReload()
-    } finally {
-      setBusy(false)
-    }
-  }
-
+/** One name and its value, on the two-column grid the forms use. */
+function ValueRow({ label, value }: { readonly label: string; readonly value: string }): ReactElement {
   return (
-    <section className="s110-card">
-      <header>
-        <span className="s110-spacer" />
-        {note === undefined ? null : <span className={failed ? 's110-error' : 's110-sub'}>{note}</span>}
-        <button
-          className="s110-save"
-          type="button"
-          aria-label={'保存 ' + rowLabel(entry.ns)}
-          disabled={!changed || busy}
-          onClick={() => void save()}
-        >
-          {busy ? '保存中' : '保存'}
-        </button>
-      </header>
-      <ModelPicker catalog={catalog} value={choice} onChange={setChoice} />
-    </section>
+    <div className="s110-field">
+      <div className="s110-label">
+        <div className="s110-head">
+          <span className="s110-name">{label}</span>
+        </div>
+      </div>
+      <div className="s110-control">
+        <span className="s110-value">{value}</span>
+      </div>
+    </div>
   )
 }
 
 /**
  * Draw the model section.
  *
- * @param props - the section, the catalog and the reload sink.
- * @returns the picker card.
+ * @param props - the section, and the host catalog that turns ids into names.
+ * @returns the read-only card.
  */
-export function ModelSection({ section, catalog, onReload }: SectionProps): ReactElement {
+export function ModelSection({ section, catalog }: SectionProps): ReactElement {
   const entry = section.entries.find((candidate) => candidate.ns === MODEL_NS)
   // The section exists because that row does; an empty one would mean the host
   // listed the section without the row, which is drawn rather than hidden so it
   // can be seen and fixed.
   if (entry === undefined) return <div className="s110-empty">没有可编辑的配置</div>
-  return <ModelCard entry={entry} catalog={catalog} onReload={onReload} />
+  const choice = choiceFrom(entry.value)
+  const route: ModelCatalog | undefined = catalog
+  const provider = route?.providers.find((candidate) => candidate.id === choice.provider)
+  const model = modelOf(route, choice.provider, choice.model)
+  const effort = effortsOf(route, choice.provider, choice.model)
+    .find((candidate) => candidate.id === choice.effort)
+
+  return (
+    <section className="s110-card">
+      <header>
+        <span className="s110-sub">会话里用模型选择器选一次，这里就是默认</span>
+        <span className="s110-spacer" />
+      </header>
+      <div className="s110-form">
+        <ValueRow label="服务商" value={provider === undefined ? named(choice.provider) : providerLabel(provider)} />
+        <ValueRow label="模型" value={model === undefined ? named(choice.model) : modelLabel(model)} />
+        {choice.effort === ''
+          ? null
+          : <ValueRow label="思考等级" value={effort === undefined ? choice.effort : effort.name} />}
+      </div>
+    </section>
+  )
 }

@@ -17,11 +17,13 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
   BASE,
+  fetchChoices,
   fetchModels,
   fetchSettings,
   postTicketAction,
   previewOutbound,
   resetSession,
+  type ChoiceTable,
   type ModelCatalog,
   type PreviewView,
   type SettingsSnapshot,
@@ -237,6 +239,7 @@ export function PanelPage(): ReactElement {
   const [view, setView] = useState<'dashboard' | 'tickets' | 'settings'>('dashboard')
   const [settings, setSettings] = useState<SettingsSnapshot | undefined>(undefined)
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
+  const [choices, setChoices] = useState<ChoiceTable | undefined>(undefined)
   const [section, setSection] = useState<string | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
@@ -281,6 +284,14 @@ export function PanelPage(): ReactElement {
     }
   }, [])
 
+  const refreshChoices = useCallback(async (): Promise<void> => {
+    try {
+      setChoices(await fetchChoices())
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [])
+
   const onAct = useCallback((id: string, action: 'cancel' | 'retry'): void => {
     void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {})
       .then(() => refreshTickets())
@@ -304,12 +315,13 @@ export function PanelPage(): ReactElement {
     return () => stream.close()
   }, [refreshTickets, refreshSettings])
 
-  // The catalog is only read by the settings view, so it is fetched on arrival
+  // Both are only read by the settings view, so they are fetched on arrival
   // rather than on every dashboard load.
   useEffect(() => {
-    if (view !== 'settings' || catalog !== undefined) return
-    void refreshModels()
-  }, [view, catalog, refreshModels])
+    if (view !== 'settings') return
+    if (catalog === undefined) void refreshModels()
+    if (choices === undefined) void refreshChoices()
+  }, [view, catalog, choices, refreshModels, refreshChoices])
 
   const openSettings = (id: string): void => {
     setSection(id)
@@ -389,6 +401,7 @@ export function PanelPage(): ReactElement {
         <SettingsPage
           snapshot={settings}
           catalog={catalog}
+          choices={choices}
           activeId={section}
           onSelect={setSection}
           onReload={() => {

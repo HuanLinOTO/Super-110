@@ -17,11 +17,13 @@
 
 import { createHash } from 'node:crypto'
 import type {
+  AgentPresetService,
   ConfigEditorService,
   ConfigRowEntry,
   ConfigRowState,
   LlmModelInfo,
   LlmService,
+  PermissionPresetService,
 } from './contract.ts'
 
 /** What a masked secret looks like on the wire, and what a client sends back unchanged. */
@@ -477,4 +479,47 @@ export async function describeModels(llm: LlmService): Promise<ModelCatalog> {
     providers.push({ id: row.provider.id, name: row.provider.name, models: row.models.map(modelOf) })
   }
   return { providers, failures }
+}
+
+/** One choice list, keyed by the schema `role` that asked for it. */
+export interface ChoiceOption {
+  readonly value: string
+  readonly label: string
+}
+
+/**
+ * Read the value domains the host owns.
+ *
+ * Two Config fields name an agent preset and one names a permission preset.
+ * Both are strings as far as Schemastery is concerned, and both accept only what
+ * is registered right now — so the roster is read, never written down, and a
+ * deployment that registered one more preset gets one more option with no code
+ * change here.
+ *
+ * Absent services yield absent keys rather than empty lists: a field whose
+ * domain nobody can enumerate stays a text box, which is honest, instead of
+ * becoming a select with nothing to select.
+ *
+ * @param presets - the host agent-preset roster, when this deployment has one.
+ * @param permissions - the host permission-preset catalog, when it has one.
+ * @returns the choice lists, addressed by schema role.
+ */
+export async function describeChoices(
+  presets: AgentPresetService | undefined,
+  permissions: PermissionPresetService | undefined,
+): Promise<Record<string, readonly ChoiceOption[]>> {
+  const choices: Record<string, readonly ChoiceOption[]> = {}
+  if (presets !== undefined) {
+    choices['preset'] = (await presets.list()).map((preset) => ({
+      value: preset.id,
+      label: preset.broken === undefined ? preset.name ?? preset.id : (preset.name ?? preset.id) + '（加载失败）',
+    }))
+  }
+  if (permissions !== undefined) {
+    choices['permission-preset'] = permissions.catalog().options.map((option) => ({
+      value: option.value,
+      label: option.name,
+    }))
+  }
+  return choices
 }

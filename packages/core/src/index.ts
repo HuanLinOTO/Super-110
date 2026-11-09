@@ -207,15 +207,22 @@ export const Config: Schema<Config> = Schema.object({
     .description('工人思考等级')
     .comment('空表示跟随上级这一轮')
     .default(''),
+  // The three preset fields declare a string and a role, not an enumeration:
+  // which presets exist is decided at load time by whoever registered them, so
+  // writing the list here would go stale the moment a package is added. The
+  // role is what lets the settings form ask the running process instead.
   permissionPreset: Schema.string()
+    .role('permission-preset')
     .description('上级权限预设')
     .comment('十一灵自己的会话用哪个 DSH 权限预设')
     .default('workspace-write'),
   workerAgentPreset: Schema.string()
+    .role('preset')
     .description('工人预设')
     .comment('换预设是让工人比上级多拿工具的唯一办法')
     .default('super110-worker'),
   superAgentPreset: Schema.string()
+    .role('preset')
     .description('上级预设')
     .comment('只对新建的会话生效，已开的会话保持原来的装配')
     .default('super110-router'),

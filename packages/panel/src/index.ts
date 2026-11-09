@@ -1,6 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { ConfigEditorService, LlmService, PanelService, WebServerService } from './contract.ts'
+import type {
+  AgentPresetService,
+  ConfigEditorService,
+  LlmService,
+  PanelService,
+  PermissionPresetService,
+  WebServerService,
+} from './contract.ts'
 import { createPanel, normalizeBase } from './routes.ts'
 import { createSectionRegistry } from './settings.ts'
 
@@ -105,6 +112,8 @@ export function apply(ctx: Context, config: Config): void {
       registry,
       configEditor: hostService<ConfigEditorService>(scope, 'configEditor'),
       llm: hostService<LlmService>(scope, 'llm'),
+      agentPresets: hostService<AgentPresetService>(scope, 'agentPresets'),
+      permissionPresets: hostService<PermissionPresetService>(scope, 'permissionPresets'),
     })
     scope.effect(() => {
       const unmount = server.register({ kind: 'prefix', path: base, handler: panel.handler })

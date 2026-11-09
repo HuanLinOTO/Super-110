@@ -180,6 +180,37 @@ export interface LlmService {
   listModels(provider: string): Promise<readonly LlmModelInfo[]>
 }
 
+/** One agent preset as the host roster names it. */
+export interface AgentPresetInfo {
+  readonly id: string
+  /** Display name; the id stands in when the preset has none. */
+  readonly name?: string
+  /** Set when the preset failed to activate, which makes it unusable rather than unlisted. */
+  readonly broken?: string
+}
+
+/**
+ * The host agent-preset roster.
+ *
+ * Read instead of declared: a preset exists because a plugin registered it, so
+ * the only honest list of what `workerAgentPreset` accepts is the live registry.
+ * A schema can say the field is a string; it cannot say which strings.
+ */
+export interface AgentPresetService {
+  list(): Promise<readonly AgentPresetInfo[]>
+}
+
+/** One switchable permission preset. */
+export interface PermissionPresetInfo {
+  readonly value: string
+  readonly name: string
+}
+
+/** The host permission-preset catalog, read for the same reason as the roster above. */
+export interface PermissionPresetService {
+  catalog(): { readonly options: readonly PermissionPresetInfo[] }
+}
+
 /** The host web server, reduced to the one method used here. */
 export interface WebServerRoute {
   readonly kind: 'prefix'

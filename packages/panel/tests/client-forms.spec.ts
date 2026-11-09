@@ -92,6 +92,35 @@ describe('schema rows', () => {
   })
 })
 
+describe('host-owned value domains', () => {
+  const choices = {
+    preset: [{ value: 'super110-router', label: 'Router' }],
+    'permission-preset': [{ value: 'workspace-write', label: 'Workspace Write' }],
+  }
+  const withChoices = new Map(fieldsOf(Config, choices).map((row) => [row.path, row]))
+
+  it('turns a role with a published domain into a choice list', () => {
+    expect(withChoices.get('workerAgentPreset')?.kind).toBe('select')
+    expect(withChoices.get('workerAgentPreset')?.options?.map((option) => option.value)).toEqual(['super110-router'])
+    expect(withChoices.get('superAgentPreset')?.kind).toBe('select')
+    expect(withChoices.get('permissionPreset')?.kind).toBe('select')
+    // Changing the control does not cost the field its sentence.
+    expect(withChoices.get('workerAgentPreset')?.hint).toBe('换预设是让工人比上级多拿工具的唯一办法')
+  })
+
+  it('leaves the field a plain string when the host published no domain', () => {
+    // A headless deployment has no preset registry. A select with nothing to
+    // select would be worse than the box that still accepts an id.
+    expect(byPath.get('workerAgentPreset')?.kind).toBe('text')
+    expect(byPath.get('permissionPreset')?.kind).toBe('text')
+  })
+
+  it('does not turn the other string roles into choice lists', () => {
+    expect(withChoices.get('persona')?.kind).toBe('multiline')
+    expect(withChoices.get('stateDir')?.kind).toBe('text')
+  })
+})
+
 describe('form blocks', () => {
   /** Two blocks of the core row, and the rest left unclaimed on purpose. */
   const claims = [

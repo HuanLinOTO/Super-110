@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createPanel, normalizeBase, restOf, type Panel } from '../src/routes.ts'
+import { createPanel, normalizeBase, restOf, type Panel, type PanelOptions } from '../src/routes.ts'
 import { FakeService, call, ticket } from './fake-panel.ts'
 
 const BASE = '/super110'
 
-function panelOf(service: FakeService): Panel {
-  return createPanel({ service, base: BASE, endedLimit: 20, sseIntervalMs: 2000 })
+function panelOf(service: FakeService, extra: Partial<PanelOptions> = {}): Panel {
+  return createPanel({ service, base: BASE, endedLimit: 20, sseIntervalMs: 2000, ...extra })
 }
 
 describe('route table', () => {
@@ -37,6 +37,40 @@ describe('route table', () => {
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
     expect(json).toEqual({ error: 'method not allowed' })
+  })
+})
+
+describe('GET /api/choices', () => {
+  it('serves the preset rosters a schema cannot spell out', async () => {
+    const panel = panelOf(new FakeService(), {
+      agentPresets: {
+        list: async () => [
+          { id: 'super110-router', name: 'Router' },
+          // A preset that failed to activate is still listed: hiding it would
+          // leave a config naming something the page cannot show.
+          { id: 'gone', broken: 'boom' },
+        ],
+      },
+      permissionPresets: {
+        catalog: () => ({ options: [{ value: 'workspace-write', name: 'Workspace Write' }] }),
+      },
+    })
+
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/choices' })
+    expect(response.status).toBe(200)
+    expect(json).toEqual({
+      preset: [
+        { value: 'super110-router', label: 'Router' },
+        { value: 'gone', label: 'gone（加载失败）' },
+      ],
+      'permission-preset': [{ value: 'workspace-write', label: 'Workspace Write' }],
+    })
+  })
+
+  it('omits a domain nobody can enumerate, so the field stays a text box', async () => {
+    const panel = panelOf(new FakeService())
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/choices' })
+    expect(json).toEqual({})
   })
 })
 

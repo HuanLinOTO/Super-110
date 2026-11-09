@@ -95,6 +95,33 @@ export interface SourceHost {
   log(level: 'info' | 'warn' | 'error', message: string, detail?: unknown): void
 }
 
+/**
+ * What a source knows about itself right now.
+ *
+ * Read-only and optional: a source that cannot tell the time of day simply does
+ * not implement {@link Source.status}, and the panel draws nothing rather than
+ * a row of zeros that would read as "connected but idle".
+ */
+export interface SourceStatus {
+  /** Whether the link to the platform is up, coming up, or down. */
+  readonly link: 'up' | 'connecting' | 'down'
+  /** Why it is not up, when the source can say. */
+  readonly detail?: string
+  /** Events received in the last minute. */
+  readonly inboundPerMinute: number
+  /** Messages sent in the last minute. */
+  readonly outboundPerMinute: number
+  /** Who the bot is on this platform, once the platform has answered. */
+  readonly self?: {
+    readonly id: string
+    readonly name: string
+    /** Avatar URL the platform publishes, when it publishes one. */
+    readonly avatar?: string
+  }
+  /** Where this instance dials or listens, because a deployment may run several. */
+  readonly endpoint?: string
+}
+
 /** A running source instance. */
 export interface Source {
   readonly kind: string
@@ -158,6 +185,16 @@ export interface Source {
    * @returns the contained messages, oldest first; empty when unavailable.
    */
   forward?(thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[]>
+  /**
+   * Report this source's own health.
+   *
+   * Optional because it is a report, not a capability: nothing in the core
+   * routes on it, and a platform that cannot measure itself must still be able
+   * to speak.
+   *
+   * @returns the current link state, recent traffic, and who the bot is.
+   */
+  status?(): SourceStatus
 }
 
 /**

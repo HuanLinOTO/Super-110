@@ -20,6 +20,7 @@ import {
   fetchChoices,
   fetchModels,
   fetchSettings,
+  fetchSources,
   postTicketAction,
   previewOutbound,
   resetSession,
@@ -27,6 +28,7 @@ import {
   type ModelCatalog,
   type PreviewView,
   type SettingsSnapshot,
+  type SourceHealth,
 } from './api.ts'
 import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './model-choice.ts'
 import { CORE_NS, MODEL_NS } from './names.ts'
@@ -240,6 +242,7 @@ export function PanelPage(): ReactElement {
   const [settings, setSettings] = useState<SettingsSnapshot | undefined>(undefined)
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
   const [choices, setChoices] = useState<ChoiceTable | undefined>(undefined)
+  const [sources, setSources] = useState<readonly SourceHealth[]>([])
   const [section, setSection] = useState<string | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
@@ -292,6 +295,14 @@ export function PanelPage(): ReactElement {
     }
   }, [])
 
+  const refreshSources = useCallback(async (): Promise<void> => {
+    try {
+      setSources(await fetchSources())
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [])
+
   const onAct = useCallback((id: string, action: 'cancel' | 'retry'): void => {
     void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {})
       .then(() => refreshTickets())
@@ -321,7 +332,10 @@ export function PanelPage(): ReactElement {
     if (view !== 'settings') return
     if (catalog === undefined) void refreshModels()
     if (choices === undefined) void refreshChoices()
-  }, [view, catalog, choices, refreshModels, refreshChoices])
+    // Health is not cached: it is the answer to "right now", and a stale one is
+    // worse than none.
+    void refreshSources()
+  }, [view, catalog, choices, refreshModels, refreshChoices, refreshSources])
 
   const openSettings = (id: string): void => {
     setSection(id)
@@ -412,6 +426,7 @@ export function PanelPage(): ReactElement {
           snapshot={settings}
           catalog={catalog}
           choices={choices}
+          sources={sources}
           activeId={section}
           onSelect={setSection}
           onReload={() => {

@@ -140,6 +140,7 @@ describe('group policy', () => {
     })
     expect(response.status).toBe(200)
     expect(json).toEqual({
+      listenMode: 'allowlist',
       listenGroups: ['1001'],
       adminOnlyGroups: ['2002'],
       listenPrivate: ['3003'],
@@ -158,6 +159,41 @@ describe('group policy', () => {
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
     expect(service.policy.listenGroups).toEqual(['1001'])
+  })
+})
+
+describe('source health', () => {
+  it('reports what each live source says about itself', async () => {
+    const service = new FakeService()
+    service.sources = [{
+      kind: 'onebot',
+      instance: 'default',
+      status: {
+        link: 'up',
+        inboundPerMinute: 6,
+        outboundPerMinute: 2,
+        self: { id: '2690838570', name: '谷谷布' },
+        endpoint: 'ws://127.0.0.1:3001',
+      },
+    }]
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/sources',
+    })
+    expect(response.status).toBe(200)
+    expect(json).toEqual({ sources: service.sources })
+  })
+
+  it('is read-only: there is nothing here to write', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/sources',
+      method: 'POST',
+      body: {},
+    })
+    expect(response.status).toBe(405)
+    expect(response.headers['Allow']).toBe('GET')
   })
 })
 

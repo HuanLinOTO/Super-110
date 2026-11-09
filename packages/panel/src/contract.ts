@@ -83,6 +83,25 @@ export interface PreviewView {
   readonly message: string
 }
 
+/** One live source, as its health card draws it. */
+export interface SourceHealthView {
+  readonly kind: string
+  readonly instance: string
+  /** Absent when the source keeps no self-description. */
+  readonly status?: {
+    readonly link: 'up' | 'connecting' | 'down'
+    readonly detail?: string
+    readonly inboundPerMinute: number
+    readonly outboundPerMinute: number
+    readonly self?: {
+      readonly id: string
+      readonly name: string
+      readonly avatar?: string
+    }
+    readonly endpoint?: string
+  }
+}
+
 /** The service this plugin renders. */
 export interface PanelService {
   listTickets(filter?: { status?: TicketStatus }): TicketView[]
@@ -93,6 +112,8 @@ export interface PanelService {
   stageOf(id: string): string | undefined
   /** Read-only: who may wake the bot is config, written through the config editor. */
   groupPolicy(): GroupPolicyView
+  /** Read-only: what each live source says about itself right now. */
+  sourceStatuses(): readonly SourceHealthView[]
   previewOutbound(input: PreviewInput): PreviewView
   /**
    * Forget the resident conversation and start a new one.

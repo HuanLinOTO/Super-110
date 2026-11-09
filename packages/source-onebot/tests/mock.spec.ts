@@ -49,8 +49,10 @@ describe('MockOneBot.expectAction', () => {
     )
   })
 
-  it('fails when nothing has been sent at all', async () => {
-    const { mock } = await serving()
+  // Not `serving()`: connecting itself asks the implementation who we are, so a
+  // live source always has one action on the record.
+  it('fails when nothing has been sent at all', () => {
+    const mock = new MockOneBot({ selfId: SELF, groupNames: {} })
     expect(() => mock.expectAction('send_group_msg')).toThrow(/no action was sent/)
   })
 })

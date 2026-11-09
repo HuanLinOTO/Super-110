@@ -13,7 +13,7 @@
  * @module @super110/source-onebot/source
  */
 
-import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, ThreadRef } from '@super110/core'
+import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, SourceStatus, ThreadRef } from '@super110/core'
 import { OneBotClient } from './client.ts'
 import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
@@ -25,6 +25,36 @@ const OWN_MESSAGE_MEMORY = 512
 const GROUP_NAME_TTL_MS = 10 * 60 * 1000
 /** Milliseconds to wait between two outbound messages. */
 const DEFAULT_MIN_SEND_INTERVAL = 800
+/** How much traffic the health card counts, and how far back it looks. */
+const TRAFFIC_WINDOW_MS = 60_000
+
+/**
+ * Messages per minute, over a sliding window.
+ *
+ * A counter that reset on the minute would keep claiming "12/min" for up to a
+ * minute after the traffic stopped. The window slides, so the number falls as
+ * the conversation does.
+ */
+class RecentTraffic {
+  private readonly stamps: number[] = []
+
+  /** Record one message, now or at a given time. */
+  hit(now: number = Date.now()): void {
+    this.stamps.push(now)
+  }
+
+  /** How many landed inside the window. */
+  perMinute(now: number = Date.now()): number {
+    const cutoff = now - TRAFFIC_WINDOW_MS
+    while (this.stamps.length > 0 && this.stamps[0] !== undefined && this.stamps[0] < cutoff) this.stamps.shift()
+    return this.stamps.length
+  }
+}
+
+/** The avatar a QQ number publishes; the platform has no better one to offer. */
+function avatarOf(id: string): string | undefined {
+  return /^\d+$/.test(id) ? 'https://q1.qlogo.cn/g?b=qq&nk=' + id + '&s=100' : undefined
+}
 
 /**
  * One attachment this source knows how to send.
@@ -76,6 +106,11 @@ export class OneBotSource implements Source {
   private readonly transport: OneBotTransport
   private readonly ownMessageIds = new Set<string>()
   private readonly groupNames = new Map<string, { name: string; at: number }>()
+  private readonly inbound = new RecentTraffic()
+  private readonly outbound = new RecentTraffic()
+  private link: SourceStatus['link'] = 'down'
+  private detail: string | undefined
+  private self: NonNullable<SourceStatus['self']>
   private sendChain: Promise<void> = Promise.resolve()
   private lastSendAt = 0
 
@@ -84,10 +119,21 @@ export class OneBotSource implements Source {
     private readonly host: SourceHost,
   ) {
     this.instance = options.instance
+    // The configured id is the fallback identity: it is known before the first
+    // packet, and a card that says nothing until the platform answers is a card
+    // that is blank exactly when something is wrong.
+    const avatar = avatarOf(options.selfId)
+    this.self = { id: options.selfId, name: options.selfId, ...(avatar === undefined ? {} : { avatar }) }
     const label = describe(options)
     const onStateChange = (state: 'connecting' | 'open' | 'closed', detail?: string): void => {
-      if (state === 'open') this.host.log('info', 'connected to ' + label)
-      else if (state === 'closed') this.host.log('warn', 'connection closed' + (detail === undefined ? '' : ': ' + detail))
+      this.link = state === 'open' ? 'up' : state === 'connecting' ? 'connecting' : 'down'
+      this.detail = state === 'closed' ? detail : undefined
+      if (state === 'open') {
+        this.host.log('info', 'connected to ' + label)
+        void this.loadSelf()
+      } else if (state === 'closed') {
+        this.host.log('warn', 'connection closed' + (detail === undefined ? '' : ': ' + detail))
+      }
     }
     const onEvent = (event: Record<string, unknown>): void => {
       void this.dispatch(event as OneBotEvent)
@@ -121,6 +167,38 @@ export class OneBotSource implements Source {
   /** The port actually bound in reverse mode; undefined while forwarding. */
   get port(): number | undefined {
     return this.transport.port
+  }
+
+  /**
+   * Where this connection stands, and what has moved through it lately.
+   *
+   * @returns the link state, the last minute's traffic, and the bot's identity.
+   */
+  status(): SourceStatus {
+    return {
+      link: this.link,
+      ...(this.detail === undefined ? {} : { detail: this.detail }),
+      inboundPerMinute: this.inbound.perMinute(),
+      outboundPerMinute: this.outbound.perMinute(),
+      self: this.self,
+      endpoint: describe(this.options),
+    }
+  }
+
+  /** Ask the platform who we are; a refusal leaves the configured id in place. */
+  private async loadSelf(): Promise<void> {
+    try {
+      const response = await this.transport.call('get_login_info', {})
+      const data = response.data as { user_id?: unknown; nickname?: unknown } | undefined
+      const id = typeof data?.user_id === 'string' || typeof data?.user_id === 'number'
+        ? String(data.user_id)
+        : this.self.id
+      const name = typeof data?.nickname === 'string' && data.nickname !== '' ? data.nickname : this.self.name
+      const avatar = avatarOf(id)
+      this.self = { id, name, ...(avatar === undefined ? {} : { avatar }) }
+    } catch {
+      // A missing nickname only costs the card a label.
+    }
   }
 
   async start(): Promise<void> {
@@ -159,6 +237,7 @@ export class OneBotSource implements Source {
     if (response.retcode !== 0) {
       throw new Error(`onebot: send failed (${response.retcode}): ${response.wording ?? response.status}`)
     }
+    this.outbound.hit()
     const messageId = extractMessageId(response)
     if (messageId !== undefined) this.rememberOwnMessage(messageId)
     return { thread, ...(messageId === undefined ? {} : { messageId }) }
@@ -242,6 +321,9 @@ export class OneBotSource implements Source {
 
   private async dispatch(event: OneBotEvent): Promise<void> {
     try {
+      // Counted before anything can drop it: this is what the link carried, not
+      // what was worth answering.
+      this.inbound.hit()
       const groupName = await this.groupNameOf(event)
       const normalized: InboundEvent | undefined = normalizeEvent(event, {
         instance: this.instance,

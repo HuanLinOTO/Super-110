@@ -13,10 +13,14 @@ import { MODEL_SECTION_ID } from './names.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
 import { PanelPage } from './PanelPage.tsx'
-import { registerSection } from './sections.ts'
+import { registerSection, registerSectionHeader } from './sections.ts'
+import { SourceHealthCard } from './SourceHealth.tsx'
 
 /** One id, used for both the rail entry and the page it opens. */
 export const PANEL_ID = 'super110'
+
+/** The settings section the OneBot row is filed under, and the source kind it names. */
+const ONEBOT = 'onebot'
 
 /** `slots` is all this half needs from the shell. */
 export const inject = ['slots']
@@ -47,6 +51,12 @@ export function apply(ctx: Context): void {
   // claim lives in this package, which is the only thing that can write the
   // page's own map.
   ctx.effect(() => registerSection(MODEL_SECTION_ID, ModelSection))
+
+  // An adapter's page opens with its own health: "is it running" is the question
+  // that brought someone here, and it is answerable before any field is read.
+  ctx.effect(() => registerSectionHeader(ONEBOT, (props) => (
+    <SourceHealthCard kind={ONEBOT} sources={props.sources} />
+  )))
 
   ctx.effect(() =>
     slots.inject('main', () =>

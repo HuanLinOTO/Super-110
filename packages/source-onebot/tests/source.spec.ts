@@ -27,6 +27,17 @@ function fakeServer(options: { retcode?: number } = {}): Fake {
       readyState: 0,
       send(data: string) {
         const command = JSON.parse(data) as Record<string, unknown> & { action: string; echo: number }
+        // Identity is a query, not a send: keeping it out of `sent` is what lets
+        // a test say "nothing went out" and mean it.
+        if (command.action === 'get_login_info') {
+          setTimeout(() => {
+            const payload = {
+              status: 'ok', retcode: 0, data: { user_id: 2690838570, nickname: '谷谷布' }, echo: command.echo,
+            }
+            for (const handler of handlers['message'] ?? []) handler({ data: JSON.stringify(payload) })
+          }, 0)
+          return
+        }
         sent.push(command)
         setTimeout(() => {
           const payload =

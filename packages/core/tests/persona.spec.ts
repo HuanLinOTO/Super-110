@@ -46,6 +46,13 @@ describe('SENSITIVE_RULE', () => {
     expect(SENSITIVE_RULE).toContain('下一轮不继承')
   })
 
+  it('refuses early instead of carrying the request up to the owner', () => {
+    // Turning somebody else's over-reach into the owner's todo list is
+    // harassment dressed as diligence. A refusal ends the turn.
+    expect(SENSITIVE_RULE).toContain('不要查、不要派单、不要发出')
+    expect(SENSITIVE_RULE).toContain('不要把内容私聊给主人')
+  })
+
   it('fails closed when the answer is unclear', () => {
     expect(SENSITIVE_RULE).toContain('拿不准就不发')
   })

@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-09 · `pnpm check` = **506 tests passed / 2 skipped / 40 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / bundle）。
+> 最后更新：2026-11-09 · `pnpm check` = **514 tests passed / 2 skipped / 42 spec files**，typecheck 覆盖 **7 个 project**（core / source-onebot / tool-image-gen / tool-md2img / panel / preset / bundle）。
 
 ## DoD 对照
 
@@ -12,7 +12,7 @@
 | 3 | WebUI 面板 | **达成** | 独立包 `@super110/panel`：三块（票据 / 群策略 / 出站预览）+ REST + SSE；真机 `GET /super110` → 200 / 11331 B，`GET /super110/api/tickets` → `{"waiting":[],"working":[],"ended":[]}` |
 | 4 | 文档 | **达成** | `architecture.md`、`cookbook-add-source.md`、`cookbook-add-tool.md`、`deploy.md`、本文件 |
 | 5 | 权限栅栏（参考 koishi） | **达成** | `packages/core/src/permission`：`guest < member < admin < owner` + 五个 capability + 默认策略表 + `permissionPolicy` 覆盖；`gate.ts` 的 `maySpeak` 是它的一层皮；54 项测试含「capability × role」矩阵与 fail-closed |
-| 6 | 配置项全在 `cordis.patch.yml` + 看板/分栏设置页 + 插件可挂分区 | **达成** | 读写走 `ctx.configEditor`（schema 校验 → 文件锁 → 原子写 → 该行重载）；真机：`GET /api/settings` 三个分区（模型/机器人/面板）、`POST /api/settings/super110-core` 改 `maxWorkers` 落盘并重载（浏览器里改「工人数」→ 保存 → `maxWorkers: 4` 进 patch 文件 → 再改回 3）、旧 revision 写回 409；分区是 slot（`ctx.super110Settings`），`@super110/tool-image-gen` / `@super110/tool-md2img` 各自注册。页面自身是可滚的（左栏与表单各自滚，保存按钮吸顶）；一行内部再分块（`SettingsSection.groups`，核心行 7 块、OneBot 行 2 块）；每个字段三层：名字（`description`）/ 控件 / 说明（`comment`），右侧带类型与取值范围（`1–16 数字`） |
+| 6 | 配置项全在 `cordis.patch.yml` + 看板/分栏设置页 + 插件可挂分区 | **达成** | 读写走 `ctx.configEditor`（schema 校验 → 文件锁 → 原子写 → 该行重载）；真机：`GET /api/settings` 五个分区（模型/核心/OneBot/面板/长文转图），一个包一个分区、`POST /api/settings/super110-core` 改 `maxWorkers` 落盘并重载（浏览器里改「工人数」→ 保存 → `maxWorkers: 4` 进 patch 文件 → 再改回 3）、旧 revision 写回 409；分区是 slot（`ctx.super110Settings`），**每个包在`apply` 里用 `claimSettingsSection`（`@super110/core`）认领自己那一项**，panel 只留它自己的两行（模型是宿主的行，面板是它自己）。页面自身是可滚的（左栏与表单各自滚，保存按钮吸顶）；一行内部再分块（`SettingsSection.groups`，核心行 7 块、OneBot 行 2 块）；每个字段三层：名字（`description`）/ 控件 / 说明（`comment`），右侧带类型与取值范围（`1–16 数字`） |
 | 7 | 模型交给 DSH 自己的模型管理 | **达成** | 删掉自带 `llmProvider`/`llmModel`/`superReasoningEffort`；`agents.create/resume` 的 `agentOptions` 只留 `maxTokens`，路由由 `ctx.agentDefaultModel`（`agent-default-model` 行）决定；设置页「模型」分区的选择器直接写那一行 |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）
@@ -184,4 +184,8 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 46. **插件页面必须自己滚，否则下半页不存在**：shell 的 `.centerCol`/`.mainPanel` 是 `display:flex; flex-direction:column` + `overflow:hidden`（`packages/client/ui-layout/src/client/AppFrame.module.css`）——它把主区域的完整高度交给插件页面，并且**自己一个像素也不滚**。所以页面根节点要 `height:100%; min-height:0` 并自带滚动容器（`min-height:0; overflow-y:auto`），官方整页（`ui-plugin-manager` 的 `.page` / `.pageBody`）就是这个形状。`min-height:0` 不是可选的：flex/grid 子项默认 `min-height:auto`，不给它 0 就不肯收缩，`overflow` 于是永远撑不出效果。同一份改动的另一半是**保存按钮吸顶**——一行 24 个字段比视口长，按钮留在底部等于「改完还得滑过所有没改的东西才能存」。
 47. **一个字段要两个字符串槽位，不是一个**：Schemastery 的 `description` 是**名字**，`comment` 是名字下面那句（`Meta` 里两个字段都有，`toJSON()` 都会带上）。把括号说明塞进 `description`（`状态目录（留空用 DSH_HOME/super110）`）的失败方式很具体：它既不是标签也不是句子，24 个字段排下来就是一片括号。**类型不用额外声明**，从 schema 直接推得出来：`number`/`boolean`/`union(字面量)`→枚举/`array(string)`→列表/`dict(string)`→键值/`role('secret')`→密钥/`role('multiline')`→多行，再把 `min`/`max` 拼成 `1–16`。于是「这是什么值」在聚焦之前就有答案。
 48. **分组是视图的事，不要改 Config 的结构**：把 24 个平铺字段改成嵌套 `Schema.object` 只在页面上换来几个小标题，代价是 **439 处引用、33 个文件**（含一大批 fake config 的测试）全部要改成 `config.limits.maxWorkers`。改成 `SettingsSection.groups`（`{row, title, fields[]}`）：由认领分区的包声明，服务端原样透传，客户端 `splitIntoGroups` 切开。两条兜底让手写清单不会变成陷阱——**没被任何块列出的字段落到末尾的无标题块**（新加的字段不会消失）、**字段全没了的块不画**（不留空标题）；再加一条防漂移测试：分组表里的字段名与 core schema 的字段名两个方向都相等，改了名而清单没跟就红。
-49. **白名单属于配置，不属于存储**：`allowGroups`/`allowPrivate`/`adminOnlyGroups` 曾经在 `super110_listen` 存储域里存第二份，于是「谁能让机器人说话」有两个答案，第一个只写一边的人就开始怀疑人生。storage 只留票据（`super110_ticket`）；群策略的唯一真相是 profile patch，改它走设置页。运行时没有任何 setter——`groupPolicy()` 是只读的。
+49. **一个分区就是一个包的行，不是部署方手写的桶**：「机器人」曾经把 `super110-core` 和 `super110-onebot` 两张卡塞进同一个分区，理由是「它们都是机器人」。后果是左栏三项里有一项装着两个包，点进去还得自己分辨哪个字段属于谁——而每个包本来就最清楚自己有哪些字段、该怎么分组。改成每个包在 `apply` 里 `claimSettingsSection(ctx, {id, title, order, entries, groups})` 之后，panel 只剩「模型」（宿主自己的 `agent-default-model` 行）和「面板」两项，加一个包不再需要编辑 panel。
+    两条配套纪律：**认领要放在 `apply` 的早退之前**——OneBot 没填 endpoint 时直接 `return`，而那一刻恰恰是最需要打开设置页把它填上的时候；**一个分区只有一行时不画卡片标题**——左栏已经写了那一行叫什么，卡头再写一遍是同一层信息说两次（「模型」分区里卡头叫「模型」、第一个字段也叫「模型」就是这种），行名留在保存按钮的 `aria-label` 上。
+50. **认领要 `ctx.inject`，不能 `ctx.get` 读一次**：`get('super110Settings', false)` 在 `apply` 里只读一次，于是分区出不出现取决于 profile 的行序——panel 排在后面就被静默丢掉，没有任何报错。`ctx.inject(['super110Settings'], scope => …)` 是声明式依赖：面板起来时回调、面板走了回调里的 disposer 跑，与顺序无关。测试用一个假 `inject`（依赖齐了就回调，否则排队，`mountPanel()` 手动放行）就能覆盖「panel 后加载」这条路径。
+51. **HMR 不换已经 `provide` 出去的 service**（现象，根因未查）：热替换 panel 之后 `GET /api/settings` 同时返回旧的 `bot` 分区和新的 `core` 分区——旧实例的 registry 仍在被服务，新 core 的认领也写进了那个旧 registry；重启后一切正常。所以**动「谁 provide 什么」这类结构性改动别指望热替换**，`pnpm run check` 之后重启一次再验收；纯字段、文案、样式的改动热替换是可靠的（实测 pid 不变、`dsh web:` 全程一条）。
+52. **白名单属于配置，不属于存储**：`allowGroups`/`allowPrivate`/`adminOnlyGroups` 曾经在 `super110_listen` 存储域里存第二份，于是「谁能让机器人说话」有两个答案，第一个只写一边的人就开始怀疑人生。storage 只留票据（`super110_ticket`）；群策略的唯一真相是 profile patch，改它走设置页。运行时没有任何 setter——`groupPolicy()` 是只读的。

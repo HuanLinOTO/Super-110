@@ -11,6 +11,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import type { SourceFactory } from '@super110/core'
 import { OneBotSource } from './source.ts'
 
@@ -101,7 +102,29 @@ export const Config: Schema<Config> = Schema.object({
 /** The instance name a single configured connection reports as. */
 export const INSTANCE = 'default'
 
+/**
+ * How this row's fields are grouped on the settings page.
+ *
+ * `reverse` is left out on purpose: it is an object with its own name, so it
+ * draws as a named block already and giving it a block would print that name
+ * twice. It lands in the trailing block instead.
+ */
+export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
+  { row: name, title: '连接', fields: ['mode', 'endpoint', 'token', 'selfId'] },
+  { row: name, title: '重连与限流', fields: ['reconnectDelayMs', 'requestTimeoutMs', 'minSendIntervalMs'] },
+]
+
 export function apply(ctx: Context, config: Config): void {
+  // Claimed before anything can return early: an unconfigured row is exactly
+  // when somebody needs to open the settings page and fill it in.
+  claimSettingsSection(ctx, {
+    id: 'onebot',
+    title: 'OneBot',
+    order: 12,
+    entries: [name],
+    groups: CONFIG_GROUPS,
+  })
+
   const listening = config.mode === 'reverse'
   if (config.selfId === '' || (!listening && config.endpoint === '')) {
     // Loud, but not fatal: a profile may legitimately ship this row disabled and

@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { Super110 } from './service.ts'
+import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.ts'
 
 export * from './agent/message-source.ts'
 export * from './agent/super-session.ts'
@@ -26,6 +27,7 @@ export * from './domain/model.ts'
 export * from './domain/stage.ts'
 export * from './domain/store.ts'
 export * from './permission/index.ts'
+export * from './settings-slot.ts'
 export * from './prompt/persona.ts'
 export * from './service.ts'
 export * from './agent/super-session.ts'
@@ -248,6 +250,45 @@ export const Config: Schema<Config> = Schema.object({
 })
 
 /**
+ * How this row's fields are grouped on the settings page.
+ *
+ * Named here, next to the schema it describes, because it is a statement about
+ * *these* fields: fourteen of them are one flat column of numbers otherwise.
+ * The names are the schema's own top-level keys — a field left out still shows,
+ * in a trailing block, so this list cannot hide one by omission.
+ *
+ * Grouping the Config itself (`Schema.object({ limits: … })`) would say the same
+ * thing at the cost of moving every `config.x` in this package.
+ */
+export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
+  { row: name, title: '存储', fields: ['stateDir'] },
+  { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens'] },
+  {
+    row: name,
+    title: '超时与巡检',
+    fields: [
+      'heartbeatTimeoutMs',
+      'workerTurnTimeoutMs',
+      'backgroundJobLimitMs',
+      'superTurnTimeoutMs',
+      'watchdogIntervalMs',
+    ],
+  },
+  { row: name, title: '回话', fields: ['replyMaxChars', 'longDocMinChars', 'md2imgMaxMarkdownChars'] },
+  { row: name, title: '人设', fields: ['persona'] },
+  {
+    row: name,
+    title: '谁能用',
+    fields: ['allowGroups', 'allowPrivate', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
+  },
+  {
+    row: name,
+    title: '派单',
+    fields: ['superAgentPreset', 'workerAgentPreset', 'workerReasoningEffort', 'permissionPreset', 'sendTargets'],
+  },
+]
+
+/**
  * Resolve the state directory: an explicit value wins; otherwise the profile's
  * `DSH_HOME` (falling back to `~/.dsh`) holds a `super110` directory.
  *
@@ -281,6 +322,18 @@ export function prepareStateDir(configured: string, env: NodeJS.ProcessEnv = pro
 export function apply(ctx: Context, config: Config): void {
   const stateDir = prepareStateDir(config.stateDir)
   const service = new Super110(ctx, { config, stateDir })
+
+  // This package's own page in the settings rail. One section per package, not
+  // one per deployment: the fields of a package are what a package knows how
+  // to describe, and a shared section would have to be edited by whoever adds
+  // the next one.
+  claimSettingsSection(ctx, {
+    id: 'core',
+    title: '核心',
+    order: 10,
+    entries: [name],
+    groups: CONFIG_GROUPS,
+  })
 
   // Open the resident session eagerly: it is the address every inbound message
   // goes to, so a failed open must be visible at startup rather than on the

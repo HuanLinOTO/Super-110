@@ -79,61 +79,16 @@ export function apply(ctx: Context, config: Config): void {
     register: (section: Parameters<typeof registry.register>[0]) => registry.register(section),
     list: () => registry.list(),
   })
-  // Rows this deployment's own patch mounts, grouped once here rather than
-  // repeated in every package: a section is a view of the row ids, and these
-  // three belong together for whoever runs the bot.
+  // Only the two rows this package is responsible for. Every other package
+  // claims its own section through `claimSettingsSection` (@super110/core), so
+  // adding a plugin never means editing this file: a rail entry is a view of
+  // one package's row, not a bucket the deployment keeps by hand.
+  //
   // Claimed without a disposer on purpose: the registry is this apply's own
   // object, so it dies with the plugin and there is nothing to withdraw from.
   // The model choice is the harness's own row, claimed here so it reads as one
   // setting rather than as a row named after a package.
   registry.register({ id: 'model', title: '模型', order: 5, entries: ['agent-default-model'] })
-  // The field blocks of the two bot rows. A row's schema knows which fields
-  // exist but not which of them are about the same thing, and twenty-four
-  // inputs in one column is not a form, it is a haystack. Listing the names is
-  // also the only way to order them by what a person came to change: the two
-  // allow lists first, not the watchdog interval.
-  registry.register({
-    id: 'bot',
-    title: '机器人',
-    order: 10,
-    entries: ['super110-core', 'super110-onebot'],
-    groups: [
-      { row: 'super110-core', title: '存储', fields: ['stateDir'] },
-      { row: 'super110-core', title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens'] },
-      {
-        row: 'super110-core',
-        title: '超时与巡检',
-        fields: [
-          'heartbeatTimeoutMs',
-          'workerTurnTimeoutMs',
-          'backgroundJobLimitMs',
-          'superTurnTimeoutMs',
-          'watchdogIntervalMs',
-        ],
-      },
-      { row: 'super110-core', title: '回话', fields: ['replyMaxChars', 'longDocMinChars', 'md2imgMaxMarkdownChars'] },
-      { row: 'super110-core', title: '人设', fields: ['persona'] },
-      {
-        row: 'super110-core',
-        title: '谁能用',
-        fields: ['allowGroups', 'allowPrivate', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
-      },
-      {
-        row: 'super110-core',
-        title: '派单',
-        fields: ['superAgentPreset', 'workerAgentPreset', 'workerReasoningEffort', 'permissionPreset', 'sendTargets'],
-      },
-      { row: 'super110-onebot', title: '连接', fields: ['mode', 'endpoint', 'token', 'selfId'] },
-      {
-        row: 'super110-onebot',
-        title: '重连与限流',
-        fields: ['reconnectDelayMs', 'requestTimeoutMs', 'minSendIntervalMs'],
-      },
-      // `reverse` is an object of its own: it already draws with its own name,
-      // so giving it a block would print that name twice. It lands in the
-      // trailing block instead.
-    ],
-  })
   registry.register({ id: 'panel', title: '面板', order: 20, entries: ['super110-panel'] })
 
   // `webServer` is deliberately not in the plugin's own `inject`: a headless

@@ -53,10 +53,15 @@ function ModelCard({
   return (
     <section className="s110-card">
       <header>
-        <span>{rowLabel(entry.ns)}</span>
         <span className="s110-spacer" />
         {note === undefined ? null : <span className={failed ? 's110-error' : 's110-sub'}>{note}</span>}
-        <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
+        <button
+          className="s110-save"
+          type="button"
+          aria-label={'保存 ' + rowLabel(entry.ns)}
+          disabled={!changed || busy}
+          onClick={() => void save()}
+        >
           {busy ? '保存中' : '保存'}
         </button>
       </header>

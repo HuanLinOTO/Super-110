@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { Config as CoreConfig } from '@super110/core'
 import { Config, apply, inject, name } from '../src/index.ts'
-import { fieldsOf } from '../src/client/schema-patch.ts'
 import type { PanelRequest, PanelResponse, WebServerRoute } from '../src/contract.ts'
 import { FakeService, call, ticket } from './fake-panel.ts'
 
@@ -133,29 +131,12 @@ describe('apply', () => {
         groups?: readonly { row: string; title: string; fields: readonly string[] }[]
       }[]
     }
-    expect(slot.list().map((section) => section.id)).toEqual(['model', 'bot', 'panel'])
+    // Only the rows this package owns. Every other package claims its own
+    // section, so adding a plugin never edits this file.
+    expect(slot.list().map((section) => section.id)).toEqual(['model', 'panel'])
     // A plugin that loads later claims its own section through the same slot.
     slot.register({ id: 'image-gen', title: '图片生成', order: 30, entries: ['super110-image-gen'] })
-    expect(slot.list().map((section) => section.id)).toEqual(['model', 'bot', 'panel', 'image-gen'])
-  })
-
-  it('groups exactly the fields the core row has, so a rename cannot empty a block', () => {
-    const ctx = fakeCtx({ super110: new FakeService() })
-    apply(ctx as unknown as Context, CONFIG)
-    const slot = ctx.provided['super110Settings'] as {
-      list(): readonly { id: string; groups?: readonly { row: string; fields: readonly string[] }[] }[]
-    }
-    const bot = slot.list().find((section) => section.id === 'bot')
-    const claimed = (bot?.groups ?? [])
-      .filter((group) => group.row === 'super110-core')
-      .flatMap((group) => group.fields)
-    const present = fieldsOf(CoreConfig).map((field) => field.path)
-    // The grouping table is written by hand next to the claim, so the failure
-    // that matters is drift: a field renamed in the schema would otherwise fall
-    // silently into the trailing block, and a block could name a field that no
-    // longer exists.
-    expect(claimed.filter((field) => !present.includes(field))).toEqual([])
-    expect(present.filter((field) => !claimed.includes(field))).toEqual([])
+    expect(slot.list().map((section) => section.id)).toEqual(['model', 'panel', 'image-gen'])
   })
 
   it('unmounts the route and drops open streams when the plugin unloads', async () => {

@@ -66,10 +66,13 @@ function NoteLine({ note }: { readonly note: Note | undefined }): ReactElement |
 function EntryCard({
   entry,
   groups,
+  showTitle,
   onReload,
 }: {
   readonly entry: ConfigEntry
   readonly groups: readonly GroupClaim[]
+  /** Whether the section shows more than one row; one row is already named by the rail. */
+  readonly showTitle: boolean
   readonly onReload: () => void
 }): ReactElement {
   const [patch, setPatch] = useState<Record<string, unknown>>({})
@@ -103,10 +106,19 @@ function EntryCard({
           longer than the viewport, and a button at the bottom would mean
           scrolling past everything you did not change to save what you did. */}
       <header>
-        <span>{rowLabel(entry.ns)}</span>
+        {/* The rail already says what this page is; printing the row's name
+            again over the first field is one level of naming too many. The
+            name survives on the button, where a reader of either kind needs it. */}
+        {showTitle ? <span>{rowLabel(entry.ns)}</span> : null}
         <span className="s110-spacer" />
         <NoteLine note={note} />
-        <button className="s110-save" type="button" disabled={!changed || busy} onClick={() => void save()}>
+        <button
+          className="s110-save"
+          type="button"
+          aria-label={'保存 ' + rowLabel(entry.ns)}
+          disabled={!changed || busy}
+          onClick={() => void save()}
+        >
           {busy ? '保存中' : '保存'}
         </button>
       </header>
@@ -128,7 +140,13 @@ function GenericSection({
   return (
     <>
       {section.entries.map((entry) => (
-        <EntryCard key={entry.ns} entry={entry} groups={groups} onReload={onReload} />
+        <EntryCard
+          key={entry.ns}
+          entry={entry}
+          groups={groups}
+          showTitle={section.entries.length > 1}
+          onReload={onReload}
+        />
       ))}
     </>
   )

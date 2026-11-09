@@ -42,22 +42,17 @@ describe('schema rows', () => {
     expect(byPath.get('maxWorkers')?.label).toBe('工人数')
   })
 
-  it('puts the sentence where the control can carry it, and prints it only once', () => {
-    // The default fills the empty box, so the comment stays a line under the
-    // name: two things to say, two places to say them.
+  it('shows the schema default in the empty box, and never a sentence about the field', () => {
     expect(byPath.get('maxWorkers')?.placeholder).toBe('3')
     expect(byPath.get('maxWorkers')?.hint).toBe('同时干活的工人数；另外还给真人留一个位置')
-    // An empty-string default has no textual form, and these are the comments
-    // that say what empty means — those belong in the box, not under it.
-    expect(byPath.get('stateDir')?.placeholder).toBe('留空用 DSH_HOME/super110')
-    expect(byPath.get('stateDir')?.hint).toBeUndefined()
-    expect(byPath.get('allowGroups')?.placeholder).toBe('QQ 群号，一行一个；留空表示不听任何群')
-    expect(byPath.get('allowGroups')?.hint).toBeUndefined()
-  })
-
-  it('keeps the sentence under the name for controls that cannot hold one', () => {
-    // A choice list has no empty state to describe and a tick box has no box to
-    // write in, so moving these into the control would lose them outright.
+    // 留空用 DSH_HOME/super110 says what the field means, not what it holds:
+    // an empty box printing it would be promising to write a path where the
+    // field writes ''. The sentence stays under the name.
+    expect(byPath.get('stateDir')?.placeholder).toBeUndefined()
+    expect(byPath.get('stateDir')?.hint).toBe('留空用 DSH_HOME/super110')
+    expect(byPath.get('allowGroups')?.placeholder).toBeUndefined()
+    expect(byPath.get('allowGroups')?.hint).toBe('QQ 群号，一行一个；留空表示不听任何群')
+    // A choice list has nothing to write into: its sentence is under the name.
     expect(byPath.get('workerReasoningEffort')?.placeholder).toBeUndefined()
     expect(byPath.get('workerReasoningEffort')?.hint).toBe('空表示跟随上级这一轮')
   })

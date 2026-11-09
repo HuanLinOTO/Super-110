@@ -8,7 +8,7 @@
  * its own (that is how a tool gets tested without the IM stack behind it).
  *
  * Usage:
- *   node scripts/dev-link.mjs                 # defaults to the `super110-dev` profile
+ *   node scripts/dev-link.mjs                 # defaults to the `dev` profile, the one `pnpm dev` runs
  *   node scripts/dev-link.mjs --profile web   # explicit profile
  *   node scripts/dev-link.mjs --dry-run       # print the commands only
  *
@@ -25,7 +25,10 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
 const profileIndex = args.indexOf('--profile')
-const profile = profileIndex >= 0 ? args[profileIndex + 1] : 'super110-dev'
+// Must be the profile `pnpm dev` starts, or the links land in a profile nothing
+// ever boots: the launcher then fails with "DSH_HOME does not exist" while the
+// link script reported success.
+const profile = profileIndex >= 0 ? args[profileIndex + 1] : 'dev'
 
 if (profileIndex >= 0 && !profile) {
   console.error('--profile needs a name')

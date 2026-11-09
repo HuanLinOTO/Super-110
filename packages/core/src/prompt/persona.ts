@@ -170,12 +170,30 @@ export function renderOwnerRule(owners: readonly string[]): string {
  * @param input - the pieces a source normalized.
  * @returns one self-describing line, safe to put in a prompt.
  */
+/** A message someone quoted, already resolved by the source. */
+export interface QuotedMessage {
+  readonly sender: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly at: number
+}
+
 export function renderInbound(input: {
   thread: ThreadRef
   sender: { id: string; name: string }
   text: string
   addressed: boolean
   at: number
+  /**
+   * The message this one quotes, already resolved.
+   *
+   * `'unavailable'` is a different answer from `undefined`, and the
+   * difference is the whole point: the first says "there is a quote and I
+   * cannot read it", which tells the model to ask; the second says "there
+   * is no quote". Collapsing them leaves the model reading "这个" with
+   * nothing attached, which is how it ended up asking a person what their
+   * own message meant.
+   */
+  quoted?: QuotedMessage | 'unavailable'
 }): string {
   const attrs = [
     `source="${input.thread.source}"`,
@@ -190,5 +208,11 @@ export function renderInbound(input: {
     `addressed="${input.addressed}"`,
     `time="${new Date(input.at).toISOString()}"`,
   ]
-  return `<msg ${attrs.join(' ')}>${input.text}</msg>`
+  const quote =
+    input.quoted === undefined
+      ? ''
+      : input.quoted === 'unavailable'
+        ? ' [引用了一条我读不到的消息]'
+        : ` [引用 ${input.quoted.sender.name}(${input.quoted.sender.id})：${input.quoted.text}]`
+  return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>`
 }

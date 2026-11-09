@@ -30,7 +30,7 @@ import { threadKey } from './domain/model.ts'
 import { decideIngest, SeenTriggers, type DropReason } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
-import { renderInbound } from './prompt/persona.ts'
+import { renderInbound, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo } from './source/contract.ts'
 import { Dispatcher } from './dispatch/dispatcher.ts'
@@ -481,6 +481,10 @@ export class Orchestrator {
     // most common reference a person means, and asking them for a path instead
     // would be a bot pretending not to see.
     this.lastAttachments = trigger.attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
+    // A quote is a pointer, and both consumers of this message — the worker it
+    // fans out to and the router that answers it — need the same resolved
+    // words. Resolved once here, before either of them is built.
+    const quoted = await this.resolveQuote(kind, instance, trigger)
 
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
@@ -496,6 +500,7 @@ export class Orchestrator {
         text: trigger.text,
         addressed: trigger.addressed,
         at: trigger.receivedAt,
+        ...(quoted === undefined ? {} : { quoted }),
       })
       for (const id of followers) {
         const ticket = this.board.get(id)
@@ -541,6 +546,7 @@ export class Orchestrator {
               text: trigger.text,
               addressed: trigger.addressed,
               at: trigger.receivedAt,
+              ...(quoted === undefined ? {} : { quoted }),
             }),
           },
         ],
@@ -559,6 +565,37 @@ export class Orchestrator {
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
     return 'woken'
+  }
+
+  /**
+   * Resolve the message a trigger quotes, if it quotes one.
+   *
+   * A failure becomes `'unavailable'` rather than an error: a quote the
+   * deployment cannot read must not stop a person's message from reaching the
+   * model, and it must not be silently dropped either — the model has to know
+   * the difference between "no quote" and "a quote I cannot see".
+   *
+   * @param kind - source kind that reported the trigger.
+   * @param instance - that kind's instance name.
+   * @param trigger - the inbound event.
+   * @returns the quoted message, `'unavailable'`, or undefined for no quote.
+   */
+  private async resolveQuote(
+    kind: string,
+    instance: string,
+    trigger: Trigger,
+  ): Promise<QuotedMessage | 'unavailable' | undefined> {
+    if (trigger.replyTo === undefined) return undefined
+    const source = this.sources.get(kind, instance)
+    if (source?.message === undefined) return 'unavailable'
+    try {
+      const entry = await source.message(trigger.thread, trigger.replyTo)
+      if (entry === undefined) return 'unavailable'
+      return { sender: entry.sender, text: entry.text, at: entry.at }
+    } catch (error: unknown) {
+      this.hostLog('warn', 'quote lookup failed on ' + kind + '/' + instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      return 'unavailable'
+    }
   }
 
   /**

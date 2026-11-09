@@ -9,7 +9,7 @@
  * @module @super110/source-onebot/normalize
  */
 
-import type { InboundEvent, ThreadRef } from '@super110/core'
+import type { HistoryEntry, InboundEvent, ThreadRef } from '@super110/core'
 import { parseMessage, type MessageSegment } from './cq.ts'
 
 /** The subset of a OneBot v11 event this source reads. */
@@ -46,6 +46,37 @@ export interface NormalizeOptions {
 
 function id(value: number | string | undefined): string {
   return value === undefined ? '' : String(value)
+}
+
+/**
+ * Flatten one message the platform handed back — a quoted message, a history
+ * row — into the shape the core reads.
+ *
+ * Separate from {@link normalizeEvent} because a fetched message is not an
+ * event: it has no `post_type` and no `self_id`, so the event path would have
+ * to invent both before it could run.
+ *
+ * @param event - one message object, as `get_msg` or a history action returns it.
+ * @param selfId - the bot's own id, so an @ is placeheld with the right name.
+ * @returns the entry, or undefined when the object carries no message id.
+ */
+export function historyEntryOf(event: OneBotEvent, selfId: string): HistoryEntry | undefined {
+  const messageId = id(event.message_id)
+  if (messageId === '') return undefined
+  const payload = event.message ?? event.raw_message ?? ''
+  const parsed = parseMessage(payload, selfId)
+  const senderId = id(event.sender?.user_id ?? event.user_id)
+  return {
+    id: messageId,
+    // OneBot reports seconds; everything above this line counts milliseconds.
+    at: (event.time ?? Math.floor(Date.now() / 1000)) * 1000,
+    sender: {
+      id: senderId,
+      name: event.sender?.card !== undefined && event.sender.card !== '' ? event.sender.card : (event.sender?.nickname ?? senderId),
+    },
+    text: parsed.text,
+    attachments: [...parsed.attachments],
+  }
 }
 
 /**
@@ -105,6 +136,7 @@ export function normalizeEvent(event: OneBotEvent, options: NormalizeOptions): I
     text: parsed.text,
     attachments: [...parsed.attachments],
     addressed,
+    ...(parsed.replyTo === undefined ? {} : { replyTo: parsed.replyTo }),
     origin: senderId === selfId ? 'bot' : 'person',
   }
 }

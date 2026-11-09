@@ -10,7 +10,7 @@
  * @module @super110/core/source/contract
  */
 
-import type { ThreadRef, Trigger } from '../domain/model.ts'
+import type { AttachmentRef, ThreadRef, Trigger } from '../domain/model.ts'
 
 /**
  * One attachment as the core hands it to a source.
@@ -47,6 +47,25 @@ export interface DeliverReceipt {
   messageId?: string
   /** Thread the message actually landed in — a source may redirect (e.g. to a DM). */
   thread: ThreadRef
+}
+
+/**
+ * One message as a platform reports it, flattened the same way an inbound
+ * trigger is.
+ *
+ * No thread on purpose: a quoted message lives in the thread being answered,
+ * and letting a source name a second one would give it a way to point the
+ * model at a conversation the core never admitted.
+ */
+export interface HistoryEntry {
+  /** Platform message id. */
+  readonly id: string
+  /** Epoch milliseconds. */
+  readonly at: number
+  readonly sender: { readonly id: string; readonly name: string }
+  /** Flattened text, non-text elements already placeheld. */
+  readonly text: string
+  readonly attachments: readonly AttachmentRef[]
 }
 
 /**
@@ -93,6 +112,22 @@ export interface Source {
    * @param message - what to say.
    */
   deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt>
+  /**
+   * Read one message back by id.
+   *
+   * A quote is a pointer: the person answered something, and their answer is
+   * only readable if the quoted words come with it. Resolving that is the
+   * source's job — it is the only layer that knows how to ask its platform.
+   *
+   * Optional because a source that cannot read history is still a source that
+   * can speak; the core degrades to "quoted something I cannot read" instead
+   * of pretending there was no quote at all.
+   *
+   * @param thread - the conversation the message belongs to.
+   * @param messageId - platform id of the message to read.
+   * @returns the message, or undefined when the platform will not give it up.
+   */
+  message?(thread: ThreadRef, messageId: string): Promise<HistoryEntry | undefined>
 }
 
 /**

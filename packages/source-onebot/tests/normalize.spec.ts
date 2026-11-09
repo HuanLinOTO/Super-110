@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeEvent, type OneBotEvent } from '../src/normalize.ts'
+import { historyEntryOf, normalizeEvent, type OneBotEvent } from '../src/normalize.ts'
 
 const SELF = 2690838570
 const GROUP = 747348481
@@ -21,7 +21,35 @@ function groupEvent(overrides: Partial<OneBotEvent> = {}): OneBotEvent {
 
 const options = { instance: 'default', ownMessageIds: new Set<string>() }
 
+describe('historyEntryOf', () => {
+  it('turns a fetched message into the shape the core reads', () => {
+    const entry = historyEntryOf({
+      message_id: -103120181,
+      time: 1_700_000_000,
+      group_id: GROUP,
+      user_id: 3509949348,
+      message: [{ type: 'text', data: { text: 'lumiya-extra-billing.csv' } }],
+      sender: { user_id: 3509949348, nickname: '幻灵', card: '多玩幻灵qwq' },
+    }, String(SELF))
+    expect(entry).toMatchObject({ id: '-103120181', at: 1_700_000_000_000, text: 'lumiya-extra-billing.csv' })
+    // The card is what the group sees; the nickname is not.
+    expect(entry?.sender).toEqual({ id: '3509949348', name: '多玩幻灵qwq' })
+  })
+
+  it('refuses an object with no message id', () => {
+    expect(historyEntryOf({ message: [] }, String(SELF))).toBeUndefined()
+  })
+})
+
 describe('normalizeEvent', () => {
+  it('carries the quoted message id instead of trying to read it', () => {
+    const event = normalizeEvent(groupEvent({
+      raw_message: '[CQ:reply,id=4242] 这个',
+    }), options)
+    expect(event?.replyTo).toBe('4242')
+    // The words belong to the source's read side; this only carries the pointer.
+    expect(event?.text).toBe('这个')
+  })
   it('ignores anything that is not a message', () => {
     expect(normalizeEvent({ post_type: 'notice', self_id: SELF }, options)).toBeUndefined()
     expect(normalizeEvent({ post_type: 'message', message_type: 'guild' }, options)).toBeUndefined()

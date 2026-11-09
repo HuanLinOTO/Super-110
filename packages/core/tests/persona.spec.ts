@@ -106,6 +106,31 @@ describe('renderOwnerRule', () => {
 })
 
 describe('renderInbound', () => {
+  const base = {
+    thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' } as const,
+    sender: { id: '262444672', name: '灵灵灵' },
+    text: '这个',
+    addressed: true,
+    at,
+  }
+
+  it('puts the quoted words next to the sentence that quoted them', () => {
+    const line = renderInbound({
+      ...base,
+      quoted: { sender: { id: '3509949348', name: '多玩幻灵qwq' }, text: 'lumiya.csv', at },
+    })
+    expect(line).toContain('多玩幻灵qwq(3509949348)')
+    expect(line).toContain('lumiya.csv')
+    expect(line.endsWith('这个 [引用 多玩幻灵qwq(3509949348)：lumiya.csv]</msg>')).toBe(true)
+  })
+
+  it('distinguishes a quote it cannot read from there being no quote', () => {
+    // The model has to be able to tell "he is answering something I cannot
+    // see" from "he said this out of nowhere", because only the first one
+    // means it should ask rather than guess.
+    expect(renderInbound({ ...base, quoted: 'unavailable' })).toContain('引用了一条我读不到的消息')
+    expect(renderInbound(base)).not.toContain('引用')
+  })
   it('carries the conversation context the worker needs, in one line', () => {
     const line = renderInbound({
       thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481', channelName: 'sharepoint' },

@@ -17,55 +17,94 @@ export const STYLES = [
   // what twenty-four config fields became. Every view below is a scroll
   // container for that reason, and every scroll container needs min-height: 0
   // to be allowed to shrink instead of pushing its parent open.
-  '.s110 { display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; height: 100%; min-height: 0; padding: 20px 24px; font: 13px/1.5 system-ui, sans-serif; color: inherit; }',
+  //
+  // The background is one step away from `Canvas` so a card can be `Canvas` and
+  // still read as raised. Mixing currentColor into it moves in the right
+  // direction in both themes without naming a colour.
+  '.s110 { display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; height: 100%; min-height: 0; padding: 20px 24px; font: 13px/1.5 system-ui, sans-serif; color: inherit; background: color-mix(in srgb, Canvas 96%, currentColor); }',
   '.s110 ::-webkit-scrollbar { width: 10px; height: 10px; }',
   '.s110 ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 8px; background-clip: content-box; background-color: color-mix(in srgb, currentColor 22%, transparent); }',
   '.s110 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, currentColor 36%, transparent); }',
   '.s110 ::-webkit-scrollbar-track { background: transparent; }',
-  '.s110-top { display: flex; flex: none; align-items: center; gap: 16px; }',
+  '.s110-top { display: flex; flex: none; align-items: center; gap: 22px; }',
   '.s110-top .s110-spacer { flex: 1; }',
   '.s110-title { font-size: 15px; font-weight: 600; letter-spacing: .01em; }',
+  // The three counts sit on the title line, not in a card: they are the page's
+  // summary, and a card around them was a box drawn around a box.
+  '.s110-stats { display: flex; align-items: flex-end; gap: 20px; }',
+  '.s110-stat { display: grid; justify-items: center; gap: 1px; font-variant-numeric: tabular-nums; }',
+  '.s110-stat b { font-size: 20px; font-weight: 600; line-height: 1.15; letter-spacing: -.02em; }',
+  '.s110-stat i { font-size: 11px; font-style: normal; opacity: .5; }',
+  // One colour in the whole page, spent on the only number that changes while
+  // you are looking at it.
+  '.s110-stat[data-live] b { color: #2563eb; }',
   '.s110-gear { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; cursor: pointer; opacity: .6; }',
   '.s110-gear:hover { opacity: 1; border-color: color-mix(in srgb, currentColor 22%, transparent); }',
   '.s110-gear[aria-pressed="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 32%, transparent); }',
-  '.s110-board { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-content: start; }',
-  // The ticket card carries the longest text on the page, so it gets the wide
-  // slot; the two small ones stay readable at one column.
-  '.s110-card[data-wide] { grid-column: span 2; }',
-  '@media (max-width: 760px) { .s110-card[data-wide] { grid-column: auto; } }',
-  '.s110-card { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 12px; }',
+  // Two columns: tickets own the width, the policy card is a fixed rail. The
+  // whole thing scrolls as one, so a long ticket list never strands the rail.
+  '.s110-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 300px; align-content: start; align-items: start; padding-right: 4px; }',
+  '.s110-col { display: grid; gap: 14px; align-content: start; min-width: 0; }',
+  '@media (max-width: 940px) { .s110-main { grid-template-columns: minmax(0, 1fr); } }',
+  // One ticket, one card. A card per ticket is what makes the report readable:
+  // in a shared list the goal, the place and the outcome compete for one line.
+  '.s110-ticket { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px; background: Canvas; }',
+  '.s110-tickethead { display: flex; align-items: center; gap: 10px; min-width: 0; }',
+  '.s110-tickethead .s110-spacer { flex: 1; }',
+  '.s110-meta { font-size: 12px; opacity: .5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  // The outcome, in the shape it arrived in: one line, monospace, ellipsised.
+  // A tooltip carries the whole thing — the line is for scanning, not reading.
+  '.s110-report { padding: 9px 11px; border-radius: 9px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.5; background: color-mix(in srgb, currentColor 6%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+  // Two buttons per ticket drown the line above them, so they appear under the
+  // pointer. Keyboard users get them on focus; touch has no hover at all.
+  '.s110-ticketact { opacity: 0; transition: opacity .12s ease; }',
+  '.s110-ticket:hover .s110-ticketact, .s110-ticketact:focus-within { opacity: 1; }',
+  '@media (hover: none) { .s110-ticketact { opacity: 1; } }',
+  '.s110-card { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px; background: Canvas; }',
   // The head sticks to the top of the scrolling column: the row it titles is
   // taller than the viewport, and its save button belongs to the row, not to
   // whichever part of it happens to be on screen. `Canvas` is the system's
   // own surface colour, so the strip stays opaque in light and dark alike.
-  '.s110-card > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; font-weight: 600; background: Canvas; }',
+  '.s110-card > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; font-size: 14px; font-weight: 600; background: Canvas; }',
   '.s110-card > header .s110-spacer { flex: 1; }',
-  '.s110-figure { font-size: 22px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }',
-  '.s110-figure > * + * { margin-left: 12px; }',
-  '.s110-unit { font-size: 12px; font-weight: 400; opacity: .6; }',
-  '.s110-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; font-size: 12px; }',
+  // Two half-width cards under the tickets. They pair because both answer
+  // "what will actually go out", one for the route and one for the words.
+  '.s110-pair { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; }',
+  '.s110-policy { display: grid; gap: 14px; padding-top: 2px; }',
+  '.s110-policy h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .45; }',
+  '.s110-policy p { margin: 0; padding: 9px 11px; border-radius: 9px; font-size: 12px; background: color-mix(in srgb, currentColor 6%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; font-size: 12px; }',
   '.s110-kv dt { opacity: .6; }',
-  '.s110-kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  // The board is a dashboard, not a log: six tickets must not stretch the page.
-  '.s110-list { display: grid; gap: 8px; max-height: 300px; overflow: auto; align-content: start; }',
-  '.s110-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 10px; }',
-  // Two lines, then ellipsis: a goal written by a model can run for a paragraph, and left
-  // unclamped one ticket pushes the whole dashboard's first column down the page.
-  '.s110-goal { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }',
-  // One line, ellipsised: the sub-line is a hint about where a ticket came from,
-  // not the content of it, and three wrapped lines push the goal out of view.
+  // Right-aligned: a value column that starts at a different x on every row is
+  // a column of ragged text, and these three rows are read as a table.
+  '.s110-kv dd { margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  // One line, ellipsised: a goal written by a model can run for a paragraph,
+  // and the card is a scannable row — the full text is in the tooltip.
+  '.s110-goal { font-size: 14px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+  // One line, ellipsised: the sub-line is a hint about where a row came from,
+  // not the content of it, and three wrapped lines push its neighbours out.
   '.s110-sub { opacity: .68; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
-  '.s110-badge { align-self: start; padding: 2px 8px; border-radius: 999px; font-size: 11px; letter-spacing: .02em; border: 1px solid currentColor; opacity: .85; white-space: nowrap; }',
+  // A filled pill rather than an outline: the fill is what makes it readable as
+  // state at a glance, and `currentColor` derives the fill from the one colour
+  // below, so light and dark both keep the same meaning.
+  '.s110-badge { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 11px; letter-spacing: .02em; white-space: nowrap; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); background: color-mix(in srgb, currentColor 9%, transparent); }',
   '.s110-badge[data-kind="waiting"] { color: #c2410c; }',
   '.s110-badge[data-kind="working"] { color: #a16207; }',
+  '.s110-badge[data-kind="ready"] { color: #15803d; }',
+  '.s110-badge[data-kind="failed"] { color: #b91c1c; }',
+  '.s110-badge[data-kind="dropped"] { color: #6b7280; }',
   '.s110-badge[data-kind="ended"] { color: #6b7280; }',
   '.s110-actions { display: flex; gap: 6px; }',
   '.s110-actions button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-actions button:hover { border-color: currentColor; }',
-  '.s110-link { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; cursor: pointer; }',
+  '.s110-link { font: inherit; font-size: 12px; font-weight: 400; padding: 3px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-link:hover { border-color: currentColor; }',
+  // A bare word that acts: for the one secondary action a card header carries,
+  // a bordered button would compete with the card's own title.
+  '.s110-text { font: inherit; font-size: 12px; font-weight: 400; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; color: #2563eb; cursor: pointer; }',
+  '.s110-text:hover { text-decoration: underline; }',
   // A whole card that opens the settings view: a button element keeps it focusable.
-  '.s110-cardlink { font: inherit; color: inherit; text-align: left; cursor: pointer; background: transparent; }',
+  '.s110-cardlink { font: inherit; color: inherit; text-align: left; cursor: pointer; }',
   '.s110-cardlink:hover { border-color: color-mix(in srgb, currentColor 32%, transparent); }',
   '.s110-cardlink > header { font-weight: 600; }',
   '.s110-empty { opacity: .55; font-size: 12px; }',
@@ -97,10 +136,9 @@ export const STYLES = [
   '.s110-type { flex: none; font-size: 11px; opacity: .42; white-space: nowrap; }',
   '.s110-range { flex: none; font-size: 11px; opacity: .42; font-variant-numeric: tabular-nums; white-space: nowrap; }',
   '.s110-hint { margin: 0; font-size: 11.5px; line-height: 1.45; opacity: .52; }',
-  '.s110-label { font-size: 12.5px; font-weight: 500; }',
   '.s110-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 6px 8px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; background: transparent; color: inherit; }',
   '.s110-input:focus { outline: none; border-color: color-mix(in srgb, currentColor 45%, transparent); }',
-  'textarea.s110-input { min-height: 60px; resize: vertical; font-family: inherit; }',
+  'textarea.s110-input { min-height: 74px; resize: vertical; font-family: inherit; }',
   '.s110-group { display: grid; gap: 0; padding: 6px 0 6px 12px; border-left: 1px solid color-mix(in srgb, currentColor 14%, transparent); }',
   '.s110-groupname { font-size: 12px; font-weight: 600; opacity: .6; padding-bottom: 4px; }',
   '.s110-group > .s110-field:first-of-type { border-top: 0; padding-top: 2px; }',
@@ -108,10 +146,5 @@ export const STYLES = [
   '.s110-save { flex: none; font: inherit; font-size: 12px; font-weight: 400; padding: 4px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 26%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-save:hover:not(:disabled) { border-color: currentColor; }',
   '.s110-save:disabled { opacity: .35; cursor: default; }',
-  // The kind badge and the rendered message stack; side by side they fight for the same line.
-  '.s110-result { display: grid; gap: 6px; justify-items: start; }',
-  // A select inside an action row keeps its own width; the form's full-width rule is for stacked fields.
-  '.s110-actions select.s110-input { width: auto; }',
-  '.s110-pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; opacity: .85; }',
   '@media (max-width: 680px) { .s110-split { grid-template-columns: minmax(0, 1fr); } }',
 ].join('\n')

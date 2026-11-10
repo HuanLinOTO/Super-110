@@ -62,6 +62,33 @@ describe('GitHubSource', () => {
     expect(h.github.calls.some((call) => call.path === '/user' && call.token === 'ghp_test')).toBe(true)
   })
 
+  it('says what it is waiting for, because a stream nobody has written to looks exactly like a broken one', async () => {
+    const h = harness()
+    await h.source.start()
+    await listening(h)
+    // The account is known, so the @ is named back: an instruction to be
+    // mentioned that does not say which handle is not an instruction.
+    expect(h.source.status().detail).toBe('等 @octocat · 通知流空着')
+    await h.source.stop()
+  })
+
+  it('counts what the last pass found, so a quiet adapter is visibly still asking', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await listening(h)
+    expect(h.source.status().detail).toBe('等 @octocat · 通知 1 条')
+    await h.source.stop()
+  })
+
+  it('names the configured handle instead of the account when one is set', async () => {
+    const h = harness({ mention: 'eleven' })
+    await h.source.start()
+    await listening(h)
+    expect(h.source.status().detail).toBe('等 @eleven · 通知流空着')
+    await h.source.stop()
+  })
+
   it('says nothing about a thread it has just met, and spends no request doing it', async () => {
     const h = harness()
     h.github.addComment('acme/widgets', '12', '@octocat 一个月前的问题', { at: '2026-01-01T00:00:00Z' })

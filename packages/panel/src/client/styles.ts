@@ -146,6 +146,13 @@ export const STYLES = [
   '.s110-source-rate { margin-left: auto; flex: none; display: flex; gap: 14px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .7; }',
   // The reconnect button sits after the rates, so the numbers stay aligned
   // across rows whether or not a row has one.
+  // The rail item's lamp: grey when nothing was started (a disabled adapter),
+  // green while the link is up, amber while it is dialling, red when it lost one.
+  '.s110-rail-lamp { flex: none; margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: #9aa0a6; opacity: .5; }',
+  '.s110-rail-lamp[data-link="up"] { background: #2e9e5b; opacity: 1; }',
+  '.s110-rail-lamp[data-link="connecting"] { background: #d99a1a; opacity: 1; }',
+  '.s110-rail-lamp[data-link="down"] { background: #d0453a; opacity: 1; }',
+  '.s110-rail-lamp[data-link="off"] { background: #9aa0a6; opacity: .45; }',
   '.s110-source-retry { flex: none; margin-left: 14px; padding: 4px 10px; font-size: 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: transparent; color: inherit; cursor: pointer; opacity: .75; }',
   '.s110-source-retry:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }',
   '.s110-source-retry:active { transform: translateY(1px); }',
@@ -160,7 +167,10 @@ export const STYLES = [
   '.s110-railgroup { display: grid; gap: 2px; align-content: start; }',
   '.s110-railgroup + .s110-railgroup { margin-top: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }',
   '.s110-railname { padding: 0 10px 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .42; }',
-  '.s110-rail button { font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  // Flex so an adapter's lamp can sit at the far end of the row while the
+  // label keeps the left edge it shares with every other rail item.
+  '.s110-rail button { display: flex; align-items: center; gap: 8px; font: inherit; text-align: left; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .7; overflow: hidden; }',
+  '.s110-rail button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-rail button:hover { opacity: 1; }',
   '.s110-rail button[aria-current="true"] { opacity: 1; border-color: color-mix(in srgb, currentColor 26%, transparent); background: color-mix(in srgb, currentColor 6%, transparent); }',
   '.s110-path { margin-top: 12px; padding: 0 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; opacity: .45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',

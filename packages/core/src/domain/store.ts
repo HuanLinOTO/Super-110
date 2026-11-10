@@ -17,7 +17,7 @@
 
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { threadRefSchema, ticketSchema, type ThreadRef, type Ticket } from './model.ts'
+import { threadKey, threadRefSchema, ticketSchema, type ThreadRef, type Ticket } from './model.ts'
 
 /**
  * Tickets live one document per record: they are individually created, updated
@@ -62,6 +62,28 @@ export const SEEN_DOMAIN = defineDomain({
 })
 
 export type SeenThreadDomain = typeof SEEN_DOMAIN
+
+/**
+ * The per-record storage key of one conversation.
+ *
+ * A per-record layout writes each key as a file segment, and a thread key
+ * carries a slash and a colon — neither is allowed in a file name. That is a
+ * property of how the record is filed, not of what it means, so the readable key
+ * stays inside the record and only the file name is escaped.
+ *
+ * The escape covers every character outside `[a-zA-Z0-9-]`, underscore
+ * included, which keeps the mapping one-to-one: an underscore in the output is
+ * always the start of an escape.
+ *
+ * @param thread - the conversation.
+ * @returns a key safe as a path segment on every platform.
+ */
+export function seenRecordKey(thread: ThreadRef): string {
+  return threadKey(thread).replace(
+    /[^a-zA-Z0-9-]/g,
+    (ch) => '_' + ch.charCodeAt(0).toString(16).padStart(2, '0'),
+  )
+}
 
 /** One remembered conversation, as it is written down. */
 export interface SeenThread {

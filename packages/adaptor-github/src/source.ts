@@ -1,0 +1,392 @@
+/**
+ * The GitHub source: one token, one poll loop, one address space of issues and
+ * pull requests.
+ *
+ * It owns three pieces of platform state and nothing else: the poll loop, who
+ * the token belongs to (an `@` has to be recognized), and one bookmark per
+ * thread saying how far it has been read.
+ *
+ * The architecture is forced by one fact: GitHub has no server push without a
+ * public HTTPS endpoint. Notifications are the substitute — they are readable
+ * with a plain token, they name every thread with new activity, and they are
+ * thread-sized rather than message-sized. So a tick asks GitHub *where* to
+ * look, then asks each of those threads *what* was said.
+ *
+ * @module @super110/adaptor-github/source
+ */
+
+import { RecentTraffic } from '@super110/core'
+import type {
+  DeliverReceipt,
+  HistoryEntry,
+  OutboundAttachmentRef,
+  OutboundMessage,
+  Source,
+  SourceHost,
+  SourceStatus,
+  ThreadRef,
+} from '@super110/core'
+import { GitHubApi, GitHubApiError } from './api.ts'
+import {
+  GITHUB_KIND,
+  historyEntryOf,
+  normalizeComment,
+  parseChannelId,
+  threadOf,
+  type GitHubSelf,
+  type NormalizeOptions,
+} from './normalize.ts'
+import type { GitHubComment, GitHubNotification } from './wire.ts'
+
+/**
+ * Comment bodies GitHub accepts.
+ *
+ * Its own limit is 65536 characters; this leaves room for a markdown wrapper
+ * being counted differently. A rejected comment loses the whole answer, so the
+ * margin is worth more than the last few hundred characters.
+ */
+const MAX_BODY_CHARS = 60_000
+
+/** Subjects whose comment stream is reachable over REST. */
+const COMMENTABLE = new Set(['Issue', 'PullRequest'])
+
+export interface GitHubSourceOptions {
+  readonly instance: string
+  /** A personal access token. Every call, including the outbound comment, is made as its owner. */
+  readonly token: string
+  readonly apiBaseUrl: string
+  /** How often to ask GitHub where there is new activity. */
+  readonly pollIntervalMs: number
+  /** How long to wait before asking again after a failure GitHub did not explain. */
+  readonly reconnectDelayMs: number
+  readonly requestTimeoutMs: number
+  /** The handle an `@` has to carry; empty means the account's own login. */
+  readonly mention: string
+  /** `owner/repo` allowlist. Empty means every thread GitHub notifies about. */
+  readonly repos: readonly string[]
+  /** Injection point: tests put a fake GitHub in place of the network. */
+  readonly fetch?: typeof globalThis.fetch
+}
+
+/** The number at the end of `/repos/o/r/issues/12`, or undefined. */
+function issueNumberIn(url: string): string | undefined {
+  const tail = url.slice(url.lastIndexOf('/') + 1)
+  return /^[0-9]+$/.test(tail) ? tail : undefined
+}
+
+export class GitHubSource implements Source {
+  readonly kind = GITHUB_KIND
+  readonly instance: string
+  private readonly api: GitHubApi
+  /** How far each thread has been read: the highest comment id already handled. */
+  private readonly watermarks = new Map<string, number>()
+  /** Each thread's last seen `updated_at`, which is what a `since` query starts from. */
+  private readonly lastUpdated = new Map<string, string>()
+  /** Subject types already reported as unreadable, so a tick does not repeat itself. */
+  private readonly unsupported = new Set<string>()
+  private readonly inbound = new RecentTraffic()
+  private readonly outbound = new RecentTraffic()
+  private self: GitHubSelf = { login: '', id: '', name: '' }
+  private link: SourceStatus['link'] = 'down'
+  private detail: string | undefined
+  private readonly aborted = new AbortController()
+  private loop: Promise<void> | undefined
+  /** Resolves once the loop has completed one pass, so `start` reports a proven link. */
+  private readonly firstPass: Promise<void>
+  private firstResolve: () => void = () => {}
+
+  constructor(
+    private readonly options: GitHubSourceOptions,
+    private readonly host: SourceHost,
+  ) {
+    this.instance = options.instance
+    this.firstPass = new Promise<void>((resolve) => {
+      this.firstResolve = resolve
+    })
+    this.api = new GitHubApi({
+      token: options.token,
+      baseUrl: options.apiBaseUrl,
+      requestTimeoutMs: options.requestTimeoutMs,
+      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    })
+  }
+
+  /**
+   * Where this account stands, and what has moved through it lately.
+   *
+   * `self` stays absent until `/user` answers: a card claiming a login it has
+   * not confirmed is a card that lies exactly when something is wrong.
+   */
+  status(): SourceStatus {
+    return {
+      link: this.link,
+      ...(this.detail === undefined ? {} : { detail: this.detail }),
+      inboundPerMinute: this.inbound.perMinute(),
+      outboundPerMinute: this.outbound.perMinute(),
+      ...(this.self.login === '' ? {} : { self: { id: this.self.id, name: this.self.name, ...(this.self.avatar === undefined ? {} : { avatar: this.self.avatar }) } }),
+      endpoint: this.options.apiBaseUrl,
+    }
+  }
+
+  async start(): Promise<void> {
+    await this.loadSelf()
+    this.link = 'connecting'
+    this.detail = undefined
+    this.loop = this.run()
+    // The first pass is what proves the credential, so `start` waits for it.
+    // Returning earlier would report a link nobody has confirmed.
+    await this.firstPass
+    this.host.log('info', 'polling ' + this.options.apiBaseUrl + ' as ' + this.self.name)
+  }
+
+  async stop(): Promise<void> {
+    this.aborted.abort()
+    await this.loop?.catch(() => undefined)
+    this.loop = undefined
+    this.link = 'down'
+    this.detail = 'stopped'
+  }
+
+  /**
+   * Deliver one message into one of this source's threads.
+   *
+   * The comment is posted as the token's owner, which is the whole design: this
+   * adapter *is* a person's account, and the people in the thread see that
+   * account answer.
+   *
+   * @throws when the thread belongs to another source, or carries no issue address.
+   */
+  async deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
+    if (thread.source !== this.kind || thread.instance !== this.instance) {
+      throw new Error('github/' + this.instance + ': refusing to deliver to a "' + thread.source + '/' + thread.instance + '" thread')
+    }
+    const address = parseChannelId(thread.channelId)
+    if (address === undefined) {
+      throw new Error('github: "' + thread.channelId + '" is not an issue address this source can post to')
+    }
+    const body = this.renderBody(message)
+    if (body === '') throw new Error('github: refusing to deliver an empty message')
+    const comment = await this.api.createComment(address.owner, address.repo, address.number, body)
+    this.outbound.hit()
+    return { thread, messageId: String(comment.id) }
+  }
+
+  /**
+   * Read the last few comments of one thread.
+   *
+   * Ambient traffic is dropped before it reaches the model, so the lead-up to a
+   * question cannot be remembered — it has to be fetched at the moment somebody
+   * finally asks.
+   */
+  async history(thread: ThreadRef, limit: number): Promise<readonly HistoryEntry[]> {
+    const address = parseChannelId(thread.channelId)
+    if (address === undefined) return []
+    const issueUrl = '/repos/' + address.owner + '/' + address.repo + '/issues/' + address.number
+    try {
+      // GitHub answers oldest first and offers no reverse order, so the recent
+      // end only exists at the end of the list. Walking it is bounded: a thread
+      // longer than this has already outgrown a prompt.
+      const all: GitHubComment[] = []
+      for (let page = 1; page <= HISTORY_PAGES; page += 1) {
+        const batch = await this.api.comments(issueUrl, { perPage: 100, page })
+        all.push(...batch)
+        if (batch.length < 100) break
+      }
+      return all.slice(-limit).map(historyEntryOf)
+    } catch (error) {
+      this.host.log('warn', 'reading history failed', error)
+      return []
+    }
+  }
+
+  /** Read one comment back by id, which is how a quoted comment is resolved. */
+  async message(thread: ThreadRef, messageId: string): Promise<HistoryEntry | undefined> {
+    const address = parseChannelId(thread.channelId)
+    if (address === undefined) return undefined
+    try {
+      return historyEntryOf(await this.api.comment(address.owner, address.repo, messageId))
+    } catch (error) {
+      this.host.log('warn', 'reading comment ' + messageId + ' failed', error)
+      return undefined
+    }
+  }
+
+
+  /** Ask GitHub who we are. A refusal leaves the account unnamed rather than guessed. */
+  private async loadSelf(): Promise<void> {
+    try {
+      const account = await this.api.account()
+      this.self = {
+        login: account.login,
+        id: String(account.id),
+        name: account.name ?? account.login,
+        ...(account.avatar_url === undefined ? {} : { avatar: account.avatar_url }),
+      }
+    } catch (error) {
+      this.host.log('warn', 'GET /user failed; an @ by login will not be recognized until it succeeds', error)
+    }
+  }
+
+  /** The polling half: tick, sleep, repeat, and never let one failure end the loop. */
+  private async run(): Promise<void> {
+    let pendingFirst = true
+    while (!this.aborted.signal.aborted) {
+      try {
+        await this.tick()
+        this.link = 'up'
+        this.detail = undefined
+      } catch (error) {
+        this.link = 'down'
+        this.detail = describe(error)
+        this.host.log('warn', 'polling failed', error)
+        // A failure before the first success is still an answer `start` needs:
+        // waiting forever on a token GitHub refuses would hang the whole profile.
+        if (pendingFirst) {
+          pendingFirst = false
+          this.firstResolve()
+        }
+        await this.wait(this.retryDelayOf(error))
+        continue
+      }
+      if (pendingFirst) {
+        pendingFirst = false
+        this.firstResolve()
+      }
+      await this.wait(this.options.pollIntervalMs)
+    }
+  }
+
+  /** One pass: where is there new activity, and what was said there. */
+  private async tick(): Promise<void> {
+    const notifications = await this.api.notifications(50)
+    for (const notification of notifications) {
+      if (this.aborted.signal.aborted) return
+      await this.follow(notification)
+    }
+  }
+
+  /** Read one notification's thread and hand over anything said since last time. */
+  private async follow(notification: GitHubNotification): Promise<void> {
+    const issueUrl = notification.subject.url
+    if (issueUrl === null) return
+    if (!COMMENTABLE.has(notification.subject.type)) {
+      // Discussions, releases and advisories have no REST comment stream. Said
+      // once per type, because a tick repeats this every minute.
+      if (!this.unsupported.has(notification.subject.type)) {
+        this.unsupported.add(notification.subject.type)
+        this.host.log('info', 'skipping ' + notification.subject.type + ' threads: no REST comment stream')
+      }
+      return
+    }
+    const fullName = notification.repository.full_name
+    if (this.options.repos.length > 0 && !this.options.repos.includes(fullName)) return
+    const number = issueNumberIn(issueUrl)
+    if (number === undefined) return
+
+    const channelId = fullName + '#' + number
+    const previous = this.lastUpdated.get(channelId)
+    this.lastUpdated.set(channelId, notification.updated_at)
+
+    // First sight of a thread: remember where it stands and say nothing. A bot
+    // that arrives mid-conversation must not answer the backlog.
+    if (previous === undefined) {
+      const recent = await this.api.comments(issueUrl, { perPage: 100, since: notification.updated_at })
+      this.watermarks.set(channelId, highestId(recent))
+      return
+    }
+
+    const comments = await this.api.comments(issueUrl, { perPage: 100, since: previous })
+    if (comments.length === 0) return
+    const thread = threadOf(this.normalizeOptions, fullName, number)
+    const known = this.watermarks.get(channelId) ?? 0
+    for (const comment of comments) {
+      if (comment.id <= known) continue
+      const event = normalizeComment(comment, thread, this.normalizeOptions)
+      if (event !== undefined) {
+        this.inbound.hit()
+        await this.host.ingest(event)
+      }
+      // Advanced per comment rather than once for the batch: a crash in between
+      // had rather see one comment twice than never.
+      this.watermarks.set(channelId, comment.id)
+    }
+  }
+
+  /** The options every normalization needs, assembled once. */
+  private get normalizeOptions(): NormalizeOptions {
+    return { instance: this.options.instance, self: this.self, mention: this.options.mention }
+  }
+
+  /**
+   * Turn one outbound message into a comment body.
+   *
+   * A URL attachment becomes markdown and works. A local file cannot: a comment
+   * has no upload, and GitHub does not fetch from this machine. That case is
+   * reported rather than silently dropped — the person waiting in the thread is
+   * owed the knowledge that something did not arrive.
+   */
+  private renderBody(message: OutboundMessage): string {
+    const parts: string[] = []
+    const text = message.text ?? ''
+    if (text.trim() !== '') parts.push(text.trim())
+    const dropped: string[] = []
+    for (const attachment of message.attachments ?? []) {
+      const resolved = resolve(attachment)
+      if (!/^https?:\/\//i.test(resolved.path)) {
+        dropped.push(resolved.name ?? resolved.path)
+        continue
+      }
+      const label = resolved.name ?? (resolved.kind === 'image' ? 'image' : 'file')
+      parts.push(resolved.kind === 'image' ? '![' + label + '](' + resolved.path + ')' : '[' + label + '](' + resolved.path + ')')
+    }
+    if (dropped.length > 0) {
+      this.host.log('warn', 'a comment cannot carry a local file; not attached: ' + dropped.join(', '))
+    }
+    return parts.join('\n\n').slice(0, MAX_BODY_CHARS)
+  }
+
+  /** How long to wait after a failure: GitHub's own reset when it named one. */
+  private retryDelayOf(error: unknown): number {
+    if (error instanceof GitHubApiError) {
+      if (error.retryAfterMs !== undefined) return error.retryAfterMs
+      // A bad token does not fix itself in five seconds, and a loop that asks
+      // every five seconds is what gets a client rate-limited to zero.
+      if (error.isAuthProblem) return AUTH_BACKOFF_MS
+    }
+    return this.options.reconnectDelayMs
+  }
+
+  /** Sleep, but wake immediately when the loop is told to stop. */
+  private wait(ms: number): Promise<void> {
+    if (this.aborted.signal.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const signal = this.aborted.signal
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = (): void => {
+        if (timer !== undefined) clearTimeout(timer)
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      timer = setTimeout(done, ms)
+      signal.addEventListener('abort', done, { once: true })
+    })
+  }
+}
+
+/** How many pages of comments a history read will walk before giving up on the rest. */
+const HISTORY_PAGES = 5
+
+/** How long a loop waits after the token was refused. */
+const AUTH_BACKOFF_MS = 5 * 60_000
+
+function resolve(attachment: OutboundAttachmentRef): { kind: 'image' | 'file'; path: string; name?: string } {
+  return typeof attachment === 'string' ? { kind: 'image', path: attachment } : attachment
+}
+
+function highestId(comments: readonly GitHubComment[]): number {
+  return comments.reduce((max, comment) => (comment.id > max ? comment.id : max), 0)
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : 'polling failed'
+}

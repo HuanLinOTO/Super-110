@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest'
+import type { InboundEvent, SourceHost } from '@super110/core'
+import { GitHubSource, type GitHubSourceOptions } from '../src/source.ts'
+import { MockGitHub } from '../src/testing/mock-github.ts'
+
+/** The source polls on a timer, so a test waits for an effect rather than for a duration. */
+async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> {
+  const started = Date.now()
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting for the source')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function harness(overrides: Partial<GitHubSourceOptions> = {}) {
+  const github = new MockGitHub({ login: 'octocat' })
+  const events: InboundEvent[] = []
+  const logs: string[] = []
+  const host: SourceHost = {
+    ingest: async (event) => {
+      events.push(event)
+    },
+    log: (level, message) => {
+      logs.push(level + ': ' + message)
+    },
+  }
+  const source = new GitHubSource(
+    {
+      instance: 'default',
+      token: 'ghp_test',
+      apiBaseUrl: 'https://api.github.com',
+      pollIntervalMs: 20,
+      reconnectDelayMs: 20,
+      requestTimeoutMs: 2000,
+      mention: '',
+      repos: [],
+      fetch: github.fetch,
+      ...overrides,
+    },
+    host,
+  )
+  return { github, events, logs, source }
+}
+
+describe('GitHubSource', () => {
+  it('asks who the token belongs to, because an @ has to be recognized', async () => {
+    const h = harness()
+    await h.source.start()
+    await h.source.stop()
+    expect(h.source.status().self).toEqual({ id: '4242', name: 'Octo Cat', avatar: 'https://example.test/o.png' })
+    expect(h.github.calls.some((call) => call.path === '/user' && call.token === 'ghp_test')).toBe(true)
+  })
+
+  it('says nothing about a thread it has just met, however much was said there', async () => {
+    const h = harness()
+    h.github.addComment('acme/widgets', '12', '@octocat 一个月前的问题', { at: '2026-01-01T00:00:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await waitUntil(() => h.github.calls.some((call) => call.path.includes('/comments')))
+    await h.source.stop()
+    // A bot that arrives mid-conversation and answers the backlog is a bot that
+    // looks broken to everybody who had already moved on.
+    expect(h.events).toEqual([])
+  })
+
+  it('hands over a comment said after it started listening', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    h.github.addComment('acme/widgets', '12', '@octocat 这个页面白屏了', { at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await waitUntil(() => h.events.length > 0)
+    await h.source.stop()
+    expect(h.events[0]).toMatchObject({
+      text: '@octocat 这个页面白屏了',
+      addressed: true,
+      thread: { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' },
+    })
+  })
+
+  it('does not hand the same comment over twice', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    h.github.addComment('acme/widgets', '12', '@octocat 一', { at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await waitUntil(() => h.events.length > 0)
+    // Another notification for the same thread, and the same comment is still
+    // the newest: the bookmark is what stops a second answer.
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:06:00Z')
+    await waitUntil(() => h.github.calls.filter((call) => call.path.includes('since=')).length >= 2)
+    await h.source.stop()
+    expect(h.events).toHaveLength(1)
+  })
+
+  it("ignores its own comment, because this adapter is a person's account", async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    h.github.addComment('acme/widgets', '12', '我看看', { login: 'octocat', at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await waitUntil(() => h.github.calls.filter((call) => call.path.includes('since=')).length >= 2)
+    await h.source.stop()
+    expect(h.events).toEqual([])
+  })
+
+  it('follows only the repositories it was told to follow', async () => {
+    const h = harness({ repos: ['acme/widgets'] })
+    h.github.notify('other/thing', '7', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await h.source.stop()
+    expect(h.github.calls.some((call) => call.path.includes('/repos/other/thing/'))).toBe(false)
+  })
+
+  it('skips a subject with no comment stream instead of retrying it forever', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '9', '2026-01-01T00:00:00Z', 'Discussion')
+    await h.source.start()
+    await h.source.stop()
+    expect(h.logs.filter((line) => line.includes('Discussion'))).toHaveLength(1)
+  })
+
+  it('posts the answer as a comment on the issue', async () => {
+    const h = harness()
+    await h.source.start()
+    const receipt = await h.source.deliver(
+      { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' },
+      { text: '查了一下，是缓存没失效' },
+    )
+    await h.source.stop()
+    expect(receipt.thread.channelId).toBe('acme/widgets#12')
+    const posted = h.github.calls.find((call) => call.method === 'POST')
+    expect(posted?.path).toBe('/repos/acme/widgets/issues/12/comments')
+    expect(posted?.body).toEqual({ body: '查了一下，是缓存没失效' })
+    expect(h.github.threads.get('acme/widgets#12')?.map((c) => c.body)).toEqual(['查了一下，是缓存没失效'])
+  })
+
+  it('turns a URL attachment into markdown and reports a local one it cannot send', async () => {
+    const h = harness()
+    await h.source.start()
+    await h.source.deliver(
+      { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' },
+      { text: '截图如下', attachments: ['https://example.test/a.png', '/tmp/local.png'] },
+    )
+    await h.source.stop()
+    expect(h.github.threads.get('acme/widgets#12')?.[0]?.body).toBe('截图如下\n\n![image](https://example.test/a.png)')
+    expect(h.logs.some((line) => line.includes('/tmp/local.png'))).toBe(true)
+  })
+
+  it('refuses a thread that belongs to another source', async () => {
+    const h = harness()
+    await h.source.start()
+    await expect(
+      h.source.deliver({ source: 'onebot', instance: 'default', channel: 'group', channelId: '1' }, { text: 'hi' }),
+    ).rejects.toThrow(/refusing to deliver/)
+    await h.source.stop()
+  })
+
+  it('refuses a thread it cannot turn into an issue address', async () => {
+    const h = harness()
+    await h.source.start()
+    await expect(
+      h.source.deliver({ source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets' }, { text: 'hi' }),
+    ).rejects.toThrow(/not an issue address/)
+    await h.source.stop()
+  })
+
+  it('reads a comment back by id, which is how a quote is resolved', async () => {
+    const h = harness()
+    const stored = h.github.addComment('acme/widgets', '12', '原来的话', { at: '2026-01-01T00:00:00Z' })
+    await h.source.start()
+    const read = await h.source.message(
+      { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' },
+      String(stored.id),
+    )
+    await h.source.stop()
+    expect(read).toMatchObject({ id: String(stored.id), text: '原来的话' })
+  })
+})

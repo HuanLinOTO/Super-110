@@ -321,6 +321,18 @@ importers:
         specifier: workspace:^
         version: link:../core
 
+  packages/adaptor-github:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
+
   packages/adaptor-matrix:
     devDependencies:
       '@deepseek-ai/cordis':

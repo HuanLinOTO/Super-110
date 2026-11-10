@@ -103,7 +103,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 # 并在 OneBot 实现侧配成反向 WS 连 ws://127.0.0.1:3002/onebot，带同一个 token。
 # 端口要和 OneBot 实现自己的正向端口错开。
 
-其余六个平台各占一行，形状完全一样——翻到 `packages/adaptor-<平台>/cordis.patch.yml` 看字段，或在设置页「适配器」分区里填。全部默认 `disabled: true`，因为一个半配置的行会拿着被拒绝的凭据永远重连，比不连更吵。
+其余平台各占一行，形状完全一样——翻到 `packages/adaptor-<平台>/cordis.patch.yml` 看字段，或在设置页「适配器」分区里填。全部默认 `disabled: true`，因为一个半配置的行会拿着被拒绝的凭据永远重连，比不连更吵。
 
 ```
 # 出站连接，NAT 后面也能跑
@@ -137,14 +137,36 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 - id: super110-wecom
   disabled: false
   config: { botId: …, botSecret: …, botName: 十一灵 }
+
+# GitHub：用的是**人的账号**，评论会以这个账号的名义出现。
+# 轮询 /notifications，所以不需要公网，延迟等于 pollIntervalMs。
+- id: super110-github
+  disabled: false
+  config:
+    token: ghp_…            # classic PAT：fine-grained 不提供 /notifications
+    repos: ['owner/repo']   # 留空就跟通知走
+    mention: ''             # 留空就用令牌所属账号的用户名；评论里 @ 它才回
+    pollIntervalMs: 60000
 ```
 
-飞书是唯一需要**外面能打进来**的一个：它在 `127.0.0.1:8787/feishu/events` 上听 HTTP 回调，前面要有反代或内网穿透把公网地址指过去。
+飞书默认走**长连接**，和别的平台一样不需要公网——在开放平台把「订阅方式」选成长连接就行，适配器自己去连。
 
 ```
 - id: super110-feishu
   disabled: false
   config:
+    mode: websocket           # 默认值；改成 callback 才需要公网地址
+    appId: …
+    appSecret: …
+```
+
+选 `callback` 的话，它会在 `127.0.0.1:8787/feishu/events` 上听 HTTP 推送，前面得有反代或内网穿透把公网地址指过去：
+
+```
+- id: super110-feishu
+  disabled: false
+  config:
+    mode: callback
     appId: …
     appSecret: …
     verificationToken: …      # 留空会 warn：任何能打到该地址的推送都会被接受

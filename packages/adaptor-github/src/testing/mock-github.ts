@@ -38,6 +38,8 @@ export class MockGitHub {
   readonly threads = new Map<string, GitHubComment[]>()
   /** Repository full name per thread, so a notification can be synthesized from a key. */
   readonly repoOf = new Map<string, string>()
+  /** Every reaction this account put on a comment, in order. */
+  readonly reactions: { commentId: string; content: string }[] = []
   readonly login: string
   private readonly notifications: GitHubNotification[] = []
   private nextCommentId = 1000
@@ -119,6 +121,13 @@ export class MockGitHub {
       const perPage = Number(url.searchParams.get('per_page') ?? '100')
       const filtered = since === null ? all : all.filter((c) => Date.parse(c.created_at) >= Date.parse(since))
       return json(filtered.slice((page - 1) * perPage, page * perPage))
+    }
+    const reactionsMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/([0-9]+)\/reactions$/.exec(url.pathname)
+    if (reactionsMatch !== null && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { content?: unknown }
+      const content = String(body.content ?? '')
+      this.reactions.push({ commentId: reactionsMatch[3] ?? '', content })
+      return json({ id: this.reactions.length, content }, 201)
     }
     const oneMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/([0-9]+)$/.exec(url.pathname)
     if (oneMatch !== null && method === 'GET') {

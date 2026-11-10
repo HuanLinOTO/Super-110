@@ -349,6 +349,10 @@ export class GitHubSource implements Source {
       if (Number.isFinite(at) && at <= floor) continue
       const event = normalizeComment(comment, thread, this.normalizeOptions)
       if (event !== undefined) {
+        // An eye before the work. The person who wrote the comment is staring at
+        // a thread that a model will take a while to answer, and "somebody read
+        // this" is the one true thing that can be said right away.
+        if (event.addressed) await this.acknowledge(fullName, comment.id)
         this.inbound.hit()
         await this.host.ingest(event)
       }
@@ -357,6 +361,26 @@ export class GitHubSource implements Source {
       this.watermarks.set(channelId, comment.id)
     }
     this.floors.set(channelId, settled)
+  }
+
+  /**
+   * Mark one comment as seen, and never let that be the reason it is lost.
+   *
+   * A reaction can fail for reasons the message path does not care about — a
+   * token without write access, a locked thread, a hiccup. All of those are
+   * logged and dropped: the eye is a courtesy, not a precondition.
+   *
+   * @param fullName - `owner/repo` as the notification named it.
+   * @param commentId - the comment that carried the mention.
+   */
+  private async acknowledge(fullName: string, commentId: number): Promise<void> {
+    const cut = fullName.indexOf('/')
+    if (cut <= 0) return
+    try {
+      await this.api.react(fullName.slice(0, cut), fullName.slice(cut + 1), String(commentId), 'eyes')
+    } catch (error) {
+      this.host.log('warn', 'could not react to comment ' + String(commentId), error)
+    }
   }
 
   /** The options every normalization needs, assembled once. */

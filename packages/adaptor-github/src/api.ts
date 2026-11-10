@@ -133,6 +133,24 @@ export class GitHubApi {
     return this.send<GitHubComment>('POST ' + path, 'POST', path, { body })
   }
 
+  /**
+   * Put one reaction on a comment.
+   *
+   * The cheapest possible acknowledgement: no text, no notification of its own,
+   * and it lands on the comment the person is already looking at. GitHub answers
+   * 200 with the existing reaction when this account already reacted, so a tick
+   * that runs twice costs nothing extra.
+   *
+   * @param owner - repository owner.
+   * @param repo - repository name.
+   * @param commentId - the comment to react to.
+   * @param content - GitHub's reaction name, for example `eyes`.
+   */
+  react(owner: string, repo: string, commentId: string, content: string): Promise<unknown> {
+    const path = '/repos/' + owner + '/' + repo + '/issues/comments/' + commentId + '/reactions'
+    return this.send<unknown>('POST ' + path, 'POST', path, { content })
+  }
+
   private get<T>(path: string): Promise<T> {
     return this.send<T>('GET ' + path, 'GET', path)
   }

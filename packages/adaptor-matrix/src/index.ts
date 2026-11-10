@@ -142,7 +142,11 @@ export function apply(ctx: Context, config: Config): void {
     },
   }
 
-  ctx.super110.registerSource(factory)
+  // Registered as an effect, not as a bare call: the registry refuses a second
+  // registration of the same kind, so a hot reload that left the old factory
+  // behind would make the reloaded plugin throw on its first line and die —
+  // with the dead kind still listed as if something were serving it.
+  ctx.effect(() => ctx.super110.registerSource(factory))
 
   ctx.effect(() => {
     let disposed = false

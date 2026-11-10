@@ -56,7 +56,10 @@ export const Config: Schema<Config> = Schema.object({
     // The whole value of this field is the word *inside*: gh is shared, and an
     // operator who thinks filling this in will log their own shell out of
     // GitHub will not fill it in.
-    .comment('只给这个插件用，你自己的 gh 账号不受影响；留空就借本机已登录的那个。要自建就选 classic token，勾 notifications 和 repo')
+    // The link is the point: it opens the token form with both scopes already
+    // ticked, so "勾 notifications 和 repo" stops being an instruction somebody
+    // has to follow correctly and becomes something that is already true.
+    .comment('只给这个插件用，你自己的 gh 账号不受影响；留空就借本机已登录的那个。要自建就[建 classic token](https://github.com/settings/tokens/new?scopes=notifications,repo&description=Super-110)，这两个权限已经勾好')
     .default(''),
   apiBaseUrl: Schema.string()
     .description('API 地址')

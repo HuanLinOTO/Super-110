@@ -72,6 +72,8 @@ GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器
 
 听力名单写成 `kind/id` 就是为多平台准备的：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。裸 id 仍然匹配所有平台，单平台部署一个字都不用改。
 
+GitHub 的会话有自己一张表 `listenIssues`，地址写成 `github/owner/repo#12`。**前面的 `github/` 不能省**——解析只按第一个斜杠切平台名，裸的 `owner/repo#12` 会被读成「平台 owner 上的会话 repo#12」，永远匹配不上。
+
 每个平台能读到的东西不一样。读不到的内核会降级成一句人话，不会编：
 
 | 能力 | 谁有 |
@@ -198,7 +200,7 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 | 字段 | 管什么 | 空值含义 |
 |---|---|---|
-| `listenMode` + `listenGroups` / `listenPrivate` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
+| `listenMode` + `listenGroups` / `listenPrivate` / `listenIssues` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
 | `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
 
 听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。

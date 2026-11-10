@@ -121,6 +121,7 @@ export interface GroupPolicyView {
   readonly listenGroups: readonly string[]
   readonly adminOnlyGroups: readonly string[]
   readonly listenPrivate: readonly string[]
+  readonly listenIssues: readonly string[]
   readonly owners: readonly string[]
 }
 
@@ -522,6 +523,7 @@ export class Orchestrator {
         listenMode: config.listenMode ?? 'allowlist',
         listenGroups: config.listenGroups ?? [],
         listenPrivate: config.listenPrivate ?? [],
+        listenIssues: config.listenIssues ?? [],
         adminOnlyGroups: config.adminOnlyGroups ?? [],
         owners: config.owners,
         admins: config.admins ?? [],
@@ -898,6 +900,7 @@ export class Orchestrator {
       listenGroups: [...(config.listenGroups ?? [])],
       adminOnlyGroups: [...(config.adminOnlyGroups ?? [])],
       listenPrivate: [...(config.listenPrivate ?? [])],
+      listenIssues: [...(config.listenIssues ?? [])],
       owners: [...(config.owners ?? [])],
     }
   }
@@ -1030,6 +1033,7 @@ export class Orchestrator {
     const lists: readonly (readonly [string, readonly string[]])[] = [
       ['group', this.options.config.listenGroups ?? []],
       ['private', this.options.config.listenPrivate ?? []],
+      ['issue', this.options.config.listenIssues ?? []],
     ]
     for (const [channel, specs] of lists) {
       for (const raw of specs) {

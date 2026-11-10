@@ -197,6 +197,11 @@ export const STYLES = [
   '.s110-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-range { flex: none; font-size: 11px; opacity: .42; font-variant-numeric: tabular-nums; white-space: nowrap; }',
   '.s110-hint { margin: 0; font-size: 11.5px; line-height: 1.45; opacity: .55; }',
+  // The hint carries the whole row's opacity, so a link cannot be told apart by
+  // being darker than the sentence around it — an anchor inherits that .55 and a
+  // one-pixel underline at 11.5px disappears inside it. A thick underline is the
+  // one signal that survives the fade.
+  '.s110-hint a { color: inherit; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }',
   '.s110-control { display: grid; align-content: start; min-width: 0; }',
   // A tick is its own control: it does not fill the column the boxes fill.
   '.s110-check { justify-self: start; width: 15px; height: 15px; margin: 3px 0 0; cursor: pointer; }',

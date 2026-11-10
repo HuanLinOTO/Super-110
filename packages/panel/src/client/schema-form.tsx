@@ -19,7 +19,7 @@
  */
 
 import { useId, useMemo, useState } from 'react'
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import type { ConfigEntry } from './api.ts'
 import {
   buildPatch,
@@ -54,6 +54,35 @@ function omitting(rows: readonly FieldSpec[], skip: readonly string[]): readonly
   })
 }
 
+/**
+ * The one piece of markup a hint may carry: `[text](url)`.
+ *
+ * A hint that says "make a classic token" is advice; a hint that hands over the
+ * page with the two scopes already ticked is the same advice, done. Only links
+ * are recognized — anything richer belongs in a schema field, not in a comment.
+ *
+ * @param text - the field's comment, as the schema wrote it.
+ * @returns the text with each link turned into an anchor.
+ */
+function hintNodes(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  const pattern = /\[([^\]]+)\]\(([^)\s]+)\)/g
+  let from = 0
+  for (let found = pattern.exec(text); found !== null; found = pattern.exec(text)) {
+    const [whole, title, href] = found
+    if (whole === undefined || title === undefined || href === undefined) continue
+    if (found.index > from) nodes.push(text.slice(from, found.index))
+    nodes.push(
+      <a key={found.index} href={href} target="_blank" rel="noreferrer">
+        {title}
+      </a>,
+    )
+    from = found.index + whole.length
+  }
+  if (from < text.length) nodes.push(text.slice(from))
+  return nodes
+}
+
 /** The left column: what the field is called, its bounds, and the sentence its box could not hold. */
 function Label({ row, id }: { readonly row: FieldSpec; readonly id: string }): ReactElement {
   return (
@@ -62,7 +91,7 @@ function Label({ row, id }: { readonly row: FieldSpec; readonly id: string }): R
         <label className="s110-name" htmlFor={id}>{row.label}</label>
         {row.range === undefined ? null : <span className="s110-range">{row.range}</span>}
       </div>
-      {row.hint === undefined ? null : <p className="s110-hint">{row.hint}</p>}
+      {row.hint === undefined ? null : <p className="s110-hint">{hintNodes(row.hint)}</p>}
     </div>
   )
 }

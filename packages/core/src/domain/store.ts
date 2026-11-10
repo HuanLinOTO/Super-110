@@ -15,8 +15,9 @@
  * @module @super110/core/domain/store
  */
 
+import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { ticketSchema, type Ticket } from './model.ts'
+import { threadRefSchema, ticketSchema, type ThreadRef, type Ticket } from './model.ts'
 
 /**
  * Tickets live one document per record: they are individually created, updated
@@ -33,3 +34,38 @@ export const TICKET_DOMAIN = defineDomain({
 })
 
 export type TicketDomain = typeof TICKET_DOMAIN
+
+/**
+ * Conversations this process has actually heard from.
+ *
+ * Kept because a thread is the only address a reply can be sent to, and the
+ * address lives in memory until it is written down. Without this, restarting the
+ * process makes the bot forget every room it has ever spoken in: a person asks it
+ * to send something to another platform and it answers "I cannot see that
+ * conversation" — which is true, and entirely its own fault.
+ *
+ * The listening lists in config remain the deployment's statement of where the
+ * bot belongs. This is the other half: where people have already found it.
+ */
+export const SEEN_DOMAIN = defineDomain({
+  name: 'super110_seen_thread',
+  version: 1,
+  layout: 'per-record',
+  tables: {
+    thread: domainTable<string, SeenThread>(z.object({
+      key: z.string().min(1),
+      thread: threadRefSchema,
+      /** Epoch milliseconds of the most recent message heard there. */
+      at: z.number().int().nonnegative(),
+    })),
+  },
+})
+
+export type SeenThreadDomain = typeof SEEN_DOMAIN
+
+/** One remembered conversation, as it is written down. */
+export interface SeenThread {
+  readonly key: string
+  readonly thread: ThreadRef
+  readonly at: number
+}

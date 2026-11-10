@@ -15,8 +15,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Domain, DomainSpec } from '@deepseek-ai/dsh-storage-domain'
-import type { Ticket } from '../domain/model.ts'
-import { TICKET_DOMAIN } from '../domain/store.ts'
+import type { ThreadRef, Ticket } from '../domain/model.ts'
+import { threadKey } from '../domain/model.ts'
+import { SEEN_DOMAIN, TICKET_DOMAIN, type SeenThread } from '../domain/store.ts'
 
 /** The one method this adapter needs from `ctx.storageDomain`. */
 interface FacilityLike {
@@ -36,6 +37,8 @@ function describe(error: unknown): string {
 
 export class BoardPersistence {
   private tickets: Domain<typeof TICKET_DOMAIN> | undefined
+  /** Conversations heard from, so a restart does not make the bot forget them. */
+  private seen: Domain<typeof SEEN_DOMAIN> | undefined
   /**
    * Writes are chained rather than awaited by the caller: a heartbeat must not
    * block the turn that produced it, and two writes to one ticket must still
@@ -68,12 +71,22 @@ export class BoardPersistence {
       this.options.log('warn', 'no storage domain: tickets are in-memory and will not survive a restart')
       return
     }
+    // Two domains, two try blocks: a facility that only knows the ticket domain
+    // (an older deployment, a test double) must still persist tickets. Folding
+    // them into one attempt would trade the board for the newer feature.
     try {
       this.tickets = await facility.open(TICKET_DOMAIN)
       this.options.log('info', `ticket board persisted (${this.tickets.table('ticket').size} restored)`)
     } catch (error: unknown) {
       this.tickets = undefined
       this.options.log('warn', 'ticket persistence unavailable: ' + describe(error))
+    }
+    try {
+      this.seen = await facility.open(SEEN_DOMAIN)
+      this.options.log('info', `conversations remembered (${this.seen.table('thread').size} restored)`)
+    } catch (error: unknown) {
+      this.seen = undefined
+      this.options.log('warn', 'conversation memory unavailable: ' + describe(error))
     }
   }
 
@@ -123,6 +136,39 @@ export class BoardPersistence {
     return out
   }
 
+  /**
+   * Write down one conversation this process heard from.
+   *
+   * Queued on the same chain as the tickets: it is one storage facility, and two
+   * chains would interleave a remember with a purge for no benefit.
+   *
+   * @param thread - the conversation.
+   * @param at - when it was heard from, epoch milliseconds.
+   */
+  rememberThread(thread: ThreadRef, at: number): void {
+    const domain = this.seen
+    if (domain === undefined) return
+    const record: SeenThread = { key: threadKey(thread), thread, at }
+    this.chain = this.chain.then(async () => {
+      try {
+        await domain.table('thread').put(record.key, record)
+      } catch (error: unknown) {
+        // Losing a remembered address costs a "I cannot see that conversation"
+        // later; it must not take the message being answered right now with it.
+        this.options.log('error', 'conversation "' + record.key + '" write failed: ' + describe(error))
+      }
+    })
+  }
+
+  /** Every conversation heard from in a previous life, oldest first. */
+  loadThreads(): SeenThread[] {
+    const domain = this.seen
+    if (domain === undefined) return []
+    const out: SeenThread[] = []
+    for (const [, record] of domain.table('thread').entries()) out.push(record)
+    return out.sort((left, right) => left.at - right.at)
+  }
+
   /** Wait for every queued write to land. */
   async flush(): Promise<void> {
     await this.chain
@@ -132,6 +178,8 @@ export class BoardPersistence {
   async close(): Promise<void> {
     await this.chain.catch(() => undefined)
     await this.tickets?.close().catch(() => undefined)
+    await this.seen?.close().catch(() => undefined)
     this.tickets = undefined
+    this.seen = undefined
   }
 }

@@ -141,6 +141,10 @@ function harness(options: HarnessOptions = {}): Harness {
       return remembered.size
     },
     put: async (key: string, value: { key: string; thread: { channel: string; channelId: string }; at: number }) => {
+      // The real per-record backend writes each key as a file segment and
+      // rejects anything a file name cannot hold. Enforcing it here is what
+      // makes this fake able to catch a key the deployment would refuse.
+      if (!/^[a-zA-Z0-9_-]+$/.test(key)) throw new Error('per-record key ' + key + ' is not path-safe')
       remembered.set(key, value)
     },
     delete: async () => true,
@@ -239,7 +243,7 @@ describe('conversation memory', () => {
     // dispose() flushes the write chain; the store is written in the background
     // so a heartbeat never blocks the turn that produced it.
     await h.service.dispose()
-    const keys = [...h.remembered.keys()]
+    const keys = [...h.remembered.values()].map((record) => record.key)
     expect(keys).toContain('onebot/default/group:747348481')
   })
 
@@ -250,7 +254,7 @@ describe('conversation memory', () => {
       thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '999999' },
     }))
     await h.service.dispose()
-    expect([...h.remembered.keys()]).toEqual([])
+    expect([...h.remembered.values()]).toEqual([])
   })
 })
 

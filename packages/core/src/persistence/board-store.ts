@@ -17,7 +17,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Domain, DomainSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { ThreadRef, Ticket } from '../domain/model.ts'
 import { threadKey } from '../domain/model.ts'
-import { SEEN_DOMAIN, TICKET_DOMAIN, type SeenThread } from '../domain/store.ts'
+import { SEEN_DOMAIN, TICKET_DOMAIN, seenRecordKey, type SeenThread } from '../domain/store.ts'
 
 /** The one method this adapter needs from `ctx.storageDomain`. */
 interface FacilityLike {
@@ -149,9 +149,10 @@ export class BoardPersistence {
     const domain = this.seen
     if (domain === undefined) return
     const record: SeenThread = { key: threadKey(thread), thread, at }
+    const recordKey = seenRecordKey(thread)
     this.chain = this.chain.then(async () => {
       try {
-        await domain.table('thread').put(record.key, record)
+        await domain.table('thread').put(recordKey, record)
       } catch (error: unknown) {
         // Losing a remembered address costs a "I cannot see that conversation"
         // later; it must not take the message being answered right now with it.

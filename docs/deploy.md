@@ -70,6 +70,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     listenMode: 'allowlist'
     listenGroups: ['群号']
     listenPrivate: ['你的QQ号']
+    listenIssues: ['github/owner/repo#12']   # GitHub 的会话单独一张表，platform 前缀不能省
     # 只有管理员（群 owner/admin 或上面的 owners）能叫醒机器人的群
     adminOnlyGroups: []
     # 叫醒时带回前几句，0 表示不带（省一次平台往返）
@@ -80,7 +81,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     workerReasoningEffort: 'high'
 ```
 
-`listenMode` / `listenGroups` / `listenPrivate` / `adminOnlyGroups` **只存在这一处**。改它们不必手改文件：WebUI 左侧栏 →「十一灵」→ 右上角齿轮 →「机器人」分区，保存后写回的就是这个 `cordis.patch.yml`（走 dsh 的 `configEditor`：该行 schema 校验 → 文件锁 → 原子写 → 触发那一行重载）。代价是保存时 `super110-core` 会重启一次，会话本身持久化，历史不丢。
+`listenMode` / `listenGroups` / `listenPrivate` / `listenIssues` / `adminOnlyGroups` **只存在这一处**。改它们不必手改文件：WebUI 左侧栏 →「十一灵」→ 右上角齿轮 →「机器人」分区，保存后写回的就是这个 `cordis.patch.yml`（走 dsh 的 `configEditor`：该行 schema 校验 → 文件锁 → 原子写 → 触发那一行重载）。代价是保存时 `super110-core` 会重启一次，会话本身持久化，历史不丢。
 
 这块以前在 `storages/super110_listen.json` 里存过第二份，已经删掉了 —— 同一个问题有两个答案时，只写一边的人就开始怀疑人生。
 

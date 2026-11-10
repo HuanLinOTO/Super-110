@@ -65,6 +65,7 @@ export interface GroupPolicyView {
   readonly listenGroups: readonly string[]
   readonly adminOnlyGroups: readonly string[]
   readonly listenPrivate: readonly string[]
+  readonly listenIssues: readonly string[]
   readonly owners: readonly string[]
 }
 

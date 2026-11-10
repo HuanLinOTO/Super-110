@@ -140,6 +140,8 @@ export interface Config {
   listenGroups: string[]
   /** Private uids the list names, read the way {@link Config.listenMode} says. */
   listenPrivate: string[]
+  /** Issue threads, spelled `source/owner/repo#12`, read the same way. */
+  listenIssues: string[]
 }
 
 // Every field carries two strings, and they are not interchangeable: the
@@ -269,6 +271,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('私聊名单')
     .comment('QQ 号，一行一个')
     .default([]),
+  listenIssues: Schema.array(Schema.string())
+    .description('工单名单')
+    .comment('GitHub 的会话，写成 github/owner/repo#12')
+    .default([]),
 })
 
 /**
@@ -301,7 +307,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   {
     row: name,
     title: '谁能用',
-    fields: ['listenMode', 'listenGroups', 'listenPrivate', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
+    fields: ['listenMode', 'listenGroups', 'listenPrivate', 'listenIssues', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
   },
   {
     row: name,

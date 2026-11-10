@@ -25,6 +25,14 @@ export interface IngestPolicy {
   readonly listenGroups: readonly string[]
   readonly listenPrivate: readonly string[]
   /**
+   * Issue threads, spelled `source/owner/repo#12`.
+   *
+   * A third list rather than a reuse of the two above: an issue is neither a
+   * group nor a private chat, and its id carries slashes of its own, so folding
+   * it into one of them would make `owner/repo#12` parse as platform `owner`.
+   */
+  readonly listenIssues?: readonly string[]
+  /**
    * Groups where only an administrator may wake the bot.
    *
    * A group can be worth listening to without being worth answering for every
@@ -91,10 +99,12 @@ export function isListenedThread(thread: ThreadRef, policy: IngestPolicy): boole
     ? policy.listenGroups
     : thread.channel === 'private'
       ? policy.listenPrivate
-      // Unknown channel kinds are neither admitted nor excluded by a list that was
-      // never written for them: a new platform must say how its threads are
-      // authorized before it can wake the bot.
-      : undefined
+      : thread.channel === 'issue'
+        ? policy.listenIssues ?? []
+        // Unknown channel kinds are neither admitted nor excluded by a list that was
+        // never written for them: a new platform must say how its threads are
+        // authorized before it can wake the bot.
+        : undefined
   if (list === undefined) return false
   const listed = list.some((spec) => specNamesThread(spec, thread))
   return policy.listenMode === 'denylist' ? !listed : listed

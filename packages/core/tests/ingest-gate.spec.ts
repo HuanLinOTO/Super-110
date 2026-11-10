@@ -6,6 +6,7 @@ import { SeenTriggers, decideIngest, isListenedThread, type IngestPolicy } from 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' }
 const privateChat: ThreadRef = { source: 'onebot', instance: 'default', channel: 'private', channelId: '10001' }
 const otherGroup: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '999' }
+const issue: ThreadRef = { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' }
 
 const policy: IngestPolicy = { listenGroups: ['20001'], listenPrivate: ['10001'] }
 
@@ -35,7 +36,16 @@ describe('isListenedThread', () => {
   })
 
   it('refuses a channel kind it has no rule for', () => {
-    expect(isListenedThread({ ...group, channel: 'issue' }, policy)).toBe(false)
+    expect(isListenedThread({ ...group, channel: 'discussion' }, policy)).toBe(false)
+  })
+
+  it('reads issue threads against their own list, because an issue is not a group', () => {
+    expect(isListenedThread(issue, { ...policy, listenIssues: ['github/acme/widgets#12'] })).toBe(true)
+    expect(isListenedThread(issue, policy)).toBe(false)
+    // The qualifier is not optional here: an unqualified entry splits on the
+    // first slash, so `acme/widgets#12` reads as platform `acme` and matches
+    // nothing on github.
+    expect(isListenedThread(issue, { ...policy, listenIssues: ['acme/widgets#12'] })).toBe(false)
   })
 
   it('reads the same lists as exclusions under a denylist', () => {
@@ -53,7 +63,12 @@ describe('isListenedThread', () => {
 
   it('still refuses a channel kind it has no rule for, either way', () => {
     const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
-    expect(isListenedThread({ ...group, channel: 'issue' }, deny)).toBe(false)
+    expect(isListenedThread({ ...group, channel: 'discussion' }, deny)).toBe(false)
+  })
+
+  it('admits an issue under an empty denylist, so a fresh deployment is not silent', () => {
+    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: [] }
+    expect(isListenedThread(issue, deny)).toBe(true)
   })
 
   it('keeps a platform-qualified entry from opening the same id on another platform', () => {

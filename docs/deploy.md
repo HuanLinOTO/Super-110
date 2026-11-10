@@ -144,12 +144,15 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
   disabled: false
   config:
     token: ''               # 留空就借本机 gh 的凭据；要自己填就填 classic PAT
+    oauthClientId: ''       # 填了就不用令牌：面板上给一个设备码，输完令牌自己回来
     repos: ['owner/repo']   # 留空就跟通知走
     mention: ''             # 留空就用令牌所属账号的用户名；评论里 @ 它才回
     pollIntervalMs: 60000
 ```
 
-`token` 留空时适配器跑一次 `gh auth token`，借 GitHub CLI 已经登录的那份凭据——一份凭据，不是两份。这台机器上 `gh` 装好登录过就可以什么都不填。
+`token` 留空时适配器跑一次 `gh auth token`，借 GitHub CLI 已经登录的那份凭据——一份凭据，不是两份。这台机器上 `gh` 装好登录过就可以什么都不填。想让它用另一个账号，填 `token`：它只出现在这个插件 spawn 的 `gh` 子进程环境里，你自己的 `gh` 不受影响。
+
+`oauthClientId` 是第三条路，也是唯一不用抄任何字符串的一条：填上之后 `token` 可以一直空着，适配器启动时向 GitHub 要一个设备码，把「去 `github.com/login/device` 输 `ABCD-1234`」写在适配器卡片上。你去输一次，令牌就回来，并且写回这一行的 `token`——重启不用再做一次。client id 从哪来：[建一个 OAuth App](https://github.com/settings/applications/new)，勾上 **Enable Device Flow**，抄 Client ID。它没有配套密钥，是公开值。
 
 同一行还注册了一个 `github` 工具，参数就是 `gh` 命令行后面那串词：
 

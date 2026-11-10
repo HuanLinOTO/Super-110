@@ -1,0 +1,29 @@
+# @super110/adaptor-slack 的 bundle patch。
+#
+# 默认 disabled：这个适配器需要两把令牌，缺任何一把都会在拿到 wss 之前就被 Slack
+# 拒绝，而一条填了一半的配置只会反复重连。建好 Slack App、装进 workspace、把两把
+# 令牌贴进 config，再把 disabled 改成 false。
+#
+# 这里不要 selfId：Slack 自己会用 auth.test 回答「我是谁」，让运维再填一遍同一个
+# 事实就多了一个会和平台不一致的真相来源。
+#
+# 频道白名单不在这里，在 core 的 listenGroups / listenPrivate：准入由 core 对所有
+# 平台统一决定，第二个平台不能自己发明一套「谁能叫醒机器人」。写
+# `slack/C0123456` 或 `slack/D0123456`（频道 id 第一位说明是频道还是私聊），
+# 这样和别的平台的同名 id 不会互相打开。
+
+- insert:
+    - id: super110-slack
+      name: '@super110/adaptor-slack'
+      disabled: true
+      config:
+        # xoxb- 开头，Web API 用（发消息、读历史、上传文件）。
+        botToken: ''
+        # xapp- 开头，只用来换 Socket Mode 的 wss 地址。
+        appToken: ''
+        # 只有走代理或企业网关才需要改。
+        apiBaseUrl: https://slack.com/api
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # Slack 按频道限流（大约每秒一条），一串连发就是撞限流。
+        minSendIntervalMs: 1000

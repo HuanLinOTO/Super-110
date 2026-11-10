@@ -1,0 +1,47 @@
+# The @super110/adaptor-feishu bundle patch.
+#
+# Ships disabled and without credentials: a half-configured row would hold a
+# listening socket open with a credential the platform rejects.
+#
+# Receiving is an HTTP callback, not a socket we open. Feishu pushes events to a
+# URL the operator registers in the open platform console (事件订阅), so this row
+# listens on listenHost:listenPort and something in front of it — a reverse
+# proxy, a tunnel, a public address — has to make that reachable from the
+# internet. On a laptop with no public address, nothing arrives.
+#
+# The long-connection (WebSocket) transport is NOT implemented: Feishu frames it
+# as protobuf over a private handshake that only their SDK speaks, and
+# reimplementing it here would be a protocol guess dressed up as support.
+#
+# app_secret, encryptKey and the tenant token obtained from them never appear in
+# a log line or an error message; the API base URL is configurable because
+# Feishu (open.feishu.cn) and Lark international (open.larksuite.com) differ
+# only in that host.
+#
+# listenGroups / listenPrivate stay in core's config: the core decides admission
+# for every source at once. Write `feishu/<chat_id>` there to keep one Feishu
+# chat from sharing a number with a QQ group.
+
+- insert:
+    - id: super110-feishu
+      name: '@super110/adaptor-feishu'
+      disabled: true
+      config:
+        appId: ''
+        appSecret: ''
+        # Feishu 中国站 is open.feishu.cn; Lark international is open.larksuite.com.
+        apiBaseUrl: https://open.feishu.cn
+        # Where the callback listens. Put a reverse proxy or tunnel in front of
+        # it and register that public URL as the event subscription address.
+        listenHost: 127.0.0.1
+        listenPort: 8787
+        callbackPath: /feishu/events
+        # 事件订阅 → 加密策略里面的两个值。填了 verificationToken 就只收 token
+        # 对得上的回调；填了 encryptKey 才解得开加密推送。两者都可以留空。
+        verificationToken: ''
+        encryptKey: ''
+        requestTimeoutMs: 15000
+        # Feishu rate-limits sending per chat; the honest default is no gap at
+        # all, because a number nobody measured is a number that hides a bug.
+        # Raise it when the platform answers with a rate-limit code.
+        minSendIntervalMs: 0

@@ -1,0 +1,30 @@
+# The @super110/adaptor-dingtalk bundle patch.
+#
+# Ships disabled and with empty credentials: a half-configured row would open a
+# Stream connection, get refused, and retry that refusal forever.
+#
+# There is no selfId here on purpose. DingTalk tells us who the robot is on every
+# callback (chatbotUserId), so asking the operator to also type it would be a
+# second source of truth for the same fact — and the wrong place to learn it.
+#
+# listenGroups / listenPrivate stay in core's config: admission is decided once
+# for every source, so a second platform cannot invent its own answer to "who
+# may wake the bot". Write `dingtalk/<conversationId>` there to keep a DingTalk
+# group from sharing a number with a QQ group.
+
+- insert:
+    - id: super110-dingtalk
+      name: '@super110/adaptor-dingtalk'
+      disabled: true
+      config:
+        clientId: ''
+        clientSecret: ''
+        # The robot's own code (dingxxxxxxxx), not the app's Client ID: the send
+        # APIs address the robot, and one app may run several.
+        robotCode: ''
+        apiBaseUrl: https://api.dingtalk.com
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # DingTalk counts robot messages per conversation; a burst of replies is
+        # how they start coming back as errors.
+        minSendIntervalMs: 1000

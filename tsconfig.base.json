@@ -34,6 +34,11 @@
       "@super110/core": ["./packages/core/src"],
       "@super110/adaptor-onebot": ["./packages/adaptor-onebot/src"],
       "@super110/adaptor-telegram": ["./packages/adaptor-telegram/src"],
+      "@super110/adaptor-matrix": ["./packages/adaptor-matrix/src"],
+      "@super110/adaptor-slack": ["./packages/adaptor-slack/src"],
+      "@super110/adaptor-discord": ["./packages/adaptor-discord/src"],
+      "@super110/adaptor-feishu": ["./packages/adaptor-feishu/src"],
+      "@super110/adaptor-dingtalk": ["./packages/adaptor-dingtalk/src"],
       "@super110/tool-image-gen": ["./packages/tool-image-gen/src"],
       "@super110/tool-md2img": ["./packages/tool-md2img/src"],
       "@super110/panel": ["./packages/panel/src"]

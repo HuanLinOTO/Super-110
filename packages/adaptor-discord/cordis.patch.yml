@@ -1,0 +1,34 @@
+# @super110/adaptor-discord 的 bundle patch。
+#
+# 出厂即 disabled 且不带 token：半配置的行会拿一个空凭据去连 Gateway，
+# 结果是每 5 秒一条 4004 认证失败的日志。先去
+# https://discord.com/developers/applications 建一个 Bot，把 Bot token 贴进
+# token，再放开 disabled: false。
+#
+# 没有 selfId：Discord 的 READY 事件会告诉我们自己是谁（id 与用户名），
+# 再要人抄一遍就是同一个事实的第二个来源，抄错了就认不出 @ 自己。
+#
+# 群/私聊名单留在 core 的配置里：准入是所有源共用一套规则，第二个平台不能
+# 自己发明一套「谁能叫醒机器人」。要让某个 Discord 频道和 QQ 群用同一个数字
+# 也不互相串，就在那里写成 discord/<频道 id>。
+#
+# intents 是位掩码，默认 37377 = GUILDS(1) + GUILD_MESSAGES(512) +
+# DIRECT_MESSAGES(4096) + MESSAGE_CONTENT(32768)。其中 MESSAGE_CONTENT 是
+# 特权 intent，必须在开发者后台的 Bot 页里手动打开，否则收到的消息正文为空——
+# 这是 Discord 侧唯一一个装完还得去网页点一下的开关。
+
+- insert:
+    - id: super110-discord
+      name: '@super110/adaptor-discord'
+      disabled: true
+      config:
+        token: ''
+        apiBaseUrl: https://discord.com/api/v10
+        # v=10 是协议版本，encoding=json 是不用 zlib 压缩：压缩只是省带宽，
+        # 而多一层解压状态就多一处和断线重连抢状态的地方。
+        gatewayUrl: 'wss://gateway.discord.gg/?v=10&encoding=json'
+        intents: 37377
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # Discord 按频道限流（约 5 条/5 秒），一串回复同时发就是被 429 挡回来。
+        minSendIntervalMs: 1000

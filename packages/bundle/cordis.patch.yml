@@ -30,6 +30,28 @@
       name: '@super110/adaptor-telegram'
       disabled: true
 
+    # The rest of the platforms, same shape, same deal: one row each, all
+    # disabled until a deployment fills in its credentials. Nothing about a new
+    # platform reaches the kernel — that is the whole point of the Source
+    # contract, and adding six of them is the test of it.
+    - id: super110-matrix
+      name: '@super110/adaptor-matrix'
+      disabled: true
+    - id: super110-slack
+      name: '@super110/adaptor-slack'
+      disabled: true
+    - id: super110-discord
+      name: '@super110/adaptor-discord'
+      disabled: true
+    # Feishu listens on an HTTP callback, so it needs a public address (or a
+    # tunnel) in front of it; every other source here dials out instead.
+    - id: super110-feishu
+      name: '@super110/adaptor-feishu'
+      disabled: true
+    - id: super110-dingtalk
+      name: '@super110/adaptor-dingtalk'
+      disabled: true
+
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the
     # client module system attaches a half-package to.

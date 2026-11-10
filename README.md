@@ -19,13 +19,20 @@
 ```
 packages/
 ├── core/              @super110/core              编排层：ctx.super110、Super 会话、派发、票据、调度、Watchdog
-├── adaptor-onebot/    @super110/adaptor-onebot    OneBot v11（正/反向 WS）+ mock 服务端
-├── adaptor-telegram/  @super110/adaptor-telegram  Telegram Bot API（长轮询）+ 假 Bot API 服务端
+├── adaptor-onebot/    @super110/adaptor-onebot    QQ，OneBot v11（正/反向 WS）
+├── adaptor-telegram/  @super110/adaptor-telegram  Telegram Bot API（长轮询）
+├── adaptor-matrix/    @super110/adaptor-matrix    Matrix CS API（/sync 长轮询）
+├── adaptor-slack/     @super110/adaptor-slack     Slack（Socket Mode）
+├── adaptor-discord/   @super110/adaptor-discord   Discord（Gateway v10）
+├── adaptor-feishu/    @super110/adaptor-feishu    飞书 / Lark（HTTP 回调）
+├── adaptor-dingtalk/  @super110/adaptor-dingtalk  钉钉（Stream）
 ├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
 ├── tool-md2img/       @super110/tool-md2img       markdown → 图片（仅 Super）
 ├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
 └── bundle/            @super110/bundle            汇总 patch，一次挂载全部
 ```
+
+每个 adaptor 都带一个假服务端（`./testing` 导出），测试不打真实平台。
 
 DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后台任务 / 会话检索 / spill / 压缩 / 待答问题 / 定时任务 / 面板组件，全部用现成包。
 
@@ -33,20 +40,42 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 
 对平台只承诺一件事：[Source 契约](docs/cookbook-add-source.md)。收发是平台自己的能力，准入、派发、票据全在内核——所以换平台是加一个包，不是改一遍。
 
-| 平台 | 包 | 传输 |
-|---|---|---|
-| QQ | `@super110/adaptor-onebot` | OneBot v11，正向 / 反向 WebSocket |
-| Telegram | `@super110/adaptor-telegram` | Bot API，长轮询（出站，不需要公网地址） |
+| 平台 | 传输入口 | 要填的凭据 | 只需出站 |
+|---|---|---|---|
+| QQ | OneBot v11，正向 / 反向 WebSocket | `endpoint` / `token` / `selfId` | 反向模式除外 |
+| Telegram | Bot API 长轮询 | `token` | 是 |
+| Matrix | CS API `/sync` 长轮询 | `homeserverUrl` + `accessToken`（或 `userId` + `password`） | 是 |
+| Slack | Socket Mode | `botToken`（`xoxb-`）+ `appToken`（`xapp-`） | 是 |
+| Discord | Gateway v10 | `token` | 是 |
+| 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
+| 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
 
-两个可以同时挂，一个包只接一位。听力名单写成 `kind/id` 就是为这件事：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。
+七个可以同时挂，一个包只接一位。**只有飞书**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
 
-Telegram 那边有一处诚实的缺口：Bot API 没有「按 id 读一条消息」的方法，所以引用只能读到随消息一起送来的那一份。进程启动之前的引用读不出来，内核会降级成「引用了一条读不到的消息」，而不是编一句。
+听力名单写成 `kind/id` 就是为多平台准备的：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。裸 id 仍然匹配所有平台，单平台部署一个字都不用改。
+
+每个平台能读到的东西不一样。读不到的内核会降级成一句人话，不会编：
+
+| 能力 | 谁有 |
+|---|---|
+| 解析引用 | 全部，深浅不同：能按 id 读回原句的只有 Matrix / Slack / Discord / 飞书；Telegram 只能读随消息送来的那一份；飞书还靠本进程发出的 id 集合，重启后失效 |
+| 读上文 | Matrix / Slack / Discord / 飞书 |
+| 展开合并转发 | 只有 QQ —— 别的平台没有这种元素 |
+| 发文件 | 全部，但钉钉只发 URL 图片（本地文件要 media 上传，没做） |
 
 ### 参考
 
 多平台这条路不是这条项目先走的。[**xmanrui/dsh-im**](https://github.com/xmanrui/dsh-im) 把微信 / 飞书 / 钉钉 / 企微 / QQ / Slack / Telegram / Discord / WhatsApp / iMessage / Matrix 十一个渠道装进一个 DSH 插件，是本项目判断「渠道适配器该怎么切、什么该留在内核、什么该让给平台」时最直接的一面镜子，也是「这件事值得做」的证据。
 
 代码没有复用，形态也不同。dsh-im 是一个插件管十一个内置渠道：扫码配机器人、流式过程卡片、每个机器人独立的工作区与模型。这边是一个渠道一个包，只走 Source 契约，不碰平台富文本，准入是内核一张表。同一批平台被切成两种形状——多一面镜子，就能看出哪条缝是必须的，哪条只是习惯。
+
+它有的十一个渠道里，这边接了七个。**没接的三个，理由都说在明处**：
+
+- **微信** — dsh-im 走的是腾讯 iLink 通道，那条没有公开文档。照猜实现一遍，就是用一个会随时失效的协议换一个「支持」的名分。
+- **WhatsApp** — 多设备协议是 Signal 双棘轮加 Noise 握手，非挂 Baileys 那类库不可。这个仓库的传输层要能注入、能自己测，引进来两头都保不住。
+- **iMessage** — 只能从 macOS 上通过 Messages.app，本仓库在 Windows 上开发。
+
+QQ 则有两种接法：这边的 `adaptor-onebot` 走 OneBot 实现（私人号也能用），dsh-im 走 QQ 开放平台的官方机器人 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包可以并存，`kind` 不同，名单也分得开。
 
 ## 开发
 

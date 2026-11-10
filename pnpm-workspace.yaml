@@ -7,6 +7,9 @@ trustLockfile: true
 # pnpm >= 10 blocks install-time build scripts until allowed.
 allowBuilds:
   esbuild: true
+  # Reached through @larksuiteoapi/node-sdk: its postinstall generates the
+  # protobuf runtime the Feishu long connection decodes frames with.
+  protobufjs: true
 
 # @deepseek-ai/* publishes releases under the `next` dist-tag while `latest`
 # still points at an old line, so freshly published versions trip the

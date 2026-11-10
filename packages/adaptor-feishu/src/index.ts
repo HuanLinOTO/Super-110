@@ -28,6 +28,14 @@ export const name = 'super110-feishu'
 export const inject = ['super110']
 
 export interface Config {
+  /**
+   * Which end receives events.
+   *
+   * `websocket` opens a long connection the platform authenticates, so nothing
+   * has to reach this machine from the internet. `callback` is the older HTTP
+   * route and needs a public address in front of it.
+   */
+  mode: 'websocket' | 'callback'
   /** App id from the open platform console. */
   appId: string
   /** App secret. Spent once per tenant token, never logged. */
@@ -51,6 +59,10 @@ export interface Config {
 }
 
 export const Config: Schema<Config> = Schema.object({
+  mode: Schema.union(['websocket', 'callback'])
+    .description('接入方式')
+    .comment('websocket 长连接不用公网，本机就能收；callback 要一个公网地址打进来')
+    .default('websocket'),
   appId: Schema.string()
     .description('App ID')
     .comment('开放平台 → 凭证与基础信息里的 App ID')
@@ -66,27 +78,27 @@ export const Config: Schema<Config> = Schema.object({
     .default('https://open.feishu.cn'),
   listenHost: Schema.string()
     .description('回调监听地址')
-    .comment('只在本机反代后面就保持 127.0.0.1')
+    .comment('只在 callback 模式用；本机反代后面就保持 127.0.0.1')
     .default('127.0.0.1'),
   listenPort: Schema.natural()
     .min(1)
     .max(65_535)
     .description('回调端口')
-    .comment('事件订阅要能从这里打进来，通常由反代或内网穿透转发')
+    .comment('只在 callback 模式用；事件订阅要能从这里打进来')
     .default(8787),
   callbackPath: Schema.string()
     .description('回调路径')
-    .comment('开放平台事件订阅里填的公网地址的路径部分')
+    .comment('只在 callback 模式用；开放平台事件订阅里那个公网地址的路径部分')
     .default('/feishu/events'),
   verificationToken: Schema.string()
     .role('secret')
     .description('Verification Token')
-    .comment('事件订阅安全性里的 token；留空则不校验来者，公网暴露时务必填')
+    .comment('只在 callback 模式用；留空则不校验来者，公网暴露时务必填')
     .default(''),
   encryptKey: Schema.string()
     .role('secret')
     .description('Encrypt Key')
-    .comment('填了才解得开加密推送；留空表示走明文')
+    .comment('只在 callback 模式用；填了才解得开加密推送。长连接不需要它')
     .default(''),
   requestTimeoutMs: Schema.natural()
     .min(1000)
@@ -105,8 +117,15 @@ export const INSTANCE = 'default'
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
-  { row: name, title: '凭据', fields: ['appId', 'appSecret', 'apiBaseUrl'] },
-  { row: name, title: '回调', fields: ['listenHost', 'listenPort', 'callbackPath', 'verificationToken', 'encryptKey'] },
+  { row: name, title: '凭据', fields: ['mode', 'appId', 'appSecret', 'apiBaseUrl'] },
+  // Named for when they apply, because five fields that do nothing in the
+  // default mode are exactly the kind of thing an operator fills in and then
+  // wonders why nothing changed.
+  {
+    row: name,
+    title: '回调（仅 callback 模式）',
+    fields: ['listenHost', 'listenPort', 'callbackPath', 'verificationToken', 'encryptKey'],
+  },
   { row: name, title: '发送', fields: ['requestTimeoutMs', 'minSendIntervalMs'] },
 ]
 
@@ -136,6 +155,7 @@ export function apply(ctx: Context, config: Config): void {
       return new FeishuSource(
         {
           instance,
+          mode: options.mode,
           appId: options.appId,
           appSecret: options.appSecret,
           apiBaseUrl: options.apiBaseUrl,

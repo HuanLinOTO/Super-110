@@ -17,6 +17,9 @@ function sourceFor(mock: MockFeishu, options: { minSendIntervalMs?: number; veri
   const source = new FeishuSource(
     {
       instance: 'default',
+      // Stated, not defaulted: this file exercises the callback end, and a
+      // source that fell back to the other transport would be testing neither.
+      mode: 'callback',
       appId: 'cli_test',
       appSecret: 'secret',
       apiBaseUrl: 'https://open.feishu.cn',
@@ -116,6 +119,7 @@ describe('FeishuSource deliver', () => {
     const source = new FeishuSource(
       {
         instance: 'default',
+        mode: 'callback',
         appId: 'cli_test',
         appSecret: 'secret',
         apiBaseUrl: 'https://open.feishu.cn',

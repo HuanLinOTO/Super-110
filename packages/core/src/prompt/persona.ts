@@ -190,6 +190,33 @@ export function renderSelfRule(rows: readonly string[]): string {
 }
 
 /**
+ * A timestamp the model can read as a clock, not as a puzzle.
+ *
+ * `toISOString()` writes UTC: a message sent at 13:27 in Asia/Shanghai arrives
+ * as `05:27Z`, and the model reads that as "5:27" — it does not subtract eight
+ * hours for the deployment it is running in. It then tells the person the wrong
+ * time with complete confidence, which is worse than saying nothing.
+ *
+ * The offset form carries both readings at once: `13:27+08:00` is unambiguous to
+ * a reader and still an ISO 8601 instant to anything that parses it.
+ *
+ * @param at - epoch milliseconds.
+ * @returns local wall-clock time with its UTC offset.
+ */
+export function localTimestamp(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const offsetMin = -date.getTimezoneOffset()
+  const sign = offsetMin < 0 ? '-' : '+'
+  const abs = Math.abs(offsetMin)
+  return (
+    date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+    'T' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds()) +
+    sign + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60)
+  )
+}
+
+/**
  * Render one inbound message the way the model reads it: the conversation's
  * context as attributes, then the words.
  *
@@ -255,7 +282,7 @@ export function renderInbound(input: {
     ...(input.thread.channelName ? [`channel_name="${input.thread.channelName}"`] : []),
     `sender="${input.sender.name}(${input.sender.id})"`,
     `addressed="${input.addressed}"`,
-    `time="${new Date(input.at).toISOString()}"`,
+    `time="${localTimestamp(input.at)}"`,
   ]
   const quote =
     input.quoted === undefined

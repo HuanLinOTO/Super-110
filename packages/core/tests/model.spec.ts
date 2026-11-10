@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseListSpec, specNamesThread, threadKey, threadRefSchema, ticketSchema, triggerSchema } from '../src/domain/model.ts'
+import { parseListSpec, specNamesThread, threadKey, threadLabel, threadRefSchema, ticketSchema, triggerSchema } from '../src/domain/model.ts'
 
 const at = 1_700_000_000_000
 
@@ -41,15 +41,15 @@ describe('parseListSpec', () => {
     expect(parseListSpec('20001')?.kind).toBeUndefined()
   })
 
-  it('reads kind/id as an entry for one platform', () => {
-    expect(parseListSpec('telegram/-1001234567890')).toEqual({ kind: 'telegram', channelId: '-1001234567890' })
+  it('reads platform:id as an entry for one platform', () => {
+    expect(parseListSpec('telegram:-1001234567890')).toEqual({ kind: 'telegram', channelId: '-1001234567890' })
   })
 
   it('drops an empty or half-written entry rather than widening it', () => {
     expect(parseListSpec('')).toBeUndefined()
     expect(parseListSpec('   ')).toBeUndefined()
-    expect(parseListSpec('telegram/')).toBeUndefined()
-    expect(parseListSpec('/123456')).toBeUndefined()
+    expect(parseListSpec('telegram:')).toBeUndefined()
+    expect(parseListSpec(':123456')).toBeUndefined()
   })
 })
 
@@ -63,12 +63,12 @@ describe('specNamesThread', () => {
   })
 
   it('keeps a qualified entry off the other platform that happens to share the number', () => {
-    expect(specNamesThread('telegram/10001', telegramPrivate)).toBe(true)
-    expect(specNamesThread('telegram/10001', onebotPrivate)).toBe(false)
+    expect(specNamesThread('telegram:10001', telegramPrivate)).toBe(true)
+    expect(specNamesThread('telegram:10001', onebotPrivate)).toBe(false)
   })
 
   it('never matches a qualified entry where no platform is named, so the fence fails closed', () => {
-    expect(specNamesThread('telegram/10001', { channelId: '10001' })).toBe(false)
+    expect(specNamesThread('telegram:10001', { channelId: '10001' })).toBe(false)
   })
 
   it('matches nothing for an entry that says nothing', () => {
@@ -87,6 +87,18 @@ describe('threadKey', () => {
   it('keeps a private chat distinct from a group with the same numeric id', () => {
     expect(threadKey({ source: 'onebot', instance: 'd', channel: 'private', channelId: '20001' })).not.toBe(
       threadKey({ source: 'onebot', instance: 'd', channel: 'group', channelId: '20001' }),
+    )
+  })
+
+  it('addresses a thread for people and models with every part that can collide', () => {
+    // A GitHub channel id has slashes in it, which is why the parts are joined
+    // with colons: a reader splitting `github:owner/repo#1` on the first slash
+    // would take `owner` for a platform name.
+    expect(threadLabel({ source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#1' })).toBe(
+      'github:default:issue:acme/widgets#1',
+    )
+    expect(threadLabel({ source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' })).toBe(
+      'onebot:default:group:20001',
     )
   })
 

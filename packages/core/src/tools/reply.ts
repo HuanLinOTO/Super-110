@@ -11,7 +11,7 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ThreadRef } from '../domain/model.ts'
+import { threadLabel, type ThreadRef } from '../domain/model.ts'
 import { attachmentOf } from '../outbound/reply.ts'
 import type { ReplyKind, ReplyOrchestrator } from '../outbound/reply.ts'
 
@@ -60,7 +60,7 @@ export function replyTool(options: ReplyToolOptions) {
       },
       to: {
         type: 'string',
-        description: '可选。要发到哪个会话：channel_id 或 channel:channel_id。省略则发回最近说话的地方。',
+        description: '可选。要发到哪个会话：channel_id，或完整的 platform:instance:channel:channel_id。省略则发回最近说话的地方。',
       },
     },
     output: {
@@ -79,7 +79,7 @@ export function replyTool(options: ReplyToolOptions) {
             'to="' + args.to + '" 不是我认识的一个会话。能发的会话：' +
             (known.length === 0
               ? '（一个都没有：名单是空的，也没见过任何会话）'
-              : known.map((entry) => entry.channel + ':' + entry.channelId).join('、')) +
+              : known.map(threadLabel).join('、')) +
             '。省略 to 就发回最近说话的地方。',
         }
       }
@@ -94,9 +94,9 @@ export function replyTool(options: ReplyToolOptions) {
             reason: 'ambiguous-target',
             message:
               '现在有 ' + String(waiting.length) + ' 个会话在等你回话，必须用 to 指定其中一个（就是那条用户消息里的 reply_to）：' +
-              waiting.map((entry) => entry.channel + ':' + entry.channelId).join('、'),
+              waiting.map(threadLabel).join('、'),
             candidates: waiting.map((entry) => ({
-              reply_to: entry.channel + ':' + entry.channelId,
+              reply_to: threadLabel(entry),
               ...(entry.channelName === undefined ? {} : { channel_name: entry.channelName }),
             })),
           }
@@ -108,7 +108,7 @@ export function replyTool(options: ReplyToolOptions) {
           message: known.length === 0
             ? '没有可发送的会话：名单是空的，也没见过任何会话。'
             : '现在没有人在等你回话，用 to 指定发给谁：' +
-              known.map((entry) => entry.channel + ':' + entry.channelId).join('、'),
+              known.map(threadLabel).join('、'),
         }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind

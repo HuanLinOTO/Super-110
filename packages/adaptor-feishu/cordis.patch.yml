@@ -21,7 +21,7 @@
 # only in that host.
 #
 # listenGroups / listenPrivate stay in core's config: the core decides admission
-# for every source at once. Write `feishu/<chat_id>` there to keep one Feishu
+# for every source at once. Write `feishu:<chat_id>` there to keep one Feishu
 # chat from sharing a number with a QQ group.
 
 - insert:

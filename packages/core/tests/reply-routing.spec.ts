@@ -135,7 +135,13 @@ describe('reply routing when several conversations wait', () => {
     // Guessing here would put one group's answer in the other group's chat.
     expect(h.delivered).toHaveLength(0)
     const candidates = result['candidates'] as { reply_to: string }[]
-    expect(candidates.map((entry) => entry.reply_to).sort()).toEqual(['group:100', 'group:200'])
+    // The full address, not `group:100`: a channel id is only unique within one
+    // platform, and a model that answers `group:100` could be answering on any of
+    // them.
+    expect(candidates.map((entry) => entry.reply_to).sort()).toEqual([
+      'mem:default:group:100',
+      'mem:default:group:200',
+    ])
   })
 
   it('sends to the named conversation, and a conclusion retires it', async () => {

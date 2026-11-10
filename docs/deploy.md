@@ -70,7 +70,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     listenMode: 'allowlist'
     listenGroups: ['群号']
     listenPrivate: ['你的QQ号']
-    listenIssues: ['github/owner/repo#12']   # GitHub 的会话单独一张表，platform 前缀不能省
+    listenIssues: ['github:owner/repo#12']   # GitHub 的会话单独一张表，platform 前缀不能省
     # 只有管理员（群 owner/admin 或上面的 owners）能叫醒机器人的群
     adminOnlyGroups: []
     # 叫醒时带回前几句，0 表示不带（省一次平台往返）
@@ -202,7 +202,7 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     callbackPath: /feishu/events
 ```
 
-多个平台可以同时挂。**听力名单要写 `kind/id`**，否则两个平台上同号的会话会被当成同一个地方——`telegram/10001` 与裸的 `10001` 是两条不同的规则。
+多个平台可以同时挂。**听力名单要写 `platform:id`**，否则两个平台上同号的会话会被当成同一个地方——`telegram:10001` 与裸的 `10001` 是两条不同的规则。分隔符用冒号而不是斜杠，因为 GitHub 的会话 id 自带斜杠（`owner/repo#12`），按斜杠切会把 `owner` 当成平台名。
 
 - id: super110-panel
   config:

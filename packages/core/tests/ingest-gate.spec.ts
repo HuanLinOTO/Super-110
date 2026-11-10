@@ -40,12 +40,13 @@ describe('isListenedThread', () => {
   })
 
   it('reads issue threads against their own list, because an issue is not a group', () => {
-    expect(isListenedThread(issue, { ...policy, listenIssues: ['github/acme/widgets#12'] })).toBe(true)
+    expect(isListenedThread(issue, { ...policy, listenIssues: ['github:acme/widgets#12'] })).toBe(true)
     expect(isListenedThread(issue, policy)).toBe(false)
-    // The qualifier is not optional here: an unqualified entry splits on the
-    // first slash, so `acme/widgets#12` reads as platform `acme` and matches
-    // nothing on github.
-    expect(isListenedThread(issue, { ...policy, listenIssues: ['acme/widgets#12'] })).toBe(false)
+    // A bare entry is the whole channel id, and a GitHub id already names its
+    // repository, so the unqualified form is unambiguous here. The `github:`
+    // prefix is for the platforms whose ids are bare numbers.
+    expect(isListenedThread(issue, { ...policy, listenIssues: ['acme/widgets#12'] })).toBe(true)
+    expect(isListenedThread(issue, { ...policy, listenIssues: ['onebot:acme/widgets#12'] })).toBe(false)
   })
 
   it('reads the same lists as exclusions under a denylist', () => {
@@ -73,14 +74,14 @@ describe('isListenedThread', () => {
 
   it('keeps a platform-qualified entry from opening the same id on another platform', () => {
     const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
-    const scoped: IngestPolicy = { listenGroups: [], listenPrivate: ['telegram/10001'] }
+    const scoped: IngestPolicy = { listenGroups: [], listenPrivate: ['telegram:10001'] }
     expect(isListenedThread(telegram, scoped)).toBe(true)
     expect(isListenedThread(privateChat, scoped)).toBe(false)
   })
 
   it('excludes only the named platform under a denylist, leaving the same id elsewhere alone', () => {
     const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
-    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: ['telegram/10001'] }
+    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: ['telegram:10001'] }
     expect(isListenedThread(telegram, deny)).toBe(false)
     expect(isListenedThread(privateChat, deny)).toBe(true)
   })

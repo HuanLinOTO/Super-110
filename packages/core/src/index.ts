@@ -273,7 +273,7 @@ export const Config: Schema<Config> = Schema.object({
     .default([]),
   listenIssues: Schema.array(Schema.string())
     .description('工单名单')
-    .comment('GitHub 的会话，写成 github/owner/repo#12')
+    .comment('GitHub 的会话，写成 github:owner/repo#12')
     .default([]),
 })
 

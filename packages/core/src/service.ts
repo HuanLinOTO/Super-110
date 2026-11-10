@@ -26,7 +26,7 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import type { ThreadRef, Trigger } from './domain/model.ts'
-import { threadKey } from './domain/model.ts'
+import { threadKey, threadLabel } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
@@ -546,7 +546,7 @@ export class Orchestrator {
       // this line the only evidence is silence.
       this.hostLog(
         'info',
-        'dropped ' + decision.reason + ' from ' + trigger.thread.channel + ':' + trigger.thread.channelId +
+        'dropped ' + decision.reason + ' from ' + threadLabel(trigger.thread) +
           ' (event ' + event.eventId + ')',
       )
       return `dropped-${decision.reason}`
@@ -1085,6 +1085,7 @@ export class Orchestrator {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
     for (const thread of this.addressable()) {
+      if (threadLabel(thread) === trimmed) return thread
       if (threadKey(thread) === trimmed) return thread
       if (`${thread.channel}:${thread.channelId}` === trimmed) return thread
       if (thread.channelId === trimmed) return thread

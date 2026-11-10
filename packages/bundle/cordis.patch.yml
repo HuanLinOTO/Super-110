@@ -62,6 +62,12 @@
     - id: super110-qqbot
       name: '@super110/adaptor-qqbot'
       disabled: true
+    # GitHub: issue and pull-request comments, polled over REST with a token
+    # that belongs to a person. No webhook, so no public address — but every
+    # comment it posts appears as that person, not as a bot.
+    - id: super110-github
+      name: '@super110/adaptor-github'
+      disabled: true
 
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the

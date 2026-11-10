@@ -1,0 +1,36 @@
+# @super110/adaptor-github 的 bundle patch。
+#
+# 默认 disabled：没有令牌时这个适配器既读不到通知也发不出评论，进去只会每 15 秒
+# 撞一次 401。把 classic token 贴进 config，再把 disabled 改成 false。
+#
+# 这里不填账号名：适配器自己用 GET /user 问「我是谁」，让运维再填一遍同一个事实
+# 就多了一个会和平台不一致的真相来源。
+#
+# 这个适配器用的是**人的账号**，不是机器人账号：它发的评论、它的头像、它的名字，
+# 在 issue 里看起来就是这个人本人在说话。这是设计如此，因为 GitHub 上没有「装一个
+# bot」的便宜路径（GitHub App 要装到仓库、要公钥、要回调地址）。要换成机器人身份，
+# 就换成机器人账号的令牌，再把 mention 设成那个账号的名字。
+#
+# 没有 webhook，也不需要公网地址：GitHub 不会主动推，适配器轮询 /notifications 问，
+# 再用 since 拉增量评论。所以它能跑在任何 NAT 后面。
+#
+# 仓库白名单不在这里拦，在 repos；谁能叫醒机器人仍然在 core 的 listenGroups /
+# listenPrivate，写 `github/owner/repo#12` 这样和别的平台不会互相打开。
+
+- insert:
+    - id: super110-github
+      name: '@super110/adaptor-github'
+      disabled: true
+      config:
+        # classic token：fine-grained token 不提供 /notifications。
+        # 至少要勾 notifications（读通知）和 repo（发评论；只有公开仓库的话 public_repo 够）。
+        token: ''
+        apiBaseUrl: https://api.github.com
+        # owner/repo；留空就跟通知走。
+        repos: []
+        # 评论里 @ 这个名字才回它，不带 @；留空就用令牌所属账号的用户名。
+        mention: ''
+        # GitHub 没有推送，只能问。令牌每小时 5000 次，一分钟一次很安全。
+        pollIntervalMs: 60000
+        reconnectDelayMs: 15000
+        requestTimeoutMs: 15000

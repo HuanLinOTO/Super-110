@@ -1,0 +1,167 @@
+/**
+ * Feishu / Lark open-platform source plugin.
+ *
+ * Registration is deliberately thin: the plugin hands a factory to
+ * `ctx.super110` and asks it to start the configured instance. Every decision —
+ * whether a message may wake the model, where a reply goes — stays in the core,
+ * which is what lets a second platform be a package instead of a refactor.
+ *
+ * @module @super110/adaptor-feishu
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
+import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory } from '@super110/core'
+import { FEISHU_KIND } from './normalize.ts'
+import { FeishuSource } from './source.ts'
+
+export * from './api.ts'
+export * from './callback.ts'
+export * from './normalize.ts'
+export * from './source.ts'
+export * from './wire.ts'
+
+export const name = 'super110-feishu'
+
+/** The core owns admission and routing; this plugin only needs it to exist. */
+export const inject = ['super110']
+
+export interface Config {
+  /** App id from the open platform console. */
+  appId: string
+  /** App secret. Spent once per tenant token, never logged. */
+  appSecret: string
+  /** `https://open.feishu.cn` for Feishu, `https://open.larksuite.com` for Lark. */
+  apiBaseUrl: string
+  /** Address the callback endpoint binds to. */
+  listenHost: string
+  /** Port the callback endpoint binds to; something public has to forward to it. */
+  listenPort: number
+  /** Path the console's event subscription points at. */
+  callbackPath: string
+  /** The console's verification token; empty accepts a push from any sender. */
+  verificationToken: string
+  /** The console's Encrypt Key; empty means pushes arrive in clear text. */
+  encryptKey: string
+  /** Per-request timeout for open-platform calls. */
+  requestTimeoutMs: number
+  /** Minimum gap between two outbound messages; 0 means no artificial gap. */
+  minSendIntervalMs: number
+}
+
+export const Config: Schema<Config> = Schema.object({
+  appId: Schema.string()
+    .description('App ID')
+    .comment('开放平台 → 凭证与基础信息里的 App ID')
+    .default(''),
+  appSecret: Schema.string()
+    .role('secret')
+    .description('App Secret')
+    .comment('同一页面的 App Secret；只用来换 tenant token，不会写进日志')
+    .default(''),
+  apiBaseUrl: Schema.string()
+    .description('开放平台地址')
+    .comment('飞书填 open.feishu.cn，Lark 国际版填 open.larksuite.com')
+    .default('https://open.feishu.cn'),
+  listenHost: Schema.string()
+    .description('回调监听地址')
+    .comment('只在本机反代后面就保持 127.0.0.1')
+    .default('127.0.0.1'),
+  listenPort: Schema.natural()
+    .min(1)
+    .max(65_535)
+    .description('回调端口')
+    .comment('事件订阅要能从这里打进来，通常由反代或内网穿透转发')
+    .default(8787),
+  callbackPath: Schema.string()
+    .description('回调路径')
+    .comment('开放平台事件订阅里填的公网地址的路径部分')
+    .default('/feishu/events'),
+  verificationToken: Schema.string()
+    .role('secret')
+    .description('Verification Token')
+    .comment('事件订阅安全性里的 token；留空则不校验来者，公网暴露时务必填')
+    .default(''),
+  encryptKey: Schema.string()
+    .role('secret')
+    .description('Encrypt Key')
+    .comment('填了才解得开加密推送；留空表示走明文')
+    .default(''),
+  requestTimeoutMs: Schema.natural()
+    .min(1000)
+    .description('请求超时')
+    .comment('毫秒，调开放平台单个接口等多久')
+    .default(15_000),
+  minSendIntervalMs: Schema.natural()
+    .min(0)
+    .description('发送间隔')
+    .comment('毫秒，两条消息至少隔这么久；0 表示不额外等，被限流再调大')
+    .default(0),
+})
+
+/** The instance name a single configured app reports as. */
+export const INSTANCE = 'default'
+
+/** How this row's fields are grouped on the settings page. */
+export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
+  { row: name, title: '凭据', fields: ['appId', 'appSecret', 'apiBaseUrl'] },
+  { row: name, title: '回调', fields: ['listenHost', 'listenPort', 'callbackPath', 'verificationToken', 'encryptKey'] },
+  { row: name, title: '发送', fields: ['requestTimeoutMs', 'minSendIntervalMs'] },
+]
+
+export function apply(ctx: Context, config: Config): void {
+  // Claimed before anything can return early: an unconfigured row is exactly
+  // when somebody needs to open the settings page and paste the credentials.
+  claimSettingsSection(ctx, {
+    id: 'feishu',
+    title: '飞书',
+    order: 18,
+    group: '适配器',
+    entries: [name],
+    groups: CONFIG_GROUPS,
+  })
+
+  if (config.appId.trim() === '' || config.appSecret.trim() === '') {
+    // Loud, but not fatal: a profile may legitimately ship this row disabled and
+    // fill the credentials in later. Nothing is started, so no port is held.
+    console.warn('[super110/feishu] appId or appSecret is empty; no event callback will be opened')
+    return
+  }
+
+  const factory: SourceFactory = {
+    kind: FEISHU_KIND,
+    create: (instance, raw, host) => {
+      const options = raw as Config
+      return new FeishuSource(
+        {
+          instance,
+          appId: options.appId,
+          appSecret: options.appSecret,
+          apiBaseUrl: options.apiBaseUrl,
+          listenHost: options.listenHost,
+          listenPort: options.listenPort,
+          callbackPath: options.callbackPath,
+          verificationToken: options.verificationToken,
+          encryptKey: options.encryptKey,
+          requestTimeoutMs: options.requestTimeoutMs,
+          minSendIntervalMs: options.minSendIntervalMs,
+        },
+        host,
+      )
+    },
+  }
+
+  ctx.super110.registerSource(factory)
+
+  ctx.effect(() => {
+    let disposed = false
+    void ctx.super110.startSource(FEISHU_KIND, INSTANCE, config).catch((error: unknown) => {
+      if (!disposed) console.error('[super110/feishu] failed to start:', error)
+    })
+    return async () => {
+      disposed = true
+      await ctx.super110.stopSource(FEISHU_KIND, INSTANCE)
+    }
+  })
+}

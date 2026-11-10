@@ -1,0 +1,45 @@
+# The @super110/adaptor-matrix bundle patch.
+#
+# Ships disabled and without credentials: a half-configured row would poll a
+# homeserver that rejects it, once every few seconds, forever. Fill in the
+# homeserver and either an access token or a user id + password, then set
+# disabled: false.
+#
+# There is no selfId here on purpose: Matrix answers "who am I" itself
+# (`/account/whoami`), so asking the operator would be a second source of truth
+# for the same fact.
+#
+# listenGroups / listenPrivate stay in core's config: the core decides admission
+# for every source at once. Matrix room ids look like `!abc:server`, and a direct
+# room is an ordinary room with two members — so `listenPrivate` takes a *room*
+# id here, not a user id. Write `matrix/!abc:server` in either list to keep one
+# room from sharing an id with a room on another platform.
+#
+# Known limits of the platform, not of this adapter: the Client-Server API has no
+# "this account is a bot" flag, so only this account's own messages are marked as
+# bot traffic — a second bot in the room reads as a person. And a direct room is
+# only direct because the account's `m.direct` data says so; a room someone
+# promoted in a client shows up here as a group.
+
+- insert:
+    - id: super110-matrix
+      name: '@super110/adaptor-matrix'
+      disabled: true
+      config:
+        # Client-Server API base, no trailing /_matrix.
+        homeserverUrl: ''
+        # Preferred: an access token from your client. Leave the user/password
+        # pair empty then.
+        accessToken: ''
+        # Alternative: log in at startup. The device it creates is named
+        # "Super-110" so it can be found and revoked from any client.
+        userId: ''
+        password: ''
+        # How long the homeserver may hold one /sync open. The spec caps this at
+        # 30 s; nothing else in this adapter waits that long.
+        pollTimeoutMs: 20000
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # Synapse rate-limits per account; a burst of replies is how a bot gets
+        # M_LIMIT_EXCEEDED instead of an answer.
+        minSendIntervalMs: 500

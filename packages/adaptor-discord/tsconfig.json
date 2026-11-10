@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // 见 packages/core/tsconfig.json：同仓包通过各自编译出的声明解析，
+    // 绝不通过 base 的 paths 映射把别人的 src 拉进本程序（那会撞 rootDir）。
+    "paths": {},
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../core" }]
+}

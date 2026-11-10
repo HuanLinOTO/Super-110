@@ -103,6 +103,47 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 # 并在 OneBot 实现侧配成反向 WS 连 ws://127.0.0.1:3002/onebot，带同一个 token。
 # 端口要和 OneBot 实现自己的正向端口错开。
 
+其余六个平台各占一行，形状完全一样——翻到 `packages/adaptor-<平台>/cordis.patch.yml` 看字段，或在设置页「适配器」分区里填。全部默认 `disabled: true`，因为一个半配置的行会拿着被拒绝的凭据永远重连，比不连更吵。
+
+```
+# 出站连接，NAT 后面也能跑
+- id: super110-telegram
+  disabled: false
+  config: { token: <BotFather 给的 token> }
+
+- id: super110-matrix
+  disabled: false
+  config: { homeserverUrl: https://matrix.org, accessToken: <…> }
+
+- id: super110-slack
+  disabled: false
+  config: { botToken: xoxb-…, appToken: xapp-… }
+
+- id: super110-discord
+  disabled: false
+  config: { token: <Bot token> }   # 还要在开发者后台手动开 MESSAGE_CONTENT，否则正文是空的
+
+- id: super110-dingtalk
+  disabled: false
+  config: { clientId: …, clientSecret: …, robotCode: ding… }
+```
+
+飞书是唯一需要**外面能打进来**的一个：它在 `127.0.0.1:8787/feishu/events` 上听 HTTP 回调，前面要有反代或内网穿透把公网地址指过去。
+
+```
+- id: super110-feishu
+  disabled: false
+  config:
+    appId: …
+    appSecret: …
+    verificationToken: …      # 留空会 warn：任何能打到该地址的推送都会被接受
+    listenHost: 127.0.0.1
+    listenPort: 8787
+    callbackPath: /feishu/events
+```
+
+多个平台可以同时挂。**听力名单要写 `kind/id`**，否则两个平台上同号的会话会被当成同一个地方——`telegram/3509949348` 与裸的 `3509949348` 是两条不同的规则。
+
 - id: super110-panel
   config:
     path: /super110

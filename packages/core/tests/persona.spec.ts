@@ -34,9 +34,19 @@ describe('SENSITIVE_RULE', () => {
     }
   })
 
-  it('defaults to the owner private chat and names the two places that are not', () => {
+  it('decides by who can see the room, not by group-or-private', () => {
     expect(SENSITIVE_RULE).toContain('默认只能发给主人的私聊')
-    expect(SENSITIVE_RULE).toContain('不是主人，或者在群里')
+    // An issue is neither a group nor a private chat, and a rule written as
+    // "not in a group" read GitHub's issues as the owner's private chat.
+    expect(SENSITIVE_RULE).toContain('GitHub 的 issue 都是公开的')
+    expect(SENSITIVE_RULE).toContain('其余一律不要查、不要派单、不要发出')
+  })
+
+  it('keeps the answer in the conversation it was asked in', () => {
+    // The outbound tool can reach every connected platform, so "say it somewhere
+    // quieter" is always available and always wrong: whoever is on the other end
+    // of that other thread is somebody this turn never verified.
+    expect(SENSITIVE_RULE).toContain('只在当前这段对话里回话')
   })
 
   it('scopes the owner grant to the turn it was given in', () => {

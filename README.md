@@ -54,13 +54,17 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 | 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
 | 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
 | 企业微信 | 智能机器人 WebSocket | `botId` + `botSecret` + `botName` | 是 |
-| GitHub | REST 轮询 `/notifications` | `token`（classic PAT） | 是 |
+| GitHub | REST 轮询 `/notifications` | `token`，留空就借本机 `gh` 已登录的那个 | 是 |
 
 十个可以同时挂，一个包只接一位。飞书默认走长连接，也可以改成 HTTP 回调——**只有回调模式**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
 
 GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器人账号。适配器发出去的评论、头像、用户名，在 issue 里看起来就是这个人本人在说话。GitHub 上没有便宜的「装一个 bot」路径（GitHub App 要装进仓库、要私钥、要回调地址），所以这边直接借账号的令牌——换成机器人账号的令牌，再把 `mention` 设成那个账号名，身份也就换了。
 
 它的入站也不是长连接：GitHub 不主动推，适配器轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论。代价是延迟等于轮询间隔（默认 60 秒），好处是同样不需要公网。会话地址是 `owner/repo#12`——issue 和 PR 共用一套编号，所以不用分开写。
+
+**令牌可以一个字都不填**：本机装过 `gh` 并 `gh auth login` 过，适配器就借那份凭据（`gh auth token`）。配一个 classic PAT 也行，`notifications` + `repo` 就够。
+
+它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里单独给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。
 
 两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
 

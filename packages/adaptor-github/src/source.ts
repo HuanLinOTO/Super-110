@@ -78,10 +78,15 @@ export class GitHubSource implements Source {
   readonly kind = GITHUB_KIND
   readonly instance: string
   private readonly api: GitHubApi
-  /** How far each thread has been read: the highest comment id already handled. */
+  /** Each thread's last settled `updated_at`, in epoch ms: everything up to here is handled. */
+  private readonly floors = new Map<string, number>()
+  /**
+   * Highest comment id already handed over, per thread.
+   *
+   * `since` is second-granular, so the same comment can arrive in two windows.
+   * This is what makes the second arrival a no-op.
+   */
   private readonly watermarks = new Map<string, number>()
-  /** Each thread's last seen `updated_at`, which is what a `since` query starts from. */
-  private readonly lastUpdated = new Map<string, string>()
   /** Subject types already reported as unreadable, so a tick does not repeat itself. */
   private readonly unsupported = new Set<string>()
   private readonly inbound = new RecentTraffic()
@@ -91,18 +96,12 @@ export class GitHubSource implements Source {
   private detail: string | undefined
   private readonly aborted = new AbortController()
   private loop: Promise<void> | undefined
-  /** Resolves once the loop has completed one pass, so `start` reports a proven link. */
-  private readonly firstPass: Promise<void>
-  private firstResolve: () => void = () => {}
 
   constructor(
     private readonly options: GitHubSourceOptions,
     private readonly host: SourceHost,
   ) {
     this.instance = options.instance
-    this.firstPass = new Promise<void>((resolve) => {
-      this.firstResolve = resolve
-    })
     this.api = new GitHubApi({
       token: options.token,
       baseUrl: options.apiBaseUrl,
@@ -128,15 +127,19 @@ export class GitHubSource implements Source {
     }
   }
 
+  /**
+   * Begin polling.
+   *
+   * Deliberately does not wait for the first answer. A round trip to GitHub can
+   * take twenty seconds from some networks, and `start` is called while the
+   * whole profile is coming up — blocking it on a remote API makes every other
+   * plugin wait for the slowest one. The card says "connecting" until the first
+   * pass lands, which is the truth.
+   */
   async start(): Promise<void> {
-    await this.loadSelf()
     this.link = 'connecting'
     this.detail = undefined
     this.loop = this.run()
-    // The first pass is what proves the credential, so `start` waits for it.
-    // Returning earlier would report a link nobody has confirmed.
-    await this.firstPass
-    this.host.log('info', 'polling ' + this.options.apiBaseUrl + ' as ' + this.self.name)
   }
 
   async stop(): Promise<void> {
@@ -227,32 +230,23 @@ export class GitHubSource implements Source {
     }
   }
 
-  /** The polling half: tick, sleep, repeat, and never let one failure end the loop. */
+  /** The polling half: who we are, then tick, sleep, repeat, and never let one failure end it. */
   private async run(): Promise<void> {
-    let pendingFirst = true
+    await this.loadSelf()
+    this.host.log('info', 'polling ' + this.options.apiBaseUrl + ' as ' + (this.self.name === '' ? 'an unnamed account' : this.self.name))
     while (!this.aborted.signal.aborted) {
+      let failure: unknown
       try {
         await this.tick()
         this.link = 'up'
         this.detail = undefined
       } catch (error) {
+        failure = error
         this.link = 'down'
         this.detail = describe(error)
         this.host.log('warn', 'polling failed', error)
-        // A failure before the first success is still an answer `start` needs:
-        // waiting forever on a token GitHub refuses would hang the whole profile.
-        if (pendingFirst) {
-          pendingFirst = false
-          this.firstResolve()
-        }
-        await this.wait(this.retryDelayOf(error))
-        continue
       }
-      if (pendingFirst) {
-        pendingFirst = false
-        this.firstResolve()
-      }
-      await this.wait(this.options.pollIntervalMs)
+      await this.wait(failure === undefined ? this.options.pollIntervalMs : this.retryDelayOf(failure))
     }
   }
 
@@ -284,23 +278,32 @@ export class GitHubSource implements Source {
     if (number === undefined) return
 
     const channelId = fullName + '#' + number
-    const previous = this.lastUpdated.get(channelId)
-    this.lastUpdated.set(channelId, notification.updated_at)
+    const settled = Date.parse(notification.updated_at)
+    if (!Number.isFinite(settled)) return
+    const floor = this.floors.get(channelId)
 
     // First sight of a thread: remember where it stands and say nothing. A bot
-    // that arrives mid-conversation must not answer the backlog.
-    if (previous === undefined) {
-      const recent = await this.api.comments(issueUrl, { perPage: 100, since: notification.updated_at })
-      this.watermarks.set(channelId, highestId(recent))
+    // that arrives mid-conversation must not answer the backlog — and it must
+    // not spend a request learning that either. A deployment watching fifty
+    // threads would otherwise open fifty calls before it could answer anyone.
+    if (floor === undefined) {
+      this.floors.set(channelId, settled)
       return
     }
+    // GitHub already told us nothing moved. That is the whole point of reading
+    // notifications first: most ticks end here, having spent one request.
+    if (settled <= floor) return
 
-    const comments = await this.api.comments(issueUrl, { perPage: 100, since: previous })
-    if (comments.length === 0) return
+    const comments = await this.api.comments(issueUrl, { perPage: 100, since: new Date(floor).toISOString() })
     const thread = threadOf(this.normalizeOptions, fullName, number)
     const known = this.watermarks.get(channelId) ?? 0
     for (const comment of comments) {
+      // Two filters, because two different things repeat: `since` is
+      // second-granular and hands back the comment that set the floor, and the
+      // id guard covers a window fetched twice.
       if (comment.id <= known) continue
+      const at = Date.parse(comment.created_at)
+      if (Number.isFinite(at) && at <= floor) continue
       const event = normalizeComment(comment, thread, this.normalizeOptions)
       if (event !== undefined) {
         this.inbound.hit()
@@ -310,6 +313,7 @@ export class GitHubSource implements Source {
       // had rather see one comment twice than never.
       this.watermarks.set(channelId, comment.id)
     }
+    this.floors.set(channelId, settled)
   }
 
   /** The options every normalization needs, assembled once. */
@@ -383,9 +387,6 @@ function resolve(attachment: OutboundAttachmentRef): { kind: 'image' | 'file'; p
   return typeof attachment === 'string' ? { kind: 'image', path: attachment } : attachment
 }
 
-function highestId(comments: readonly GitHubComment[]): number {
-  return comments.reduce((max, comment) => (comment.id > max ? comment.id : max), 0)
-}
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'polling failed'

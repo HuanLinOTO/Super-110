@@ -143,11 +143,23 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 - id: super110-github
   disabled: false
   config:
-    token: ghp_…            # classic PAT：fine-grained 不提供 /notifications
+    token: ''               # 留空就借本机 gh 的凭据；要自己填就填 classic PAT
     repos: ['owner/repo']   # 留空就跟通知走
     mention: ''             # 留空就用令牌所属账号的用户名；评论里 @ 它才回
     pollIntervalMs: 60000
 ```
+
+`token` 留空时适配器跑一次 `gh auth token`，借 GitHub CLI 已经登录的那份凭据——一份凭据，不是两份。这台机器上 `gh` 装好登录过就可以什么都不填。
+
+同一行还注册了一个 `github` 工具，参数就是 `gh` 命令行后面那串词：
+
+```json
+{ "args": ["pr", "list", "--repo", "owner/repo", "--json", "number,title,state"] }
+```
+
+子命令、flag、`--jq`、`gh api` 全部原样生效。参数是数组、不过 shell，所以评论正文里带 `;` 也只算一个参数。`timeout_ms` 默认 30 秒、上限 120 秒；`repo_dir` 指定在哪个检出里跑，省掉 `--repo`。
+
+**前提**：那条 `SUPERVISOR_ALLOW` 里的 `github` 就是为它开的。router 默认看不见任何全局工具，这一个例外是因为 GitHub 的会话本身就是活儿：看一眼 PR 是回话的一部分，不该唤醒工人。
 
 飞书默认走**长连接**，和别的平台一样不需要公网——在开放平台把「订阅方式」选成长连接就行，适配器自己去连。
 

@@ -198,7 +198,7 @@ function decodeSegment(raw: string | undefined, label: string): Validated<string
  * @returns the tagged error.
  */
 function staleRevision(): Error {
-  return Object.assign(new Error('config row changed since the form was read'), {
+  return Object.assign(new Error('这行配置在别处被改过了，表单已经重读；刚才那一下没有写进去'), {
     code: 'SETTINGS_CONFLICT',
   })
 }

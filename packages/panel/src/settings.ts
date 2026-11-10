@@ -296,13 +296,17 @@ export function stripMasked(
 }
 
 /**
- * Fingerprint a raw config.
+ * Fingerprint a row's effective config.
  *
  * The config editor has no revision of its own, and a settings form still needs
  * optimistic concurrency: this is the smallest token that notices "someone else
  * wrote this row since you read it".
  *
- * @param raw - a row's raw override.
+ * Hashed over the value the editor itself calls `current`, not over the
+ * profile's raw override — those are two different objects the moment a row
+ * leans on its schema defaults.
+ *
+ * @param raw - {@link ConfigEditorService} `entry.options.config`.
  * @returns 12 hex characters.
  */
 export function revisionOf(raw: unknown): string {
@@ -350,7 +354,11 @@ export function readRow(state: ConfigRowState): Row | undefined {
     schema: schemaJsonOf(schema),
     value: masked.value,
     raw: state.override,
-    revision: revisionOf(state.override),
+    // Fingerprinted from the effective config, because that is what
+    // `ConfigEditorService.edit` hands the updater as `current`. Hashing the raw
+    // override instead only agrees with it on rows that already override every
+    // default, so on a fresh row every save came back 409.
+    revision: revisionOf(state.entry.options.config),
     secrets: masked.secrets,
   }
 }

@@ -1,0 +1,41 @@
+# The @super110/adaptor-qqbot bundle patch.
+#
+# This is the *open-platform* bot (q.qq.com), not OneBot. Both can be installed at
+# once: they register different source kinds ("qqbot" and "onebot"), so the
+# listening lists in core's config keep them apart.
+#
+# Ships disabled and without credentials: a half-configured row would ask for an
+# access token with the wrong secret, once every few seconds, forever.
+#
+# Read this before filling the listening lists: **the identity here is an
+# OpenID, not a QQ number.** The same person has a different OpenID for every
+# bot, so owners / listenPrivate have to be pasted from what this adapter logs
+# (or from a message it admitted), never copied from a QQ client.
+#
+# Two platform facts this adapter cannot change:
+# - the websocket event link is being retired in favour of webhook delivery;
+#   when it goes away this adapter needs a callback route instead of a socket.
+# - group messages carry no group name (only an OpenID), and there is no API to
+#   read one, so a group thread has no channelName.
+
+- insert:
+    - id: super110-qqbot
+      name: '@super110/adaptor-qqbot'
+      disabled: true
+      config:
+        # 机器人 AppID / AppSecret from the developer console.
+        appId: ''
+        clientSecret: ''
+        # Open API root; a sandbox deployment points this at the sandbox host.
+        apiBaseUrl: https://api.sgroup.qq.com
+        # Gateway address. The sandbox uses wss://sandbox.api.sgroup.qq.com/websocket.
+        gatewayUrl: wss://api.sgroup.qq.com/websocket/
+        # GROUP_AND_C2C_EVENT (1<<25) | PUBLIC_GUILD_MESSAGES (1<<30).
+        # Subscribing to an intent this bot may not have makes the gateway close
+        # the socket; drop 1<<30 for a group-only bot.
+        intents: 1107296256
+        reconnectDelayMs: 5000
+        requestTimeoutMs: 15000
+        # QQ answers a burst with a rate-limit error; a passive reply has its own
+        # budget (5 replies per message within 5 minutes).
+        minSendIntervalMs: 1000

@@ -26,6 +26,8 @@ packages/
 ├── adaptor-discord/   @super110/adaptor-discord   Discord（Gateway v10）
 ├── adaptor-feishu/    @super110/adaptor-feishu    飞书 / Lark（HTTP 回调）
 ├── adaptor-dingtalk/  @super110/adaptor-dingtalk  钉钉（Stream）
+├── adaptor-wecom/     @super110/adaptor-wecom     企业微信（智能机器人长连接）
+├── adaptor-qqbot/     @super110/adaptor-qqbot     QQ 开放平台官方机器人
 ├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
 ├── tool-md2img/       @super110/tool-md2img       markdown → 图片（仅 Super）
 ├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
@@ -42,15 +44,19 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 
 | 平台 | 传输入口 | 要填的凭据 | 只需出站 |
 |---|---|---|---|
-| QQ | OneBot v11，正向 / 反向 WebSocket | `endpoint` / `token` / `selfId` | 反向模式除外 |
+| QQ（OneBot） | OneBot v11，正向 / 反向 WebSocket | `endpoint` / `token` / `selfId` | 反向模式除外 |
+| QQ（官方） | 开放平台机器人 API，WebSocket | `appId` + `clientSecret` | 是 |
 | Telegram | Bot API 长轮询 | `token` | 是 |
 | Matrix | CS API `/sync` 长轮询 | `homeserverUrl` + `accessToken`（或 `userId` + `password`） | 是 |
 | Slack | Socket Mode | `botToken`（`xoxb-`）+ `appToken`（`xapp-`） | 是 |
 | Discord | Gateway v10 | `token` | 是 |
 | 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
 | 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
+| 企业微信 | 智能机器人 WebSocket | `botId` + `botSecret` + `botName` | 是 |
 
-七个可以同时挂，一个包只接一位。**只有飞书**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
+九个可以同时挂，一个包只接一位。**只有飞书**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
+
+两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
 
 听力名单写成 `kind/id` 就是为多平台准备的：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。裸 id 仍然匹配所有平台，单平台部署一个字都不用改。
 
@@ -58,10 +64,10 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 
 | 能力 | 谁有 |
 |---|---|
-| 解析引用 | 全部，深浅不同：能按 id 读回原句的只有 Matrix / Slack / Discord / 飞书；Telegram 只能读随消息送来的那一份；飞书还靠本进程发出的 id 集合，重启后失效 |
+| 按 id 读回原句 | Matrix / Slack / Discord / 飞书（飞书还靠本进程发出的 id 集合，重启后失效）。Telegram 只能读随消息送来的那一份；QQ 两种、钉钉、企业微信都没有这个接口 |
 | 读上文 | Matrix / Slack / Discord / 飞书 |
-| 展开合并转发 | 只有 QQ —— 别的平台没有这种元素 |
-| 发文件 | 全部，但钉钉只发 URL 图片（本地文件要 media 上传，没做） |
+| 展开合并转发 | 只有 OneBot QQ —— 别的平台没有这种元素 |
+| 发文件 | 全部，但钉钉只发 URL 图片，企业微信只记附件类型不下载 |
 
 ### 参考
 
@@ -69,13 +75,15 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 
 代码没有复用，形态也不同。dsh-im 是一个插件管十一个内置渠道：扫码配机器人、流式过程卡片、每个机器人独立的工作区与模型。这边是一个渠道一个包，只走 Source 契约，不碰平台富文本，准入是内核一张表。同一批平台被切成两种形状——多一面镜子，就能看出哪条缝是必须的，哪条只是习惯。
 
-它有的十一个渠道里，这边接了七个。**没接的三个，理由都说在明处**：
+它有的十一个渠道里，这边接了八个（QQ 两种接法都做了）。**没接的三个，理由都说在明处**：
 
 - **微信** — dsh-im 走的是腾讯 iLink 通道，那条没有公开文档。照猜实现一遍，就是用一个会随时失效的协议换一个「支持」的名分。
 - **WhatsApp** — 多设备协议是 Signal 双棘轮加 Noise 握手，非挂 Baileys 那类库不可。这个仓库的传输层要能注入、能自己测，引进来两头都保不住。
 - **iMessage** — 只能从 macOS 上通过 Messages.app，本仓库在 Windows 上开发。
 
-QQ 则有两种接法：这边的 `adaptor-onebot` 走 OneBot 实现（私人号也能用），dsh-im 走 QQ 开放平台的官方机器人 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包可以并存，`kind` 不同，名单也分得开。
+反过来，这边比它多接了一件事：QQ 的两种接法同时存在。`adaptor-onebot` 走 OneBot 实现（私人号也能用），`adaptor-qqbot` 走开放平台官方 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包并存，`kind` 不同，名单也分得开。
+
+**一个诚实的缺口**：`adaptor-wecom` 的帧格式不是从官方文档抄来的——企业微信那个说明页是单页应用，正文抓不到。格式是靠对照两个独立开源实现交叉核对出来的，**没有真实机器人验证过**。最可能需要实地校对的一处：`aibot_send_msg` 到底要不要带 `chat_type`（整数 1/2）—— 两个开源实现一个有、一个没有，这边跟着有的那个。其余逐条假设都在 `wire.ts` 和那一行自己的 patch 注释里。传输层能离线测的部分都测了；帧本身是一份查得很认真的猜测。
 
 ## 开发
 

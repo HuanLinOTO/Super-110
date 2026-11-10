@@ -13,6 +13,8 @@
     { "path": "./packages/adaptor-discord" },
     { "path": "./packages/adaptor-feishu" },
     { "path": "./packages/adaptor-dingtalk" },
+    { "path": "./packages/adaptor-wecom" },
+    { "path": "./packages/adaptor-qqbot" },
     { "path": "./packages/tool-image-gen" },
     { "path": "./packages/tool-md2img" },
     { "path": "./packages/panel" },

@@ -51,6 +51,17 @@
     - id: super110-dingtalk
       name: '@super110/adaptor-dingtalk'
       disabled: true
+    # The WeCom frame format is a well-researched reconstruction, not documented
+    # protocol — see the row's own patch file before trusting it with a bot.
+    - id: super110-wecom
+      name: '@super110/adaptor-wecom'
+      disabled: true
+    # QQ's *official* bot API — not OneBot. Different kind, different id space:
+    # a person here is an openid, not a QQ number, so owners and listening lists
+    # hold openids. It runs alongside adaptor-onebot rather than replacing it.
+    - id: super110-qqbot
+      name: '@super110/adaptor-qqbot'
+      disabled: true
 
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the

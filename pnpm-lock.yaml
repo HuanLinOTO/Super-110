@@ -344,6 +344,18 @@ importers:
         specifier: workspace:^
         version: link:../core
 
+  packages/adaptor-qqbot:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
+
   packages/adaptor-slack:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -357,6 +369,18 @@ importers:
         version: link:../core
 
   packages/adaptor-telegram:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
+
+  packages/adaptor-wecom:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.1.0
@@ -385,12 +409,18 @@ importers:
       '@super110/adaptor-onebot':
         specifier: workspace:^
         version: link:../adaptor-onebot
+      '@super110/adaptor-qqbot':
+        specifier: workspace:^
+        version: link:../adaptor-qqbot
       '@super110/adaptor-slack':
         specifier: workspace:^
         version: link:../adaptor-slack
       '@super110/adaptor-telegram':
         specifier: workspace:^
         version: link:../adaptor-telegram
+      '@super110/adaptor-wecom':
+        specifier: workspace:^
+        version: link:../adaptor-wecom
       '@super110/core':
         specifier: workspace:^
         version: link:../core

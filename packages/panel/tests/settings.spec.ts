@@ -44,6 +44,19 @@ interface FakeRow {
   schema: unknown
 }
 
+/**
+ * The config a row is actually running on: the package layer under the
+ * profile's override.
+ *
+ * The host resolves this through the row's schema and hands it to `edit` as
+ * `current`. A fake that passed the bare override instead would agree with any
+ * code that read the override too — which is how the revision bug below stayed
+ * green while every real save was answered 409.
+ */
+function effective(row: FakeRow): Record<string, unknown> {
+  return structuredClone({ ...row.inherited, ...row.override })
+}
+
 /** A config editor over an in-memory profile document. */
 class FakeEditor implements ConfigEditorService {
   readonly documentPath = '/profiles/dev/cordis.patch.yml'
@@ -75,7 +88,7 @@ class FakeEditor implements ConfigEditorService {
   configuration(): readonly ConfigRowState[] {
     return this.rows.map((row) => ({
       entry: {
-        options: { id: row.id, name: row.name, config: structuredClone(row.override) },
+        options: { id: row.id, name: row.name, config: effective(row) },
         fiber: row.schema === undefined ? undefined : { runtime: { Config: row.schema } },
       },
       inherited: structuredClone(row.inherited),
@@ -91,7 +104,7 @@ class FakeEditor implements ConfigEditorService {
     if (row === undefined) throw new Error('Configuration entry is no longer available')
     // Exactly the host's order: derive first (a throw aborts before any write),
     // then persist.
-    const next = change(structuredClone(row.override), structuredClone(row.inherited))
+    const next = change(effective(row), structuredClone(row.inherited))
     this.written.push(next)
     row.override = structuredClone(next)
     this.applied.push(row.id)
@@ -210,9 +223,11 @@ describe('readRow', () => {
     })
     const row = readRow(editor.configuration()[0]!)
     expect(row?.value).toEqual({ maxWorkers: 3, listenGroups: ['2002'] })
-    // raw is the override alone: that is what an edit rewrites.
+    // raw is the override alone: that is what the document holds.
     expect(row?.raw).toEqual({ listenGroups: ['2002'] })
-    expect(row?.revision).toBe(revisionOf({ listenGroups: ['2002'] }))
+    // The revision tracks the value in effect, which is what `edit` compares
+    // against — not the override the document happens to spell out.
+    expect(row?.revision).toBe(revisionOf({ maxWorkers: 3, listenGroups: ['2002'] }))
     expect(row?.title).toBe('@super110/super110-core')
   })
 
@@ -362,6 +377,32 @@ describe('POST /api/settings/:ns', () => {
     expect(editor.applied).toEqual(['super110-core'])
   })
 
+  it('saves what the page just read when the row is running on defaults', async () => {
+    // The shape of every unconfigured row: nothing in the profile, everything
+    // from the package. The editor hands the updater the *resolved* config, so a
+    // fingerprint taken from the raw override can never match it — that is a
+    // 409 on the first save of every row, which is exactly what the panel did.
+    const editor = new FakeEditor().add('super110-core', { inherited: { maxWorkers: 3 } })
+    // Registered, or `/api/settings` answers no sections at all and the request
+    // below would send `revision: undefined` — which skips the check entirely and
+    // makes this test pass without touching the bug it exists for.
+    const registry = createSectionRegistry()
+    registry.register({ id: 'bot', title: '机器人', order: 1, entries: ['super110-core'] })
+    const read = await hit(panelOf({ configEditor: editor, registry }), { url: BASE + '/api/settings' })
+    const entries = (read.json as { sections: { entries: { revision: string }[] }[] }).sections[0]?.entries
+    const revision = entries?.[0]?.revision
+    expect(typeof revision).toBe('string')
+
+    const { response } = await hit(panelOf({ configEditor: editor }), {
+      url: BASE + '/api/settings/super110-core',
+      method: 'POST',
+      body: { patch: { maxWorkers: 8 }, revision },
+    })
+
+    expect(response.status).toBe(200)
+    expect(editor.rows[0]?.override).toEqual({ maxWorkers: 8 })
+  })
+
   it('turns a stale revision into 409 and leaves the document alone', async () => {
     const editor = new FakeEditor().add('super110-core', { override: { maxWorkers: 3 } })
     const { response, json } = await hit(panelOf({ configEditor: editor }), {
@@ -371,7 +412,7 @@ describe('POST /api/settings/:ns', () => {
     })
 
     expect(response.status).toBe(409)
-    expect(json).toEqual({ error: 'conflict', message: 'config row changed since the form was read' })
+    expect(json).toEqual({ error: 'conflict', message: '这行配置在别处被改过了，表单已经重读；刚才那一下没有写进去' })
     expect(editor.applied).toEqual([])
     expect(editor.rows[0]?.override).toEqual({ maxWorkers: 3 })
   })

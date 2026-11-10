@@ -320,6 +320,21 @@ describe('GET /api/settings', () => {
     expect(response.body).not.toContain('real-token')
   })
 
+  it('leaves an empty secret empty, so a form can tell unset from hidden', async () => {
+    const editor = new FakeEditor().add('super110-onebot', {
+      override: { token: '', selfId: '10001' },
+    })
+    const registry = createSectionRegistry()
+    registry.register({ id: 'bot', title: '机器人', order: 1, entries: ['super110-onebot'] })
+    const { json } = await hit(panelOf({ configEditor: editor, registry }), { url: BASE + '/api/settings' })
+
+    const sections = (json as { sections: { entries: { value: Record<string, unknown> }[] }[] }).sections
+    // A mask means "there is something here you may not see". On a row running on
+    // nothing — or on a credential borrowed from `gh` — that is a lie the person
+    // cannot correct, because the field already looks filled in.
+    expect(sections[0]?.entries[0]?.value).toEqual({ token: '', selfId: '10001' })
+  })
+
   it('answers an empty document when the host has no config editor', async () => {
     const { response, json } = await hit(panelOf(), { url: BASE + '/api/settings' })
     expect(response.status).toBe(200)

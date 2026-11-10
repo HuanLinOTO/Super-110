@@ -251,7 +251,7 @@ export class Orchestrator {
             awaiting: () => [...this.awaitingReply.values()],
             addressable: () => this.addressable(),
             onReplied: (thread, kind) => {
-              this.hostLog('info', `sent ${kind} to ${thread.channel}:${thread.channelId}`)
+              this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind === 'conclusion') this.awaitingReply.delete(threadKey(thread))
             },
           }),

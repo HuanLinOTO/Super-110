@@ -44,6 +44,38 @@ export interface SettingsPageProps {
 }
 
 /**
+ * The colour of one rail item's lamp.
+ *
+ * Four answers, because "not running" has two causes worth telling apart: a
+ * live instance that lost its link (red — something broke) and a kind with no
+ * instance at all (grey — nothing was started, which is what a disabled adapter
+ * looks like from here).
+ *
+ * @param id - section id, which is the source kind for an adapter.
+ * @param sources - every live source.
+ * @param kinds - every registered kind.
+ * @param isAdapter - whether this section belongs to the adapter block. An
+ *   adapter whose credentials are empty never registers its kind at all (it
+ *   returns before doing so), so without this the one adapter a person most
+ *   needs to see the state of would be the one with no lamp.
+ */
+export function lampOf(
+  id: string,
+  sources: readonly SourceHealth[],
+  kinds: readonly SourceKind[],
+  isAdapter: boolean,
+): 'up' | 'connecting' | 'down' | 'off' | undefined {
+  const live = sources.filter((health) => health.kind === id)
+  if (live.length === 0) {
+    if (kinds.some((entry) => entry.kind === id)) return 'off'
+    return isAdapter ? 'off' : undefined
+  }
+  const links = live.map((health) => health.status?.link ?? 'down')
+  if (links.includes('up')) return 'up'
+  if (links.includes('connecting')) return 'connecting'
+  return 'down'
+}
+/**
  * The section to show.
  *
  * A dashboard card links to a row, not to a section id, so a row id resolves to
@@ -253,16 +285,24 @@ export function SettingsPage({
         {rail.map((block) => (
           <div className="s110-railgroup" key={block.name ?? 'panel'}>
             {block.name === undefined ? null : <div className="s110-railname">{block.name}</div>}
-            {block.sections.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                aria-current={entry.id === section.id}
-                onClick={() => onSelect(entry.id)}
-              >
-                {entry.title}
-              </button>
-            ))}
+            {block.sections.map((entry) => {
+              // An adapter's rail item carries its own state: the question "is
+              // this one even on" is asked from here, before the page is open.
+              // A named rail block is by definition a thing that can be unplugged;
+              // the unnamed block is this deployment's own settings.
+              const lamp = lampOf(entry.id, sources ?? [], kinds ?? [], block.name !== undefined)
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-current={entry.id === section.id}
+                  onClick={() => onSelect(entry.id)}
+                >
+                  <span>{entry.title}</span>
+                  {lamp === undefined ? null : <i className="s110-rail-lamp" data-link={lamp} />}
+                </button>
+              )
+            })}
           </div>
         ))}
         <div className="s110-path" title={snapshot.documentPath}>{snapshot.documentPath}</div>

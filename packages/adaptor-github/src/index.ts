@@ -33,7 +33,15 @@ export interface Config {
   token: string
   /** API root. */
   apiBaseUrl: string
-  /** `owner/repo` allowlist; empty follows every thread GitHub notifies about. */
+  /**
+   * `owner/repo` to watch directly.
+   *
+   * A named repository is polled whether or not GitHub sends a notification,
+   * because GitHub never notifies an account about its own repository's own
+   * traffic — commenting on your own issue tells nobody. Empty means only the
+   * notification stream, which is every thread somebody else brought this
+   * account into.
+   */
   repos: string[]
   /** The handle an `@` has to carry; empty means the token owner's own login. */
   mention: string
@@ -66,7 +74,7 @@ export const Config: Schema<Config> = Schema.object({
     .default('https://api.github.com'),
   repos: Schema.array(Schema.string())
     .description('仓库白名单')
-    .comment('owner/repo；留空就跟通知走，通知里有哪个仓库就有哪个')
+    .comment('owner/repo；填了就主动盯这几个仓库的 issue，没人通知也看得见；留空只跟通知走')
     .default([]),
   mention: Schema.string()
     .description('唤醒名')

@@ -76,6 +76,10 @@ export interface GitHubIssue {
   readonly number: number
   readonly title: string
   readonly html_url: string
+  /** REST address of the thread itself, which is what its comments hang off. */
+  readonly url: string
+  /** ISO instant of the thread's last activity; the only field a poll compares. */
+  readonly updated_at: string
   /** Present exactly when this "issue" is also a pull request. */
   readonly pull_request?: unknown
   readonly user: GitHubUser | null

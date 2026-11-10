@@ -36,7 +36,7 @@ import {
   type GitHubSelf,
   type NormalizeOptions,
 } from './normalize.ts'
-import type { GitHubComment, GitHubNotification } from './wire.ts'
+import type { GitHubComment, GitHubIssue, GitHubNotification } from './wire.ts'
 
 /**
  * Comment bodies GitHub accepts.
@@ -97,6 +97,14 @@ export class GitHubSource implements Source {
   private readonly watermarks = new Map<string, number>()
   /** Subject types already reported as unreadable, so a tick does not repeat itself. */
   private readonly unsupported = new Set<string>()
+  /** Repositories already reported as not being `owner/repo`, so the warning lands once. */
+  private readonly misnamed = new Set<string>()
+  /**
+   * When each watched repository was last asked, ISO, as the cursor for that
+   * question. Kept per repository rather than one clock for all of them: a
+   * repository that fails to list must not drag the others backwards.
+   */
+  private readonly repoSince = new Map<string, string>()
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
   private self: GitHubSelf = { login: '', id: '', name: '' }
@@ -300,6 +308,7 @@ export class GitHubSource implements Source {
       if (this.aborted.signal.aborted) return
       await this.follow(notification)
     }
+    if (this.options.repos.length > 0) await this.watchRepos()
   }
 
   /** Read one notification's thread and hand over anything said since last time. */
@@ -319,22 +328,90 @@ export class GitHubSource implements Source {
     if (this.options.repos.length > 0 && !this.options.repos.includes(fullName)) return
     const number = issueNumberIn(issueUrl)
     if (number === undefined) return
-
-    const channelId = fullName + '#' + number
     const settled = Date.parse(notification.updated_at)
     if (!Number.isFinite(settled)) return
-    const floor = this.floors.get(channelId)
+    // No baseline: a thread a notification hands over is one whose backlog is
+    // already history, and reading it would be exactly the wrong first move.
+    await this.visit(fullName, number, issueUrl, settled)
+  }
 
-    // First sight of a thread: remember where it stands and say nothing. A bot
-    // that arrives mid-conversation must not answer the backlog — and it must
-    // not spend a request learning that either. A deployment watching fifty
-    // threads would otherwise open fifty calls before it could answer anyone.
-    if (floor === undefined) {
-      this.floors.set(channelId, settled)
-      return
+  /**
+   * Ask each watched repository what moved since the last time it was asked.
+   *
+   * Notifications only carry threads GitHub decided this account should hear
+   * about, and it never tells an account about its own repository's own
+   * traffic — commenting on your own issue notifies nobody. Naming a repository
+   * is the operator saying "watch this one whether or not GitHub thinks I care",
+   * and this keeps that promise for one request per repository per tick.
+   */
+  private async watchRepos(): Promise<void> {
+    for (const fullName of this.options.repos) {
+      if (this.aborted.signal.aborted) return
+      const cut = fullName.indexOf('/')
+      if (cut <= 0 || cut === fullName.length - 1) {
+        // Once each, not once a minute: a typo in a form should not become a
+        // log that scrolls itself.
+        if (!this.misnamed.has(fullName)) {
+          this.misnamed.add(fullName)
+          this.host.log('warn', '"' + fullName + '" is not owner/repo, so it is not watched')
+        }
+        continue
+      }
+      const since = this.repoSince.get(fullName) ?? new Date().toISOString()
+      // Stamped before the call rather than after: a slow round trip must not
+      // hide everything that happened while it was in flight.
+      this.repoSince.set(fullName, new Date().toISOString())
+      let issues: GitHubIssue[]
+      try {
+        issues = await this.api.issues(fullName.slice(0, cut), fullName.slice(cut + 1), since)
+      } catch (error) {
+        // One unreachable repository is not every repository: the others still
+        // deserve their turn, and the next tick retries this one.
+        this.host.log('warn', 'listing issues of ' + fullName + ' failed', error)
+        continue
+      }
+      const baseline = Date.parse(since)
+      for (const issue of issues) {
+        if (this.aborted.signal.aborted) return
+        const settled = Date.parse(issue.updated_at)
+        if (!Number.isFinite(settled)) continue
+        await this.visit(fullName, String(issue.number), issue.url, settled, baseline)
+      }
     }
-    // GitHub already told us nothing moved. That is the whole point of reading
-    // notifications first: most ticks end here, having spent one request.
+  }
+
+  /**
+   * One thread: hand over what was said after its bookmark, then move the bookmark.
+   *
+   * @param fullName - `owner/repo`.
+   * @param number - issue or pull request number.
+   * @param issueUrl - REST address of the thread itself.
+   * @param settled - the thread's `updated_at`, in epoch ms.
+   * @param baseline - where the bookmark starts when this thread is being met for
+   *   the first time, in epoch ms. Absent means "as of now", which is right for a
+   *   thread a notification delivered — its backlog is history. A watched
+   *   repository has a real start instant instead, so everything after it is new
+   *   and nothing before it is.
+   */
+  private async visit(
+    fullName: string,
+    number: string,
+    issueUrl: string,
+    settled: number,
+    baseline?: number,
+  ): Promise<void> {
+    const channelId = fullName + '#' + number
+    if (this.floors.get(channelId) === undefined) {
+      // A bot that arrives mid-conversation must not answer the backlog — and it
+      // must not spend a request learning that either. A deployment watching
+      // fifty threads would otherwise open fifty calls before it could answer
+      // anyone.
+      this.floors.set(channelId, baseline ?? settled)
+    }
+    const floor = this.floors.get(channelId) as number
+    // Nothing moved, or nothing moved since this adapter started watching. That
+    // is the whole point of reading notifications first: most ticks end here,
+    // having spent one request for the entire account.
     if (settled <= floor) return
 
     const comments = await this.api.comments(issueUrl, { perPage: 100, since: new Date(floor).toISOString() })

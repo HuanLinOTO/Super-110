@@ -144,12 +144,14 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
   disabled: false
   config:
     token: ''               # 留空就借本机 gh 的凭据；要自己填就填 classic PAT
-    repos: ['owner/repo']   # 留空就跟通知走
+    repos: ['owner/repo']   # 主动盯这几个仓库；留空只跟通知走
     mention: ''             # 留空就用令牌所属账号的用户名；评论里 @ 它才回
     pollIntervalMs: 60000
 ```
 
 `token` 留空时适配器跑一次 `gh auth token`，借 GitHub CLI 已经登录的那份凭据——一份凭据，不是两份。这台机器上 `gh` 装好登录过就可以什么都不填。想让它用另一个账号，填 `token`：它只出现在这个插件 spawn 的 `gh` 子进程环境里，你自己的 `gh` 不受影响。
+
+`repos` 填了才主动，不填只跟通知。区别在你自己仓库里自己发的评论上：GitHub 不通知账号关于自己仓库自己动作的任何事，所以在自己的 issue 里 @ 机器人是叫不应的。填进 `repos` 之后每轮多一个 `/repos/o/r/issues?since=…` 请求，按 `updated_at` 找出动过的线程，再走和通知完全一样的那条路——同一份书签，同一条去重。
 
 自建 classic PAT 就把五个 scope 一次勾齐，别等 CI 那一步才发现少一个：
 

@@ -187,6 +187,34 @@ describe('GitHubSource', () => {
     expect(h.events).toEqual([])
   })
 
+  it('sees a comment in a watched repository that nobody was notified about', async () => {
+    // The shape of a person testing their own bot: their own repository, their own
+    // comment. GitHub notifies an account about nobody's traffic but its own, so
+    // that stream stays empty forever and only a direct poll can find this.
+    const h = harness({ repos: ['me/own'] })
+    await h.source.start()
+    await waitUntil(() => h.github.calls.some((call) => call.path.startsWith('/repos/me/own/issues?')))
+    h.github.addComment('me/own', '1', '@octocat 在吗')
+    await waitUntil(() => h.events.length > 0, 5000)
+    await h.source.stop()
+    expect(h.events[0]).toMatchObject({
+      text: '@octocat 在吗',
+      addressed: true,
+      thread: { channelId: 'me/own#1' },
+    })
+  })
+
+  it('does not poll a repository nobody named', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await listening(h)
+    await h.source.stop()
+    // The notification stream is free; listing issues is one request per
+    // repository per tick, and nobody asked for that.
+    expect(h.github.calls.some((call) => call.path.includes('/issues?'))).toBe(false)
+  })
+
   it('follows only the repositories it was told to follow', async () => {
     const h = harness({ repos: ['acme/widgets'] })
     h.github.notify('other/thing', '7', '2026-01-01T00:00:00Z')

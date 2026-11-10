@@ -302,6 +302,14 @@ export class Orchestrator {
     // before anything can be restarted. Recovery from a cold call would
     // otherwise record every ticket as "worker failed to start".
     await this.superSession.ensure()
+    // Conversations first: they are what every reply needs, and they are worth
+    // restoring even when the board is empty.
+    const remembered = this.persistence.loadThreads()
+    for (const record of remembered) this.threads.set(record.key, record.thread)
+    if (remembered.length > 0) {
+      this.hostLog('info', `remembered ${remembered.length} conversation(s) from the last run`)
+      this.lastThread = remembered[remembered.length - 1]?.thread
+    }
     const stored = this.persistence.loadTickets()
     if (stored.length === 0) return 0
     this.board.hydrate(stored)
@@ -508,6 +516,15 @@ export class Orchestrator {
       seen: this.seen,
     })
     if (decision.action === 'drop') {
+      // A conversation that cleared the listening list is one the bot may speak
+      // in, even when this particular message was not a request for it. Writing
+      // it down is what lets a later "send that to the Feishu chat" resolve to
+      // an address instead of "I cannot see that conversation".
+      //
+      // `not-listening` is the one drop that must stay unremembered: that is a
+      // place the deployment deliberately kept the bot out of, and handing the
+      // model an address there is the bug, not the fix.
+      if (decision.reason !== 'not-listening') this.remember(trigger.thread)
       // Logged because "the bot did not answer" is the question an operator
       // actually asks, and a dropped trigger is the most common answer. Without
       // this line the only evidence is silence.
@@ -966,6 +983,11 @@ export class Orchestrator {
   private remember(thread: ThreadRef): void {
     this.lastThread = thread
     this.threads.set(threadKey(thread), thread)
+    // Written down as well as remembered: a conversation is the only address a
+    // reply can go to, and losing every one of them on restart is how the bot
+    // ends up telling a person "I cannot see that conversation" about a room it
+    // was talking in five minutes ago.
+    this.persistence.rememberThread(thread, Date.now())
   }
 
   /**

@@ -130,7 +130,33 @@ function harness(options: HarnessOptions = {}): Harness {
     },
   }
 
+  // Its own map: a conversation record and a ticket are different shapes, and
+  // sharing one store would let a test pass on the wrong table.
+  const remembered = new Map<string, { key: string; thread: { channel: string; channelId: string }; at: number }>()
+  const seenTable = {
+    get: (key: string) => remembered.get(key),
+    entries: () => remembered.entries(),
+    keys: () => remembered.keys(),
+    get size() {
+      return remembered.size
+    },
+    put: async (key: string, value: { key: string; thread: { channel: string; channelId: string }; at: number }) => {
+      remembered.set(key, value)
+    },
+    delete: async () => true,
+    deleteMany: async () => 0,
+    update: async () => {
+      throw new Error('unused')
+    },
+  }
+
   const domains: Record<string, unknown> = {
+    super110_seen_thread: {
+      name: 'super110_seen_thread',
+      global: { get: () => undefined, set: async () => {} },
+      table: () => seenTable,
+      close: async () => {},
+    },
     super110_ticket: {
       name: 'super110_ticket',
       global: { get: () => undefined, set: async () => {} },
@@ -187,7 +213,7 @@ function harness(options: HarnessOptions = {}): Harness {
   } as unknown as Context
 
   const service = new Orchestrator({ ctx, config: config(options.config), stateDir: '/tmp/super110' })
-  return { service, record, stored }
+  return { service, record, stored, remembered }
 }
 
 function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -202,6 +228,31 @@ function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
     ...overrides,
   }
 }
+
+describe('conversation memory', () => {
+  it('writes down a conversation it merely overheard, so a later reply can address it', async () => {
+    const h = harness()
+    await h.service.start()
+    // Ambient: nobody addressed the bot, so nothing wakes — but the room is on
+    // the listening list, and that is what makes it a place a reply may go.
+    await h.service.ingest('onebot', 'default', event({ addressed: false }))
+    // dispose() flushes the write chain; the store is written in the background
+    // so a heartbeat never blocks the turn that produced it.
+    await h.service.dispose()
+    const keys = [...h.remembered.keys()]
+    expect(keys).toContain('onebot/default/group:20001')
+  })
+
+  it('does not write down a conversation the deployment kept it out of', async () => {
+    const h = harness()
+    await h.service.start()
+    await h.service.ingest('onebot', 'default', event({
+      thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '999999' },
+    }))
+    await h.service.dispose()
+    expect([...h.remembered.keys()]).toEqual([])
+  })
+})
 
 describe('Super ability boundary', () => {
   it('denies the whole global layer, not a list somebody has to keep in sync', async () => {

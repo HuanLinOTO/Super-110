@@ -42,8 +42,8 @@ function config(): Config {
     owners: [String(OWNER)],
     // Qualified on purpose: the same number on another platform must not open
     // anything here, and this is the config form that says so.
-    listenGroups: ['telegram/' + String(GROUP)],
-    listenPrivate: ['telegram/' + String(OWNER)],
+    listenGroups: ['telegram:' + String(GROUP)],
+    listenPrivate: ['telegram:' + String(OWNER)],
   }
 }
 

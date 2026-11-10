@@ -47,6 +47,25 @@ export function threadKey(thread: ThreadRef): string {
   return `${thread.source}/${thread.instance}/${thread.channel}:${thread.channelId}`
 }
 
+/**
+ * One thread's full address, as a person or a model writes it down.
+ *
+ * `source:instance:channel:channelId` — every part that can collide. A channel
+ * id is only unique *within* a platform: Telegram's private chat ids are user
+ * ids, and a user id is a number a QQ number can also be. `group:123` is a
+ * different conversation on every platform that has groups.
+ *
+ * Colons rather than {@link threadKey}'s slashes, because a GitHub channel id
+ * carries slashes of its own (`owner/repo#12`) and a reader splitting on the
+ * first one would take `owner` for a platform name.
+ *
+ * @param thread - the conversation.
+ * @returns the address to show a person, hand a model, or log.
+ */
+export function threadLabel(thread: ThreadRef): string {
+  return thread.source + ':' + thread.instance + ':' + thread.channel + ':' + thread.channelId
+}
+
 /** One piece of non-text content carried by an inbound message. */
 export const attachmentRefSchema = z.object({
   kind: z.enum(['image', 'file', 'audio', 'video']),

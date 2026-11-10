@@ -27,8 +27,8 @@ function config(): Config {
     owners: [OWNER],
     // Qualified on purpose: a room id is only unique within a platform, and a
     // direct room is a room id here, not a user id.
-    listenGroups: ['matrix/' + ROOM],
-    listenPrivate: ['matrix/' + DM],
+    listenGroups: ['matrix:' + ROOM],
+    listenPrivate: ['matrix:' + DM],
     // No lead-up reads: every test here is about admission, and a history read
     // would add a request per wake-up.
     leadUpCount: 0,

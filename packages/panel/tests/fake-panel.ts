@@ -58,7 +58,7 @@ export class FakeService implements PanelService {
     listenGroups: ['1001'],
     adminOnlyGroups: ['2002'],
     listenPrivate: ['3003'],
-    listenIssues: ['github/acme/widgets#1'],
+    listenIssues: ['github:acme/widgets#1'],
     owners: ['4004'],
   }
 

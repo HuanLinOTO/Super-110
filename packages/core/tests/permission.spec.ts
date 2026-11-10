@@ -174,7 +174,7 @@ describe('adminOnlyGroups', () => {
   })
 
   it('keys the restriction to the platform when the entry names one', () => {
-    const scoped: FencePolicy = { ...policy, adminOnlyGroups: ['onebot/747348481'] }
+    const scoped: FencePolicy = { ...policy, adminOnlyGroups: ['onebot:747348481'] }
     const telegram: FenceThread = { channel: 'group', channelId: '747348481', source: 'telegram' }
     expect(check('chat.wake', subjectOf('member'), scoped, { ...group, source: 'onebot' }).required).toBe('admin')
     expect(check('chat.wake', subjectOf('member'), scoped, telegram).required).toBe('member')
@@ -293,6 +293,25 @@ describe('unknown capabilities fail closed', () => {
   it('still reports the rank it resolved', () => {
     expect(check('chat.shout', { id: '9001' }, policy).role).toBe('owner')
     expect(check('chat.shout', { id: '' }, policy).role).toBe('guest')
+  })
+
+  it('scopes a platform-qualified owner entry to the platform it names', () => {
+    const scoped: FencePolicy = { owners: ['onebot:9001', 'github:500'] }
+    const here: FenceThread = { channel: 'group', channelId: '747348481', source: 'onebot' }
+    const telegram: FenceThread = { channel: 'group', channelId: '747348481', source: 'telegram' }
+    const issue: FenceThread = { channel: 'issue', channelId: 'acme/widgets#1', source: 'github' }
+    expect(check('chat.wake', { id: '9001' }, scoped, here).role).toBe('owner')
+    expect(check('chat.wake', { id: '500' }, scoped, issue).role).toBe('owner')
+    // The whole reason the prefix exists: a QQ number is also a plausible
+    // Telegram user id, and a bare entry quietly makes one person an owner on
+    // both.
+    expect(check('chat.wake', { id: '9001' }, scoped, telegram).role).toBe('member')
+    expect(check('chat.wake', { id: '9001' }, scoped, issue).role).toBe('member')
+  })
+
+  it('keeps a bare owner entry meaning every platform, so existing config still works', () => {
+    const bare: FencePolicy = { owners: ['9001'] }
+    expect(check('chat.wake', { id: '9001' }, bare, { channel: 'issue', channelId: 'a/b#1', source: 'github' }).role).toBe('owner')
   })
 })
 

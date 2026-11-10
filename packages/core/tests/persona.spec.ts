@@ -110,6 +110,13 @@ describe('renderOwnerRule', () => {
     const rule = renderOwnerRule(['3509949348', '10001'])
     expect(rule).toContain('3509949348、10001')
   })
+
+  it('shows a platform-qualified owner without the prefix the transcript never prints', () => {
+    // The inbound prompt labels people as `昵称(uid)` with the bare id, so quoting
+    // `onebot:3509949348` back at the model is a rule it cannot apply.
+    const rule = renderOwnerRule(['onebot:3509949348', '7002'])
+    expect(rule).toContain('3509949348（onebot）、7002')
+  })
 })
 
 describe('renderSelfRule', () => {

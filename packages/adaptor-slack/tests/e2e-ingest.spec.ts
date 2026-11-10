@@ -48,8 +48,8 @@ function config(): Config {
     listenMode: 'allowlist',
     // Qualified by platform on purpose: the same id on another platform is another
     // conversation.
-    listenGroups: ['slack/' + GROUP],
-    listenPrivate: ['slack/' + DM],
+    listenGroups: ['slack:' + GROUP],
+    listenPrivate: ['slack:' + DM],
   }
 }
 

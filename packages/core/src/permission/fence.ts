@@ -79,27 +79,56 @@ function includes(list: readonly string[] | undefined, value: string): boolean {
 }
 
 /**
+ * Whether one policy entry names this subject on this platform.
+ *
+ * Two forms. A bare id matches on every platform, which is what a
+ * single-platform deployment wants and what every existing config says. A
+ * `platform:id` entry matches only where the platform agrees, and that form
+ * exists because a subject id is only unique *within* one platform: a QQ number
+ * is also a plausible Telegram user id, so a bare entry quietly makes the same
+ * person an owner on both — and on none of the platforms whose ids are not
+ * numbers at all.
+ *
+ * @param entry - the config entry, in either form.
+ * @param subject - who is asking.
+ * @param source - the platform the question is being asked on, when known.
+ */
+function namesSubject(entry: string, subject: Subject, source: string | undefined): boolean {
+  const cut = entry.indexOf(':')
+  if (cut < 0) return entry === subject.id
+  return entry.slice(0, cut) === source && entry.slice(cut + 1) === subject.id
+}
+
+/** Whether any entry of this list names the subject here. */
+function listedFor(
+  list: readonly string[] | undefined,
+  subject: Subject,
+  source: string | undefined,
+): boolean {
+  return list !== undefined && list.some((entry) => namesSubject(entry, subject, source))
+}
+
+/**
  * Work out what rank the asker holds.
  *
  * @param subject - the asker.
  * @param policy - the deployment's owners and admins.
- * @param thread - unused; part of the signature so every call site passes the
- * same context, and so a platform rule that depends on the room has one obvious
- * home when it appears. Rank never depends on the room today: groups raise what
- * *chat.wake* demands, not who someone is.
+ * @param thread - where the ask came from. Only `source` is read: a
+ * `platform:id` entry in the owner or admin list is scoped to one platform, and
+ * without knowing the platform such an entry can only be left unmatched.
  * @returns the asker's rank.
  */
-export function resolveRole(subject: Subject, policy: FencePolicy, _thread?: FenceThread): Role {
+export function resolveRole(subject: Subject, policy: FencePolicy, thread?: FenceThread): Role {
   // No identity, no standing. Roles are labels attached to somebody; an event
   // that lost its sender must not inherit labels from anywhere.
   if (subject.id.trim() === '') return 'guest'
 
   // Both owner routes are checked before either admin route: a platform may
   // label an owner 'admin', and that must not demote them.
-  if (includes(policy.owners, subject.id)) return 'owner'
+  if (listedFor(policy.owners, subject, thread?.source)) return 'owner'
   if (includes(subject.roles, 'owner')) return 'owner'
 
-  if (includes(policy.admins, subject.id)) return 'admin'
+  if (listedFor(policy.admins, subject, thread?.source)) return 'admin'
   if (includes(subject.roles, 'admin')) return 'admin'
 
   return 'member'

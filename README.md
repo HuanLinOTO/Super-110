@@ -30,7 +30,7 @@ packages/
 ├── adaptor-qqbot/     @super110/adaptor-qqbot     QQ 开放平台官方机器人
 ├── adaptor-github/    @super110/adaptor-github    GitHub issue / PR 评论（REST 轮询）
 ├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
-├── tool-md2img/       @super110/tool-md2img       markdown → 图片（仅 Super）
+├── tool-md2img/       @super110/tool-md2img       markdown → 图片（Super 用它回长内容）
 ├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
 └── bundle/            @super110/bundle            汇总 patch，一次挂载全部
 ```
@@ -64,7 +64,7 @@ GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器
 
 **令牌可以一个字都不填**：本机装过 `gh` 并 `gh auth login` 过，适配器就借那份凭据（`gh auth token`）。配一个 classic PAT 也行，`notifications` + `repo` 就够。
 
-它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里单独给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。
+它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。
 
 两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
 

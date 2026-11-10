@@ -78,22 +78,31 @@ export interface TicketView {
 /**
  * The only global tools the resident session may use.
  *
- * Empty on purpose, and it is a whitelist rather than a list of forbidden
- * names because the two age in opposite directions: a deny list is a snapshot
- * of what this deployment happened to install, so every new global tool —
- * dsh's own or an adapter's — arrives allowed and has to be remembered and
- * added. An allow list can only be wrong in the safe direction.
+ * A whitelist rather than a list of forbidden names because the two age in
+ * opposite directions: a deny list is a snapshot of what this deployment
+ * happened to install, so every new global tool — dsh's own or an adapter's —
+ * arrives allowed and has to be remembered and added. An allow list can only
+ * be wrong in the safe direction.
  *
  * The router's real tool set is its preset's assembly. Anything that does the
  * work is mounted there for the worker and never here, so the boundary is
- * structural; this list exists for the one case that is not: reading something
- * the router needs to answer without delegating.
+ * structural; this list exists for what the boundary cannot express.
+ *
+ * Naming a tool that is not registered is harmless — it simply never matches.
  */
 export const SUPERVISOR_ALLOW: readonly string[] = [
   // GitHub is the one platform whose conversations *are* the work items, so
   // reading one is part of answering rather than a delegation: without this,
   // "帮我看下那个 PR" wakes a worker to run one command nobody else needed.
   'github',
+  // The two presenters. They are mounted as global rows rather than preset
+  // members because that row is where their settings live — a second mount
+  // under a preset would run the schema defaults and leave the Settings page
+  // editing a copy nothing reads. Being global, they would otherwise be denied
+  // to the router, which is exactly who needs them: an answer that is long
+  // enough to become one picture is still an answer.
+  'md2img',
+  'image_gen',
 ]
 
 /**

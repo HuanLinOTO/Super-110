@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-10 · `pnpm check` = **1124 tests passed / 2 skipped / 87 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-10 · `pnpm check` = **1125 tests passed / 2 skipped / 87 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -201,4 +201,10 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 55. **看板上「已结束」是真话但没有用**：stage 只说明票停了，不说明它停得好不好——七张结束的票肩并肩写着「已结束」，人还是得逐张读报告才知道哪张成了。状态胶囊在结束之后改用最后一次报告的 kind（`ready`/`failed`/`dropped` → 就绪/失败/放弃），只有进行中才说阶段。同一条经验的另外两面：**一票一卡**（挤在同一列表里，目标、来源、结果抢一行，结果永远输），**操作按钮 hover 才出现**（每张票养两个按钮，比它上面那行结论更响）——但键盘 `:focus-within` 和 `@media (hover: none)` 都要能把按钮拿回来，只认鼠标的隐藏交互等于删功能。
 58. **一套面板只能有一个渲染**：`packages/panel` 曾同时有 `page.ts`（手写 HTML + 内联 CSS + 原生 DOM）和 `client/PanelPage.tsx`（React，走 `dsh.client` 挂进 shell）。两边都活着：侧栏点开是 React 的，直接开 `GET /super110` 是手写的。改一边另一边的界面就旧一版，到最后一屏 16 张票铺开、没有计数、没有删除按钮，却还是「能用」的样子——比坏掉更难发现。删掉手写那套，`/super110` 只留一句话指向侧栏。判据：如果两个东西都能渲染同一份数据，其中一个迟早不再是你以为的那个。
 56. **看板放不下「所有东西」**：一票一卡解决了「结果被挤没」，但七张票一屏放不完，看板于是又变成一张长列表——而看板要回答的只是「现在有没有要我处理的事」。所以看板只留**一张**票：等人 → 正在 → 最近结束，列表本身就是这个顺序，因此「第一张」就是全部规则。整卡可点进二级列表；列表是单列全宽、不带右栏，报告挤在 300px 的上下文列里就不叫报告了。入口提示只有 `7 ›` 两个字符——数字说明还有几条，箭头说明能点——但它随 hover 变亮：一张会动的卡不等于一张看得出来能点的卡。
+59. **挂在 preset 里的工具，不能又在 bundle 顶层挂一份**：`tool-md2img` / `tool-image-gen` 两边各挂一次，于是有两份实例——preset 装配决定「谁看得见」，bundle 顶层那行决定「配置存在哪」。设置页编辑的是顶层那份（它有 schema、有 revision），router 实际执行的却是 preset 那份（跑 schema 默认值）。改宽度、换 endpoint，全都静默不生效。
+
+    更哑的是日志：`super cannot use: md2img` 看着像「router 用不了 md2img」，其实 `tools.restrict` 的 deny 只作用于**全局层**——`view()` 里本 scope 自己注册的工具无条件可见（`own.tools` 那一支根本不走 `admits`），router 一直用的是 preset 那份。**诊断和真 bug 完全是两件事**：日志说 A 坏了，A 没坏，坏的是 B（配置改不动），而 B 一声不响。
+
+    现在两个呈现工具都只在顶层挂一次，router 通过 `SUPERVISOR_ALLOW` 拿（呈现是回话的形态，不是派出去的活），worker 从全局层白捡。教训是通用的：**一个包如果有 settings 分区，它的行 id 就是它的配置地址，那个 id 只能有一个实例**。
+
 57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `listenGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `172701496` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:747348481` 和 `private:3509949348` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `listenGroups` / `listenPrivate`，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。

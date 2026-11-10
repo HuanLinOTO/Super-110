@@ -13,7 +13,7 @@
  * @module @super110/adaptor-github/api
  */
 
-import type { GitHubAccount, GitHubComment, GitHubNotification } from './wire.ts'
+import type { GitHubAccount, GitHubComment, GitHubIssue, GitHubNotification } from './wire.ts'
 
 /** What went wrong, in terms a caller can branch on. The sentence carries no credential. */
 export class GitHubApiError extends Error {
@@ -112,6 +112,27 @@ export class GitHubApi {
     if (query.since !== undefined) parts.push('&since=' + encodeURIComponent(query.since))
     if (query.page !== undefined) parts.push('&page=' + String(query.page))
     return this.get<GitHubComment[]>(this.pathOf(issueUrl) + parts.join(''))
+  }
+
+  /**
+   * Issues and pull requests in one repository that moved since an instant.
+   *
+   * `since` filters on `updated_at` — the same clock the notification stream
+   * runs on — so a thread found here and the same thread found there land on
+   * one bookmark instead of being handled twice.
+   *
+   * Pull requests are in the answer: GitHub keeps both in one table and one
+   * number space, and their comment streams are the same endpoint.
+   *
+   * @param owner - repository owner.
+   * @param repo - repository name.
+   * @param since - ISO instant; anything untouched after it is left out.
+   */
+  issues(owner: string, repo: string, since: string): Promise<GitHubIssue[]> {
+    const path =
+      '/repos/' + owner + '/' + repo + '/issues?state=all&sort=updated&direction=desc&per_page=50&since=' +
+      encodeURIComponent(since)
+    return this.get<GitHubIssue[]>(path)
   }
 
   /** Read one comment back by id, which is how a quote is resolved. */

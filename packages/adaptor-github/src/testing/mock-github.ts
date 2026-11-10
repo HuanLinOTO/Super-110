@@ -10,7 +10,7 @@
  * @module @super110/adaptor-github/testing/mock-github
  */
 
-import type { GitHubComment, GitHubNotification } from '../wire.ts'
+import type { GitHubComment, GitHubIssue, GitHubNotification } from '../wire.ts'
 
 /** One request, recorded as this fake server understood it. */
 export interface MockCall {
@@ -103,6 +103,29 @@ export class MockGitHub {
     }
     if (url.pathname === '/notifications' && method === 'GET') {
       return json([...this.notifications].sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at)))
+    }
+    const issuesMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(url.pathname)
+    if (issuesMatch !== null && method === 'GET') {
+      const full = (issuesMatch[1] ?? '') + '/' + (issuesMatch[2] ?? '')
+      const since = url.searchParams.get('since')
+      const listed: GitHubIssue[] = []
+      for (const [key, list] of this.threads) {
+        if (!key.startsWith(full + '#')) continue
+        const last = list[list.length - 1]
+        if (last === undefined) continue
+        const number = key.slice(full.length + 1)
+        listed.push({
+          number: Number(number),
+          title: 'thread ' + key,
+          html_url: 'https://github.test/' + key,
+          url: 'https://api.github.com/repos/' + full + '/issues/' + number,
+          updated_at: last.created_at,
+          user: last.user,
+        })
+      }
+      listed.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at))
+      const fresh = since === null ? listed : listed.filter((issue) => Date.parse(issue.updated_at) > Date.parse(since))
+      return json(fresh)
     }
     const commentsMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/([0-9]+)\/comments$/.exec(url.pathname)
     if (commentsMatch !== null) {

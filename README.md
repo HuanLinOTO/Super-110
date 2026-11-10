@@ -62,6 +62,8 @@ GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器
 
 它的入站也不是长连接：GitHub 不主动推，适配器轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论。代价是延迟等于轮询间隔（默认 60 秒），好处是同样不需要公网。会话地址是 `owner/repo#12`——issue 和 PR 共用一套编号，所以不用分开写。
 
+**通知覆盖不到的地方要填 `repos`**。GitHub 不会把「你自己仓库里你自己发的评论」通知给你——在自己的 issue 里 @ 机器人，通知流是空的，等一辈子也不会有反应。把仓库写进 `repos`，适配器就每轮直接问一次 `/repos/o/r/issues?since=…`，一个仓库一次请求，没人通知也看得见。填了之后通知流也只跟这几个仓库，不填就还是只跟通知走。
+
 **凭据两个来源，挑一个**。本机装过 `gh` 并 `gh auth login` 过，就借那一份（`gh auth token`），一个字都不用填；或者填一个 classic PAT——[这个链接](https://github.com/settings/tokens/new?scopes=repo,workflow,notifications,read:org,gist&description=Super-110)已经把该勾的五个 scope 勾好了。令牌只喂给这个插件，你自己的 `gh` 用的还是你登录的那个账号。
 
 它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。

@@ -133,6 +133,32 @@ describe('GitHubSource', () => {
     })
   })
 
+  it('puts an eye on the comment that called it', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await listening(h)
+    const comment = h.github.addComment('acme/widgets', '12', '@octocat 在吗', { at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await waitUntil(() => h.events.length > 0)
+    await h.source.stop()
+    expect(h.github.reactions).toEqual([{ commentId: String(comment.id), content: 'eyes' }])
+  })
+
+  it('reacts to nothing when the comment was not addressed to it', async () => {
+    const h = harness()
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await listening(h)
+    h.github.addComment('acme/widgets', '12', '顺手记一下', { at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await waitUntil(() => h.events.length > 0)
+    await h.source.stop()
+    // The eye means "seen, on it". A bot that puts one on every comment in every
+    // watched thread is noise in a person's own notification trail.
+    expect(h.github.reactions).toEqual([])
+  })
+
   it('does not hand the same comment over twice', async () => {
     const h = harness()
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')

@@ -14,7 +14,6 @@ import { RecentTraffic } from '@super110/core'
 import type {
   DeliverReceipt,
   HistoryEntry,
-  InboundEvent,
   OutboundAttachment,
   OutboundAttachmentRef,
   OutboundMessage,
@@ -25,8 +24,10 @@ import type {
 } from '@super110/core'
 import { FeishuApi, nameOfUrl } from './api.ts'
 import { createCallbackHandler, nodeListener, type FeishuListener } from './callback.ts'
-import { FEISHU_KIND, historyEntryOf, historyEntryOfEvent, normalizeEvent, type FeishuSelf } from './normalize.ts'
-import type { FeishuEventPayload } from './wire.ts'
+import { FeishuInbound } from './inbound.ts'
+import { FEISHU_KIND, historyEntryOf, type FeishuSelf } from './normalize.ts'
+import { sdkConnectionFactory, type LongConnection, type LongConnectionFactory } from './socket.ts'
+import type { FeishuMessageEvent } from './wire.ts'
 
 /** How many message ids to remember on each side of the conversation. */
 const MEMORY = 256
@@ -41,6 +42,9 @@ const MAX_TEXT_CHARS = 4000
 /** Dropped when nothing says otherwise: no gap, because nobody measured one for this app. */
 const DEFAULT_MIN_SEND_INTERVAL = 0
 
+/** Which end receives events. Both end in the same inbound path. */
+export type FeishuMode = 'websocket' | 'callback'
+
 export interface FeishuSourceOptions {
   readonly instance: string
   /** App id from the open platform console. */
@@ -48,14 +52,16 @@ export interface FeishuSourceOptions {
   /** App secret. Spent once per tenant token, never logged. */
   readonly appSecret: string
   readonly apiBaseUrl: string
-  /** Where the callback endpoint binds. */
+  /** The transport that receives events. */
+  readonly mode: FeishuMode
+  /** Where the callback endpoint binds. Used in the callback mode only. */
   readonly listenHost: string
   readonly listenPort: number
-  /** Path the console's event subscription points at. */
+  /** Path the console's event subscription points at. Callback mode only. */
   readonly callbackPath: string
-  /** The console's verification token; empty accepts any push. */
+  /** The console's verification token; empty accepts any push. Callback mode only. */
   readonly verificationToken?: string
-  /** The console's Encrypt Key; empty means pushes arrive in clear text. */
+  /** The console's Encrypt Key; empty means pushes arrive in clear text. Callback mode only. */
   readonly encryptKey?: string
   readonly requestTimeoutMs: number
   readonly minSendIntervalMs?: number
@@ -63,13 +69,19 @@ export interface FeishuSourceOptions {
   readonly fetch?: typeof globalThis.fetch
   /** Injected so a test can hand the handler a body without opening a port. */
   readonly listener?: FeishuListener
+  /** Injected so a test never loads the vendor SDK. */
+  readonly connectionFactory?: LongConnectionFactory
 }
 
 export class FeishuSource implements Source {
   readonly kind = FEISHU_KIND
   readonly instance: string
   private readonly api: FeishuApi
-  private readonly listener: FeishuListener
+  /** Both transports end here; this is the only place a payload becomes an event. */
+  private readonly inboundHandler: FeishuInbound
+  /** The receiving end. Exactly one is built, chosen by mode. */
+  private readonly connection: LongConnection | undefined
+  private readonly listener: FeishuListener | undefined
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
   /**
@@ -81,6 +93,15 @@ export class FeishuSource implements Source {
   private readonly ownIds = new Set<string>()
   /** Recently received messages, so a quote can be read back without an API call. */
   private readonly seen = new Map<string, HistoryEntry>()
+  /**
+   * Whether this source is meant to be receiving.
+   *
+   * Checked on the way in rather than trusted from the transport: a connection
+   * that is closing can still hand over a frame it had already read, and a
+   * message delivered after `stop` is a message from a bot the operator believes
+   * is off.
+   */
+  private accepting = false
   private self: FeishuSelf = { openId: '', name: '' }
   private avatar: string | undefined
   private link: SourceStatus['link'] = 'down'
@@ -100,8 +121,35 @@ export class FeishuSource implements Source {
       requestTimeoutMs: options.requestTimeoutMs,
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     })
-    this.listener = options.listener
-      ?? nodeListener({ host: options.listenHost, port: options.listenPort, path: options.callbackPath })
+    this.inboundHandler = new FeishuInbound({
+      instance: options.instance,
+      // Read late: who the bot is is learned after the first event either way.
+      self: () => this.self,
+      isOwnMessage: (id) => this.ownIds.has(id),
+      rememberSeen: (entry) => this.rememberSeen(entry),
+      onTraffic: () => this.inbound.hit(),
+      ingest: (event) => this.host.ingest(event),
+    })
+    if (options.mode === 'websocket') {
+      // Behind the factory: a deployment that chose the callback mode never
+      // loads the vendor SDK, and a test never needs it installed.
+      const factory = options.connectionFactory ?? sdkConnectionFactory()
+      this.connection = factory.create({
+        appId: options.appId,
+        appSecret: options.appSecret,
+        onEvent: (event) => this.acceptDispatched(event),
+        onState: (state, detail) => {
+          this.link = state
+          this.detail = state === 'up' ? undefined : detail
+          if (state === 'up') this.host.log('info', 'long connection ready as ' + this.self.name)
+        },
+      })
+      this.listener = undefined
+    } else {
+      this.listener = options.listener
+        ?? nodeListener({ host: options.listenHost, port: options.listenPort, path: options.callbackPath })
+      this.connection = undefined
+    }
   }
 
   /**
@@ -119,14 +167,59 @@ export class FeishuSource implements Source {
       ...(this.self.openId === ''
         ? {}
         : { self: { id: this.self.openId, name: this.self.name, ...(this.avatar === undefined ? {} : { avatar: this.avatar }) } }),
-      endpoint: this.listener.endpoint,
+      // Reported only in the callback mode: the long connection negotiates its
+      // address with the platform, so there is nothing honest to put here.
+      ...(this.listener === undefined ? {} : { endpoint: this.listener.endpoint }),
     }
   }
 
   async start(): Promise<void> {
     this.link = 'connecting'
     this.detail = undefined
+    this.accepting = true
     await this.loadSelf()
+    if (this.connection !== undefined) {
+      await this.startLongConnection()
+      return
+    }
+    await this.startCallback()
+  }
+
+  async stop(): Promise<void> {
+    // Shut the gate first, then take the transport down: the other order leaves
+    // a window where a frame already read still reaches the core.
+    this.accepting = false
+    if (this.connection !== undefined) await this.connection.stop()
+    await this.listener?.close()
+    this.link = 'down'
+    this.detail = 'stopped'
+  }
+
+  /**
+   * Begin the long connection.
+   *
+   * A failure here is logged and left as a down link rather than thrown. The
+   * callback endpoint's bind failure is permanent — the port will never be free
+   * — but a refused handshake and a flapping network look identical from here,
+   * and the SDK keeps retrying on its own. Rejecting would tell the core there is
+   * nothing left to restart, which is not what happened.
+   */
+  private async startLongConnection(): Promise<void> {
+    const connection = this.connection
+    if (connection === undefined) return
+    try {
+      await connection.start()
+    } catch (error) {
+      this.link = 'down'
+      this.detail = error instanceof Error ? error.message : 'the long connection could not be started'
+      this.host.log('error', 'the long connection could not be started', error)
+    }
+  }
+
+  /** Bind the HTTP endpoint this deployment's console pushes to. */
+  private async startCallback(): Promise<void> {
+    const listener = this.listener
+    if (listener === undefined) return
     if (this.options.verificationToken === undefined || this.options.verificationToken === '') {
       // Said once, at start: every push from anyone who finds the address is
       // accepted, and the operator is the only one who can close that.
@@ -135,7 +228,10 @@ export class FeishuSource implements Source {
     const handler = createCallbackHandler({
       ...(this.options.verificationToken === undefined ? {} : { verificationToken: this.options.verificationToken }),
       ...(this.options.encryptKey === undefined ? {} : { encryptKey: this.options.encryptKey }),
-      onEvent: (payload) => this.handleEvent(payload),
+      onEvent: async (payload) => {
+        if (!this.accepting) return
+        await this.inboundHandler.accept(payload)
+      },
       onError: (error) => {
         this.host.log('error', 'handling an event failed', error)
       },
@@ -143,20 +239,14 @@ export class FeishuSource implements Source {
     // Nothing is left half-listening: a failure to bind rejects, and the caller
     // sees an instance that says so instead of one stuck mid-handshake.
     try {
-      await this.listener.listen(handler)
+      await listener.listen(handler)
     } catch (error) {
       this.link = 'down'
       this.detail = error instanceof Error ? error.message : 'the callback endpoint could not be opened'
       throw error
     }
     this.link = 'up'
-    this.host.log('info', 'listening for Feishu events on ' + this.listener.endpoint + ' as ' + this.self.name)
-  }
-
-  async stop(): Promise<void> {
-    await this.listener.close()
-    this.link = 'down'
-    this.detail = 'stopped'
+    this.host.log('info', 'listening for Feishu events on ' + listener.endpoint + ' as ' + this.self.name)
   }
 
   /**
@@ -266,26 +356,20 @@ export class FeishuSource implements Source {
     }
   }
 
-  private async handleEvent(payload: FeishuEventPayload): Promise<void> {
-    // Counted before anything can drop it: this is what the endpoint carried,
-    // not what was worth answering.
-    this.inbound.hit()
-    this.link = 'up'
-    this.detail = undefined
-    const message = payload.event?.message
-    if (message !== undefined) {
-      // Kept before the admission decision: a quote inside a message that turns
-      // out to be ambient is still worth having when somebody else quotes it.
-      const senderId = payload.event?.sender?.sender_id?.open_id ?? ''
-      this.rememberSeen(historyEntryOfEvent(message, { id: senderId, name: senderId }))
+  /**
+   * One event the long connection dispatched by type.
+   *
+   * Reaching here also means the link is carrying traffic, which the state
+   * callback may not have caught yet — a subscription that reported 'connecting'
+   * and then delivered a message is up by any measure that matters.
+   */
+  private async acceptDispatched(event: FeishuMessageEvent): Promise<void> {
+    if (!this.accepting) return
+    if (this.link !== 'up') {
+      this.link = 'up'
+      this.detail = undefined
     }
-    const normalized: InboundEvent | undefined = normalizeEvent(payload, {
-      instance: this.instance,
-      self: this.self,
-      isOwnMessage: (id) => this.ownIds.has(id),
-    })
-    if (normalized === undefined) return
-    await this.host.ingest(normalized)
+    await this.inboundHandler.acceptDispatched(event)
   }
 
   /** Remember one id this process sent, evicting the oldest once the bound is reached. */

@@ -1,17 +1,19 @@
 # The @super110/adaptor-feishu bundle patch.
 #
-# Ships disabled and without credentials: a half-configured row would hold a
-# listening socket open with a credential the platform rejects.
+# Ships disabled and without credentials: a half-configured row would open a
+# connection with a credential the platform rejects.
 #
-# Receiving is an HTTP callback, not a socket we open. Feishu pushes events to a
-# URL the operator registers in the open platform console (事件订阅), so this row
-# listens on listenHost:listenPort and something in front of it — a reverse
-# proxy, a tunnel, a public address — has to make that reachable from the
-# internet. On a laptop with no public address, nothing arrives.
+# Two ways in, chosen by `mode`:
 #
-# The long-connection (WebSocket) transport is NOT implemented: Feishu frames it
-# as protobuf over a private handshake that only their SDK speaks, and
-# reimplementing it here would be a protocol guess dressed up as support.
+#   websocket (default) — a long connection the platform authenticates. This
+#     machine dials out, so nothing has to reach it from the internet: no public
+#     address, no reverse proxy, no tunnel. Recommended, and the only mode that
+#     works on a laptop or behind NAT.
+#
+#   callback — the older HTTP route. Feishu pushes events to a URL registered in
+#     the open platform console (事件订阅), so listenHost:listenPort has to be
+#     reachable from the internet through something in front of it. It is the
+#     only mode that uses verificationToken / encryptKey.
 #
 # app_secret, encryptKey and the tenant token obtained from them never appear in
 # a log line or an error message; the API base URL is configurable because
@@ -27,12 +29,15 @@
       name: '@super110/adaptor-feishu'
       disabled: true
       config:
+        # websocket needs no public address; callback does. See the header above.
+        mode: websocket
         appId: ''
         appSecret: ''
         # Feishu 中国站 is open.feishu.cn; Lark international is open.larksuite.com.
         apiBaseUrl: https://open.feishu.cn
-        # Where the callback listens. Put a reverse proxy or tunnel in front of
-        # it and register that public URL as the event subscription address.
+        # --- callback mode only, from here down to encryptKey ---
+        # Where the endpoint binds, and the path the console's event subscription
+        # points at. Something public has to forward to this address.
         listenHost: 127.0.0.1
         listenPort: 8787
         callbackPath: /feishu/events

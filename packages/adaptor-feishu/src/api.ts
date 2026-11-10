@@ -185,8 +185,13 @@ export class FeishuApi {
    * @returns the bot identity, or undefined when the platform answers without one.
    */
   async botInfo(): Promise<{ openId: string; name: string; avatar: string | undefined } | undefined> {
-    const answer = await this.json<FeishuEnvelope & { data?: FeishuBotInfoData }>('GET', '/open-apis/bot/v3/info')
-    const bot = answer.data?.bot
+    // Note the shape: this is one of the old endpoints, and it answers with
+    // `{code, msg, bot}` at the top level rather than the `{code, msg, data}`
+    // envelope every /im/v1 call uses. Reading `data.bot` here type-checks and
+    // returns undefined forever, which is how it went unnoticed until a real app
+    // was asked.
+    const answer = await this.json<FeishuEnvelope & FeishuBotInfoData>('GET', '/open-apis/bot/v3/info')
+    const bot = answer.bot
     if (bot?.open_id === undefined || bot.open_id === '') return undefined
     return { openId: bot.open_id, name: bot.app_name ?? bot.open_id, avatar: bot.avatar_url }
   }

@@ -243,7 +243,8 @@ export class MockFeishu {
     }
 
     if (parsed.pathname === '/open-apis/bot/v3/info') {
-      return envelope({ code: 0, msg: 'ok', data: { bot: { open_id: this.selfOpenId, app_name: this.selfName } } })
+      // Top-level `bot`, not `data.bot`: this endpoint predates the /im/v1 envelope.
+      return envelope({ code: 0, msg: 'ok', bot: { open_id: this.selfOpenId, app_name: this.selfName } })
     }
 
     if (parsed.pathname === '/open-apis/im/v1/images') {

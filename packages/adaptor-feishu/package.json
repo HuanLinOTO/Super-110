@@ -1,7 +1,7 @@
 {
   "name": "@super110/adaptor-feishu",
   "version": "0.1.0",
-  "description": "Feishu / Lark open-platform source for Super-110: HTTP event callback in, im/v1 messages out, with a fake open platform for tests",
+  "description": "Feishu / Lark open-platform source for Super-110: long connection (default, no public address) or HTTP callback in, im/v1 messages out, with fakes for both transports",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -29,6 +29,9 @@
   },
   "scripts": {
     "build": "tsc -b"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.76.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",

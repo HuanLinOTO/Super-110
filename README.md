@@ -28,6 +28,7 @@ packages/
 ├── adaptor-dingtalk/  @super110/adaptor-dingtalk  钉钉（Stream）
 ├── adaptor-wecom/     @super110/adaptor-wecom     企业微信（智能机器人长连接）
 ├── adaptor-qqbot/     @super110/adaptor-qqbot     QQ 开放平台官方机器人
+├── adaptor-github/    @super110/adaptor-github    GitHub issue / PR 评论（REST 轮询）
 ├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
 ├── tool-md2img/       @super110/tool-md2img       markdown → 图片（仅 Super）
 ├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
@@ -53,8 +54,13 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 | 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
 | 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
 | 企业微信 | 智能机器人 WebSocket | `botId` + `botSecret` + `botName` | 是 |
+| GitHub | REST 轮询 `/notifications` | `token`（classic PAT） | 是 |
 
-九个可以同时挂，一个包只接一位。**只有飞书**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
+十个可以同时挂，一个包只接一位。飞书默认走长连接，也可以改成 HTTP 回调——**只有回调模式**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
+
+GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器人账号。适配器发出去的评论、头像、用户名，在 issue 里看起来就是这个人本人在说话。GitHub 上没有便宜的「装一个 bot」路径（GitHub App 要装进仓库、要私钥、要回调地址），所以这边直接借账号的令牌——换成机器人账号的令牌，再把 `mention` 设成那个账号名，身份也就换了。
+
+它的入站也不是长连接：GitHub 不主动推，适配器轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论。代价是延迟等于轮询间隔（默认 60 秒），好处是同样不需要公网。会话地址是 `owner/repo#12`——issue 和 PR 共用一套编号，所以不用分开写。
 
 两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
 
@@ -64,10 +70,10 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 
 | 能力 | 谁有 |
 |---|---|
-| 按 id 读回原句 | Matrix / Slack / Discord / 飞书（飞书还靠本进程发出的 id 集合，重启后失效）。Telegram 只能读随消息送来的那一份；QQ 两种、钉钉、企业微信都没有这个接口 |
-| 读上文 | Matrix / Slack / Discord / 飞书 |
+| 按 id 读回原句 | Matrix / Slack / Discord / 飞书 / GitHub（飞书还靠本进程发出的 id 集合，重启后失效）。Telegram 只能读随消息送来的那一份；QQ 两种、钉钉、企业微信都没有这个接口 |
+| 读上文 | Matrix / Slack / Discord / 飞书 / GitHub |
 | 展开合并转发 | 只有 OneBot QQ —— 别的平台没有这种元素 |
-| 发文件 | 全部，但钉钉只发 URL 图片，企业微信只记附件类型不下载 |
+| 发文件 | 全部，但钉钉只发 URL 图片，企业微信只记附件类型不下载，GitHub 只能贴 URL（评论没有上传） |
 
 ### 参考
 
@@ -81,7 +87,9 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 - **WhatsApp** — 多设备协议是 Signal 双棘轮加 Noise 握手，非挂 Baileys 那类库不可。这个仓库的传输层要能注入、能自己测，引进来两头都保不住。
 - **iMessage** — 只能从 macOS 上通过 Messages.app，本仓库在 Windows 上开发。
 
-反过来，这边比它多接了一件事：QQ 的两种接法同时存在。`adaptor-onebot` 走 OneBot 实现（私人号也能用），`adaptor-qqbot` 走开放平台官方 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包并存，`kind` 不同，名单也分得开。
+反过来，这边比它多接了两件事。一件是 QQ 的两种接法同时存在：`adaptor-onebot` 走 OneBot 实现（私人号也能用），`adaptor-qqbot` 走开放平台官方 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包并存，`kind` 不同，名单也分得开。
+
+另一件是 GitHub。dsh-im 的十一个渠道全是即时通讯，没有代码托管那一侧；这边的 `adaptor-github` 把 issue / PR 评论当成会话来接——因为对很多人来说，「这个 bug 谁跟一下」本来就发生在 issue 里，而不是在群里。它验证的是同一件事：Source 契约不假设平台长得像聊天软件，只假设平台上有「一个地方」和「往那个地方放一条消息」。
 
 **一个诚实的缺口**：`adaptor-wecom` 的帧格式不是从官方文档抄来的——企业微信那个说明页是单页应用，正文抓不到。格式是靠对照两个独立开源实现交叉核对出来的，**没有真实机器人验证过**。最可能需要实地校对的一处：`aibot_send_msg` 到底要不要带 `chat_type`（整数 1/2）—— 两个开源实现一个有、一个没有，这边跟着有的那个。其余逐条假设都在 `wire.ts` 和那一行自己的 patch 注释里。传输层能离线测的部分都测了；帧本身是一份查得很认真的猜测。
 

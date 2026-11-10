@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-10 · `pnpm check` = **1065 tests passed / 2 skipped / 81 spec files**，typecheck 覆盖 **16 个包**（core + 九个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-10 · `pnpm check` = **1110 tests passed / 2 skipped / 87 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -19,6 +19,7 @@
 | 10 | 第二个平台（不改内核） | **达成**（单测/契约层，未连真机） | 新包 `@super110/adaptor-telegram`：Bot API 长轮询，core 一行没改。41 项适配器测试 + 6 项 e2e（假 Bot API → 真归一化 → 真闸门 → 真 Orchestrator）。长轮询自己走 offset 并在启动时跳过积压；Bot API 没有「按 id 读一条消息」，`message()` 只能读随消息送来的引用，读不到就由内核降级。**没连过真实 api.telegram.org**（没有 token），真机冒烟待补 |
 | 11 | 把平台矩阵补齐到七个 | **达成**（契约层，全部未连真机） | 一次加进 adaptor-matrix / slack / discord / feishu / dingtalk，core 仍然一行没改。各自 54–89 项测试、各带假服务端；接口能力不对等的地方一律降级不编（只有 QQ 有合并转发，只有 Matrix / Slack / Discord / 飞书能按 id 读回原句）。**七个平台都没有连过真机**，每份协议假设都写在各自 `wire.ts` 的注释和交接报告里 |
 | 12b | 平台矩阵补齐到九个 | **达成**（契约层，全部未连真机） | 再加 adaptor-wecom（智能机器人长连接）与 adaptor-qqbot（开放平台官方 API，身份是 openid 不是 QQ 号）。**企微的帧格式不是官方文档抄来的**：那个说明页是 SPA，正文抓不到，格式靠对照两个独立开源实现交叉核对，没有真实机器人验证过；最可能需要实地校对的一处是 `aibot_send_msg` 要不要带 `chat_type`。QQ 官方机器人的 WS 链路在官方文档里已标注逐步下线、建议迁 webhook，届时这个包要换成回调路由 |
+| 12c | 平台矩阵补齐到十个，加 GitHub | **达成**（契约层，未连真机） | 新包 `adaptor-github`：把 issue / PR 评论当成会话，`owner/repo#12` 是地址，评论正文是消息。**入站不是长连接**——GitHub 不主动推，所以轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论，仍然不需要公网。用**人的账号**的 classic PAT（fine-grained 不提供 `/notifications`），发出去的评论就是这个人本人在说话。首轮只记书签不答积压；`Discussion` 这类没有 REST 评论流的 subject 记一次日志后跳过。23 项测试 + 假 GitHub。**没有连过真实 github.com** |
 | 12 | 注释语言与用例名统一 | **达成** | 五个新包起步时按「中文注释」写（那是错的指示），后来全部转英文——仓库既有风格是英文注释 + 中文 `Config.description/comment` + 中文文档。用例名也统一英文（唯一保留的中文是 `[图片]` 这类断言对象本身） |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）

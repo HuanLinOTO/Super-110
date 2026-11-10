@@ -54,7 +54,7 @@ DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后
 | 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
 | 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
 | 企业微信 | 智能机器人 WebSocket | `botId` + `botSecret` + `botName` | 是 |
-| GitHub | REST 轮询 `/notifications` | `token` / `oauthClientId`，都不填就借本机 `gh` 已登录的那个 | 是 |
+| GitHub | REST 轮询 `/notifications` | `token`，留空就借本机 `gh` 已登录的那个 | 是 |
 
 十个可以同时挂，一个包只接一位。飞书默认走长连接，也可以改成 HTTP 回调——**只有回调模式**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
 
@@ -62,7 +62,7 @@ GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器
 
 它的入站也不是长连接：GitHub 不主动推，适配器轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论。代价是延迟等于轮询间隔（默认 60 秒），好处是同样不需要公网。会话地址是 `owner/repo#12`——issue 和 PR 共用一套编号，所以不用分开写。
 
-**凭据三个来源，挑一个**。本机装过 `gh` 并 `gh auth login` 过，就借那一份（`gh auth token`），一个字都不用填；或者填一个 classic PAT，`notifications` + `repo` 就够；或者填一个 OAuth App 的 Client ID，让它在面板上给一个**设备码**——你去 `github.com/login/device` 输一次，令牌自己回来，全程没有凭据经过屏幕，也没有东西要复制。设备码那条路拿到令牌后会写回配置，重启不用再做一遍。令牌只喂给这个插件，你自己的 `gh` 用的还是你登录的那个账号。
+**凭据两个来源，挑一个**。本机装过 `gh` 并 `gh auth login` 过，就借那一份（`gh auth token`），一个字都不用填；或者填一个 classic PAT——[这个链接](https://github.com/settings/tokens/new?scopes=repo,workflow,notifications,read:org,gist&description=Super-110)已经把该勾的五个 scope 勾好了。令牌只喂给这个插件，你自己的 `gh` 用的还是你登录的那个账号。
 
 它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。
 

@@ -39,12 +39,6 @@ export class MockGitHub {
   /** Repository full name per thread, so a notification can be synthesized from a key. */
   readonly repoOf = new Map<string, string>()
   readonly login: string
-  /** What the token endpoint answers, in order. A ready token is the default. */
-  private readonly deviceAnswers: DeviceAnswer[] = []
-  /** The token the device flow hands over. */
-  readonly deviceToken = 'gho_device'
-  /** The code a person is told to type. */
-  readonly userCode = 'ABCD-1234'
   private readonly notifications: GitHubNotification[] = []
   private nextCommentId = 1000
 
@@ -88,19 +82,6 @@ export class MockGitHub {
     if (list === undefined) this.threads.set(channelId, [comment])
     else list.push(comment)
     return comment
-  }
-
-  /**
-   * Queue what the token endpoint answers, one entry per poll.
-   *
-   * The last entry repeats, because the interesting shapes are "wait twice then
-   * succeed" and "still waiting forever" — a queue that ran dry would have to
-   * guess which of those a test meant.
-   *
-   * @param states - the answers, in order.
-   */
-  answerDevice(...states: DeviceAnswer[]): void {
-    this.deviceAnswers.push(...states)
   }
 
   /** The `fetch` this adapter should be handed. */
@@ -151,45 +132,19 @@ export class MockGitHub {
       }
       return json({ message: 'Not Found' }, 404)
     }
-    // The device flow lives on the web host, not the API host, which is why
-    // these two paths look nothing like the ones above.
-    if (url.pathname === '/login/device/code' && method === 'POST') {
-      return json({
-        device_code: 'device-code-1',
-        user_code: this.userCode,
-        verification_uri: 'https://github.test/login/device',
-        expires_in: 900,
-        interval: 1,
-      })
-    }
-    if (url.pathname === '/login/oauth/access_token' && method === 'POST') {
-      const answer = this.deviceAnswers.length > 1 ? (this.deviceAnswers.shift() as DeviceAnswer) : (this.deviceAnswers[0] ?? 'ready')
-      if (answer === 'ready') return json({ access_token: this.deviceToken, token_type: 'bearer', scope: 'repo,notifications' })
-      if (answer === 'slow_down') return json({ error: 'slow_down', interval: 2 })
-      if (answer === 'expired') return json({ error: 'expired_token' })
-      if (answer === 'denied') return json({ error: 'access_denied' })
-      return json({ error: 'authorization_pending' })
-    }
     return json({ message: 'Not Found' }, 404)
   }
 }
 
-/** What one poll of the token endpoint may answer. */
-export type DeviceAnswer = 'pending' | 'ready' | 'slow_down' | 'expired' | 'denied'
-
-/** The request body as this fake understands it: JSON when it is JSON, the form fields otherwise. */
+/** The request body, decoded when it is one. */
 function bodyOf(init: RequestInit | undefined): unknown {
   if (init?.body === undefined || init.body === null) return undefined
   const raw = String(init.body)
-  const type = new Headers(init.headers).get('content-type') ?? ''
-  if (type.includes('application/json')) {
-    try {
-      return JSON.parse(raw) as unknown
-    } catch {
-      return raw
-    }
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    return raw
   }
-  return Object.fromEntries(new URLSearchParams(raw))
 }
 
 function json(body: unknown, status = 200): Response {

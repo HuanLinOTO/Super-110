@@ -1,10 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { apply, type Config } from '../src/index.ts'
+
+// `gh` is a subprocess and an external CLI: whether the machine happens to be
+// logged in must not decide what these tests assert. Absent here means the
+// interesting case — a row nobody has given a credential yet.
+vi.mock('../src/tools.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/tools.ts')>()
+  return { ...actual, ghStoredToken: async () => undefined }
+})
 
 /** The row's own defaults, so a test only states what it is about. */
 const BASE: Config = {
   token: 'ghp_x',
-  oauthClientId: '',
   apiBaseUrl: 'https://api.github.com',
   repos: [],
   mention: '',
@@ -79,13 +86,14 @@ describe('apply', () => {
     expect(h.unregistered).toEqual(['github'])
   })
 
-  it('starts nothing when there is no credential and no OAuth App to ask', async () => {
+  it('starts anyway without a credential, so the card has somewhere to say so', async () => {
     const h = fakeContext()
     apply(h.ctx as never, { ...BASE, token: '' })
     await settle()
-    // Registering is still right — that is how the settings page finds the row
-    // that needs filling in. Starting is not.
+    // Registering is how the settings page finds the row; starting is how the row
+    // gets a card. Skipping the start would leave a page with no card and nothing
+    // anywhere explaining why GitHub is sitting idle.
     expect(h.registered).toEqual(['github'])
-    expect(h.started).toEqual([])
+    expect(h.started).toEqual(['github'])
   })
 })

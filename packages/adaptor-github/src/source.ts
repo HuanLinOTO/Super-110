@@ -16,7 +16,6 @@
  */
 
 import { RecentTraffic } from '@super110/core'
-import { GitHubDevice, type DeviceCode, type DevicePoll } from './device.ts'
 import type {
   DeliverReceipt,
   HistoryEntry,
@@ -51,6 +50,14 @@ const MAX_BODY_CHARS = 60_000
 /** Subjects whose comment stream is reachable over REST. */
 const COMMENTABLE = new Set(['Issue', 'PullRequest'])
 
+/**
+ * What the card says when there is no credential to poll with.
+ *
+ * Exported because the plugin prints the same sentence to the log: a person
+ * reading either one is being told the same thing about the same row.
+ */
+export const NO_CREDENTIAL = '没有令牌：填一个，或先 gh auth login'
+
 export interface GitHubSourceOptions {
   readonly instance: string
   /** A personal access token. Every call, including the outbound comment, is made as its owner. */
@@ -65,27 +72,8 @@ export interface GitHubSourceOptions {
   readonly mention: string
   /** `owner/repo` allowlist. Empty means every thread GitHub notifies about. */
   readonly repos: readonly string[]
-  /**
-   * How to obtain a credential when `token` is empty.
-   *
-   * Absent means this deployment only ever runs on a token somebody pasted into
-   * the form — which is a legitimate shape, so it is not an error.
-   */
-  readonly signIn?: SignInOptions
-  /** Where a token obtained by {@link SignInOptions} goes, so the next boot does not ask again. */
-  readonly onToken?: (token: string) => void | Promise<void>
   /** Injection point: tests put a fake GitHub in place of the network. */
   readonly fetch?: typeof globalThis.fetch
-}
-
-/** What the device flow needs beyond the credential it produces. */
-export interface SignInOptions {
-  /** The OAuth App's client id. Public: this flow has no client secret. */
-  readonly clientId: string
-  /** The host serving the login pages, for example `https://github.com`. */
-  readonly webBaseUrl: string
-  /** What the token may do. */
-  readonly scope: string
 }
 
 /** The number at the end of `/repos/o/r/issues/12`, or undefined. */
@@ -275,7 +263,15 @@ export class GitHubSource implements Source {
 
   /** The polling half: who we are, then tick, sleep, repeat, and never let one failure end it. */
   private async run(): Promise<void> {
-    if (!(await this.signIn())) return
+    if (this.options.token === '') {
+      // Nothing was handed over, so nothing can be asked. Going down with a
+      // reason rather than returning silently keeps the card on the settings
+      // page — the card is the only place this adapter explains itself, and a
+      // source that never started has no card at all.
+      this.link = 'down'
+      this.detail = NO_CREDENTIAL
+      return
+    }
     await this.loadSelf()
     this.host.log('info', 'polling ' + this.options.apiBaseUrl + ' as ' + (this.self.name === '' ? 'an unnamed account' : this.self.name))
     while (!this.aborted.signal.aborted) {
@@ -292,107 +288,6 @@ export class GitHubSource implements Source {
       }
       await this.wait(failure === undefined ? this.options.pollIntervalMs : this.retryDelayOf(failure))
     }
-  }
-
-  /**
-   * Make sure there is a credential before anything asks GitHub a question.
-   *
-   * A deployment with a token skips this entirely. A deployment without one has
-   * two honest answers: say so, or walk the device flow. Saying so is the right
-   * answer when nobody configured an OAuth App — inventing a client id is not
-   * this package's business.
-   *
-   * @returns whether there is a credential to poll with.
-   */
-  private async signIn(): Promise<boolean> {
-    if (this.options.token !== '') return true
-    const signIn = this.options.signIn
-    if (signIn === undefined) {
-      this.link = 'down'
-      this.detail = '没有令牌，也没有配 OAuth App 的 client id'
-      return false
-    }
-    return this.deviceSignIn(signIn)
-  }
-
-  /**
-   * Trade a short code for a token, showing the code while a person types it.
-   *
-   * This is the connection guide, in the one place somebody will actually look:
-   * the card carries the address and the code, the person does the single thing
-   * a browser is needed for, and the card turns into a working adapter without
-   * anybody pasting a secret anywhere.
-   *
-   * @param signIn - the OAuth App and the scope to ask for.
-   * @returns whether a token arrived before the code expired.
-   */
-  private async deviceSignIn(signIn: SignInOptions): Promise<boolean> {
-    const device = new GitHubDevice({
-      clientId: signIn.clientId,
-      webBaseUrl: signIn.webBaseUrl,
-      scope: signIn.scope,
-      requestTimeoutMs: this.options.requestTimeoutMs,
-      ...(this.options.fetch === undefined ? {} : { fetch: this.options.fetch }),
-    })
-    let code: DeviceCode
-    try {
-      code = await device.begin()
-    } catch (error) {
-      this.link = 'down'
-      this.detail = describe(error)
-      this.host.log('warn', 'could not start the device flow', error)
-      return false
-    }
-    this.link = 'connecting'
-    let intervalMs = code.intervalMs
-    while (!this.aborted.signal.aborted) {
-      const page = code.verificationUri.replace('https://', '').replace('http://', '')
-      this.detail = '去 ' + page + ' 输 ' + code.userCode
-      await this.wait(intervalMs)
-      if (this.aborted.signal.aborted) return false
-      // Checked before polling rather than after: an expired code answers with a
-      // state this loop has already left, and asking anyway spends a request to
-      // learn something the clock already knows.
-      if (Date.now() >= code.expiresAt) {
-        this.link = 'down'
-        this.detail = '验证码过期了，点重连换一个'
-        return false
-      }
-      let poll: DevicePoll
-      try {
-        poll = await device.poll(code)
-      } catch (error) {
-        // A failed poll is not an answer from the person: the code is still good
-        // and the loop keeps asking.
-        this.host.log('warn', 'device poll failed', error)
-        continue
-      }
-      if (poll.state === 'ready') {
-        this.api.setToken(poll.token)
-        this.detail = undefined
-        this.host.log('info', 'signed in with the device flow')
-        try {
-          await this.options.onToken?.(poll.token)
-        } catch (error) {
-          this.host.log('warn', 'the new token could not be saved; it works until this process restarts', error)
-        }
-        return true
-      }
-      if (poll.state === 'slow_down') {
-        intervalMs = poll.intervalMs
-        continue
-      }
-      if (poll.state === 'denied') {
-        this.link = 'down'
-        this.detail = '授权被拒绝了，点重连再来一次'
-        return false
-      }
-      // The only state left is expired.
-      this.link = 'down'
-      this.detail = '验证码过期了，点重连换一个'
-      return false
-    }
-    return false
   }
 
   /** One pass: where is there new activity, and what was said there. */

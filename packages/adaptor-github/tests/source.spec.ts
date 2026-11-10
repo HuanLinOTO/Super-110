@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InboundEvent, SourceHost } from '@super110/core'
-import { GitHubSource, type GitHubSourceOptions } from '../src/source.ts'
+import { GitHubSource, NO_CREDENTIAL, type GitHubSourceOptions } from '../src/source.ts'
 import { MockGitHub } from '../src/testing/mock-github.ts'
 
 /** The source polls on a timer, so a test waits for an effect rather than for a duration. */
@@ -89,47 +89,16 @@ describe('GitHubSource', () => {
     await h.source.stop()
   })
 
-  it('trades the code for a token and then polls with what it got', async () => {
-    const tokens: string[] = []
-    const h = harness({
-      token: '',
-      signIn: { clientId: 'Iv1.abc', webBaseUrl: 'https://github.test', scope: 'repo notifications' },
-      onToken: (token) => {
-        tokens.push(token)
-      },
-    })
-    await h.source.start()
-    // The card is the connection guide: the address and the code appear on it
-    // before there is any credential to poll with.
-    await waitUntil(() => h.source.status().detail === '去 github.test/login/device 输 ABCD-1234', 5000)
-    await waitUntil(() => h.source.status().link === 'up', 5000)
-    await h.source.stop()
-    expect(tokens).toEqual(['gho_device'])
-    // The token from the flow is the one the API calls carry, not the empty
-    // configured value the client was built with.
-    expect(h.github.calls.some((call) => call.path === '/user' && call.token === 'gho_device')).toBe(true)
-  })
-
-  it('says why it cannot start when there is no credential and no OAuth App', async () => {
+  it('stays on the page with a reason when there is no credential at all', async () => {
     const h = harness({ token: '' })
     await h.source.start()
+    // Down, but present: the card is where this adapter explains itself, and a
+    // source that never started has no card to explain anything on.
     expect(h.source.status().link).toBe('down')
-    expect(h.source.status().detail).toBe('没有令牌，也没有配 OAuth App 的 client id')
+    expect(h.source.status().detail).toBe(NO_CREDENTIAL)
     await h.source.stop()
     // Nothing to ask with, so nothing was asked.
     expect(h.github.calls).toEqual([])
-  })
-
-  it('stops waiting when the person refuses, instead of retrying the same code', async () => {
-    const h = harness({
-      token: '',
-      signIn: { clientId: 'Iv1.abc', webBaseUrl: 'https://github.test', scope: 'repo notifications' },
-    })
-    h.github.answerDevice('denied')
-    await h.source.start()
-    await waitUntil(() => h.source.status().detail === '授权被拒绝了，点重连再来一次', 5000)
-    await h.source.stop()
-    expect(h.source.status().link).toBe('down')
   })
 
   it('says nothing about a thread it has just met, and spends no request doing it', async () => {

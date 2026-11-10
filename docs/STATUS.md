@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-10 · `pnpm check` = **1142 tests passed / 2 skipped / 88 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-10 · `pnpm check` = **1132 tests passed / 2 skipped / 89 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -208,4 +208,3 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
     现在两个呈现工具都只在顶层挂一次，router 通过 `SUPERVISOR_ALLOW` 拿（呈现是回话的形态，不是派出去的活），worker 从全局层白捡。教训是通用的：**一个包如果有 settings 分区，它的行 id 就是它的配置地址，那个 id 只能有一个实例**。
 
 57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `listenGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `172701496` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:747348481` 和 `private:3509949348` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `listenGroups` / `listenPrivate`，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。
-60. **设备码登录的两个端点在网页域名上，不在 API 域名上**：`POST https://github.com/login/device/code` 和 `POST https://github.com/login/oauth/access_token`，写成 `api.github.com/login/...` 会 404，而 404 长得和「client id 不对」一模一样。`device.ts` 的 `webBaseOf()` 从 `apiBaseUrl` 推：`https://api.github.com` 去掉 `api.`、`https://ghe.example/api/v3` 去掉 `/api/v3`。另外三个同样会咬人的细节：(a) **必须带 `accept: application/json`**，不带的话同一个端点回 `a=b&c=d`，解析失败看起来像 GitHub 在拒绝；(b) **失败是 HTTP 200 + `{error}`**，`authorization_pending` 是「人还没输码」，是正常状态而不是错误，把它当异常处理的循环会在该等的第一分钟就放弃；(c) **client id 没有免注册入口**——GitHub 不给公共 client id，所以它只能是配置项，不能是常量。真机验证到哪一步为止：一个不存在的 client id 打真实端点回 `404 Not Found`，说明 URL、表单编码、错误映射都对；再往前一步需要真的建一个 OAuth App，那是部署方的动作，不是这个包能替它做的。

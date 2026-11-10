@@ -66,26 +66,9 @@ const API_VERSION = '2022-11-28'
 
 export class GitHubApi {
   private readonly fetchImpl: typeof globalThis.fetch
-  /** Mutable because device flow produces one after this client already exists. */
-  private token: string
 
   constructor(private readonly options: GitHubApiOptions) {
     this.fetchImpl = options.fetch ?? globalThis.fetch
-    this.token = options.token
-  }
-
-  /**
-   * Swap the credential in place.
-   *
-   * The transport is built before anybody has logged in — the source has to be
-   * able to show a waiting card while the person is still typing the code — so
-   * the token arrives into a client that already exists rather than at its
-   * construction.
-   *
-   * @param token - the credential every later call is made with.
-   */
-  setToken(token: string): void {
-    this.token = token
   }
 
   /**
@@ -164,7 +147,7 @@ export class GitHubApi {
         method,
         headers: {
           accept: ACCEPT,
-          authorization: 'Bearer ' + this.token,
+          authorization: 'Bearer ' + this.options.token,
           'x-github-api-version': API_VERSION,
           ...(body === undefined ? {} : { 'content-type': 'application/json; charset=utf-8' }),
         },

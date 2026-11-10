@@ -1,0 +1,58 @@
+# The @super110/adaptor-wecom bundle patch.
+#
+# Ships disabled and with empty credentials: a half-configured row would open a
+# long connection, get refused at the subscribe frame, and retry that refusal
+# forever.
+#
+# Receiving is a client-initiated WebSocket (企业微信智能机器人长连接), which is
+# why this row needs no public address, no callback URL, and no Token /
+# EncodingAESKey: the same socket takes messages in and pushes answers out.
+#
+# One bot = one live connection. WeCom kicks the older connection when a second
+# one subscribes to the same bot_id, so running two Super-110 processes against
+# one bot produces a reconnect fight rather than twice the throughput.
+#
+# The callback-mode alternative (自建应用 + Token/EncodingAESKey decrypt) is not
+# implemented: it needs a public address and a hand-rolled AES-256-CBC envelope,
+# and this adapter's whole point is that the long connection needs neither.
+#
+# READ THIS BEFORE TRUSTING IT WITH A REAL BOT. The frame format below (envelope,
+# subscribe frame, send frame, ping/pong, the "kicked" event) is not in public
+# official documentation — the WeCom page that describes it is a single-page app
+# whose body does not render for a crawler. It was reconstructed by cross-checking
+# two independent open-source implementations, and has never been run against a
+# real bot. The places most likely to be wrong are called out in src/wire.ts and
+# src/socket.ts. Everything about the transport is testable offline and tested;
+# the frames themselves are a well-researched guess.
+#
+# botName is a real field rather than a nicety. A group message arrives with no
+# structured mention list — the @ is literal text — so the display name is the
+# only way to tell "the bot was addressed" from "somebody said its name".
+#
+# listenGroups / listenPrivate stay in core's config: admission is decided once
+# for every source, so a second platform cannot invent its own answer to "who
+# may wake the bot". Write `wecom/<chatid>` there to keep a WeCom group from
+# sharing an id with a chat elsewhere.
+
+- insert:
+    - id: super110-wecom
+      name: '@super110/adaptor-wecom'
+      disabled: true
+      config:
+        botId: ''
+        botSecret: ''
+        # The bot's display name in a chat. Empty means a group message is never
+        # counted as addressing the bot; direct messages still are.
+        botName: ''
+        wsEndpoint: wss://openws.work.weixin.qq.com
+        # How long to wait before dialing again after the socket drops.
+        reconnectDelayMs: 5000
+        # Heartbeat period. WeCom hibernates an idle connection, so this is not
+        # optional: two missed acks in a row are read as a dead link.
+        pingIntervalMs: 30000
+        # How long to wait for the server's ack of one frame before calling it
+        # undelivered. The ack is the only delivery signal this transport has.
+        ackTimeoutMs: 5000
+        # WeCom counts robot messages per chat; a burst of replies is how they
+        # start coming back as errors.
+        minSendIntervalMs: 1000

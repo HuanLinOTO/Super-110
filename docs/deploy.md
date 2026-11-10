@@ -126,6 +126,17 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 - id: super110-dingtalk
   disabled: false
   config: { clientId: …, clientSecret: …, robotCode: ding… }
+
+# QQ 官方机器人：身份是 openid，不是 QQ 号。owners / listenPrivate 里填的也是 openid。
+- id: super110-qqbot
+  disabled: false
+  config: { appId: …, clientSecret: … }
+
+# 企业微信智能机器人：不需要公网。botName 填机器人在群里的显示名，
+# 群里 @ 是纯文本，没有这个名字群消息永远不算叫它。
+- id: super110-wecom
+  disabled: false
+  config: { botId: …, botSecret: …, botName: 十一灵 }
 ```
 
 飞书是唯一需要**外面能打进来**的一个：它在 `127.0.0.1:8787/feishu/events` 上听 HTTP 回调，前面要有反代或内网穿透把公网地址指过去。

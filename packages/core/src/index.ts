@@ -240,11 +240,11 @@ export const Config: Schema<Config> = Schema.object({
     .default('super110-router'),
   owners: Schema.array(Schema.string())
     .description('主人')
-    .comment('QQ 号，一行一个；敏感文件也只认这个列表')
+    .comment('一行一个；写成 onebot:10001 就只在那一个平台算主人，光写数字等于每个平台都算。敏感文件也只认这里')
     .default([]),
   admins: Schema.array(Schema.string())
     .description('管理员')
-    .comment('QQ 号，一行一个；能做主人的事，但不是主人')
+    .comment('一行一个，写法同主人；能做主人的事，但不是主人')
     .default([]),
   permissionPolicy: Schema.dict(Schema.string())
     .description('权限覆盖')

@@ -53,7 +53,10 @@ export const Config: Schema<Config> = Schema.object({
   token: Schema.string()
     .role('secret')
     .description('访问令牌')
-    .comment('留空就借用本机 gh 已登录的那个；要自己填就填 classic token，勾 notifications 和 repo')
+    // The whole value of this field is the word *inside*: gh is shared, and an
+    // operator who thinks filling this in will log their own shell out of
+    // GitHub will not fill it in.
+    .comment('只给这个插件用，你自己的 gh 账号不受影响；留空就借本机已登录的那个。要自建就选 classic token，勾 notifications 和 repo')
     .default(''),
   apiBaseUrl: Schema.string()
     .description('API 地址')

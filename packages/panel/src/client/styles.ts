@@ -144,6 +144,11 @@ export const STYLES = [
   '.s110-source-id b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-source-id small { font-size: 11.5px; opacity: .55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
   '.s110-source-rate { margin-left: auto; flex: none; display: flex; gap: 14px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .7; }',
+  // The reconnect button sits after the rates, so the numbers stay aligned
+  // across rows whether or not a row has one.
+  '.s110-source-retry { flex: none; margin-left: 14px; padding: 4px 10px; font-size: 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: transparent; color: inherit; cursor: pointer; opacity: .75; }',
+  '.s110-source-retry:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }',
+  '.s110-source-retry:active { transform: translateY(1px); }',
   // Two panes that scroll independently: the rail keeps the section list in
   // view while a long form moves under it.
   '.s110-split { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 24px; }',

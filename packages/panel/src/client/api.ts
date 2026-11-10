@@ -81,6 +81,12 @@ export interface ModelCatalog {
   readonly failures: readonly unknown[]
 }
 
+/** One registered source kind and its live instance names. */
+export interface SourceKind {
+  readonly kind: string
+  readonly instances: readonly string[]
+}
+
 /** One live source's health, as its card draws it. */
 export interface SourceHealth {
   readonly kind: string
@@ -171,9 +177,29 @@ export async function fetchModels(): Promise<ModelCatalog> {
  *
  * @returns one row per running source.
  */
-export async function fetchSources(): Promise<readonly SourceHealth[]> {
-  const body = await readJson<{ sources: readonly SourceHealth[] }>(await fetch(BASE + '/api/sources'), '读取适配器状态')
-  return body.sources
+/** What the panel knows about adapters: what is running, and what exists. */
+export interface SourceReport {
+  /** Live instances, each measuring itself. */
+  readonly sources: readonly SourceHealth[]
+  /** Every registered kind, including the ones with nothing running. */
+  readonly kinds: readonly SourceKind[]
+}
+
+/** Read what each live source says about itself, and which kinds exist at all. */
+export async function fetchSources(): Promise<SourceReport> {
+  const body = await readJson<SourceReport>(await fetch(BASE + '/api/sources'), '读取适配器状态')
+  return { sources: body.sources ?? [], kinds: body.kinds ?? [] }
+}
+
+/**
+ * Tear one adapter down and bring it back up.
+ *
+ * @param kind - source kind, e.g. `onebot`.
+ * @param instance - configured instance name.
+ */
+export async function reconnectSource(kind: string, instance: string): Promise<void> {
+  const response = await fetch(BASE + '/api/sources/' + encodeURIComponent(kind) + '/' + encodeURIComponent(instance) + '/reconnect', { method: 'POST' })
+  await readJson<{ ok: boolean }>(response, '重连适配器')
 }
 
 /**

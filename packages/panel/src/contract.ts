@@ -102,6 +102,19 @@ export interface SourceHealthView {
   }
 }
 
+/**
+ * One registered source kind and its live instance names.
+ *
+ * Separate from {@link SourceHealthView} because a registered kind with no live
+ * instance is still worth drawing: "onebot · 未连接" is the answer somebody
+ * opened that page to find, and it is exactly the row a health card built only
+ * from live sources cannot produce.
+ */
+export interface SourceKindView {
+  readonly kind: string
+  readonly instances: readonly string[]
+}
+
 /** The service this plugin renders. */
 export interface PanelService {
   listTickets(filter?: { status?: TicketStatus }): TicketView[]
@@ -114,6 +127,15 @@ export interface PanelService {
   groupPolicy(): GroupPolicyView
   /** Read-only: what each live source says about itself right now. */
   sourceStatuses(): readonly SourceHealthView[]
+  /** Read-only: every registered kind, including the ones with nothing running. */
+  listSources?(): readonly SourceKindView[]
+  /**
+   * Tear one source down and bring it back up from the config it was given.
+   *
+   * Optional for the same reason {@link resetSession} is: test doubles only
+   * implement the routes they exercise.
+   */
+  reconnectSource?(kind: string, instance: string): Promise<void>
   previewOutbound(input: PreviewInput): PreviewView
   /**
    * Forget the resident conversation and start a new one.

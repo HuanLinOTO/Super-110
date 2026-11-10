@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
 import { Orchestrator } from '../src/service.ts'
-import type { InboundEvent } from '../src/source/contract.ts'
+import type { InboundEvent, Source } from '../src/source/contract.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
 
@@ -253,6 +253,44 @@ describe('Super110 routing', () => {
     expect(receipt.messageId).toBe('m-1')
     expect(delivered).toEqual(['在'])
     expect(service.listSources()).toEqual([{ kind: 'onebot', instances: ['default'] }])
+  })
+
+  it('restarts one instance from the config it was given, without touching the others', async () => {
+    const { service } = makeService()
+    const configs: unknown[] = []
+    let starts = 0
+    let stops = 0
+    service.registerSource({
+      kind: 'onebot',
+      create: (_instance, config) => {
+        configs.push(config)
+        return {
+          kind: 'onebot',
+          instance: 'default',
+          start: async () => {
+            starts += 1
+          },
+          stop: async () => {
+            stops += 1
+          },
+          deliver: async (thread: ThreadRef) => ({ thread, messageId: 'm-' + String(starts) }),
+        } as Source
+      },
+    })
+    await service.startSource('onebot', 'default', { endpoint: 'ws://a' })
+    await service.reconnectSource('onebot', 'default')
+    expect(starts).toBe(2)
+    expect(stops).toBe(1)
+    // The config is replayed, not re-read: a reconnect must not need the caller
+    // to remember what it passed the first time.
+    expect(configs).toEqual([{ endpoint: 'ws://a' }, { endpoint: 'ws://a' }])
+    expect(service.listSources()).toEqual([{ kind: 'onebot', instances: ['default'] }])
+  })
+
+  it('refuses to reconnect an instance this process was never told how to start', async () => {
+    const { service } = makeService()
+    service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+    await expect(service.reconnectSource('onebot', 'default')).rejects.toThrow(/never started/)
   })
 
   it('unbinds the route on stop, so a reply afterwards fails loudly instead of vanishing', async () => {

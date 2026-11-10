@@ -94,6 +94,8 @@ export class GitHubSource implements Source {
   private self: GitHubSelf = { login: '', id: '', name: '' }
   private link: SourceStatus['link'] = 'down'
   private detail: string | undefined
+  /** How many notifications the last pass found, or undefined before the first one lands. */
+  private seen: number | undefined
   private readonly aborted = new AbortController()
   private loop: Promise<void> | undefined
 
@@ -111,15 +113,36 @@ export class GitHubSource implements Source {
   }
 
   /**
+   * The one line the card prints under the account name.
+   *
+   * A failure explains itself and wins. A working instance has to explain the
+   * thing a failure cannot: what it is sitting there waiting for. "Connected" on
+   * its own is the whole reason this page needed a guide — the adapter is
+   * connected to a notification stream, and a stream with nothing in it looks
+   * exactly like one that is broken.
+   *
+   * @param handle - the login an `@` has to carry, or empty when it is unknown.
+   * @returns the line, or undefined when there is nothing truer than the endpoint.
+   */
+  private standing(handle: string): string | undefined {
+    if (this.detail !== undefined) return this.detail
+    if (this.link !== 'up') return undefined
+    const waiting = handle === '' ? '等一条 @' : '等 @' + handle
+    if (this.seen === undefined) return waiting
+    return waiting + ' · 通知' + (this.seen === 0 ? '流空着' : ' ' + this.seen + ' 条')
+  }
+
+  /**
    * Where this account stands, and what has moved through it lately.
    *
    * `self` stays absent until `/user` answers: a card claiming a login it has
    * not confirmed is a card that lies exactly when something is wrong.
    */
   status(): SourceStatus {
+    const standing = this.standing(this.options.mention === '' ? this.self.login : this.options.mention)
     return {
       link: this.link,
-      ...(this.detail === undefined ? {} : { detail: this.detail }),
+      ...(standing === undefined ? {} : { detail: standing }),
       inboundPerMinute: this.inbound.perMinute(),
       outboundPerMinute: this.outbound.perMinute(),
       ...(this.self.login === '' ? {} : { self: { id: this.self.id, name: this.self.name, ...(this.self.avatar === undefined ? {} : { avatar: this.self.avatar }) } }),
@@ -253,6 +276,9 @@ export class GitHubSource implements Source {
   /** One pass: where is there new activity, and what was said there. */
   private async tick(): Promise<void> {
     const notifications = await this.api.notifications(50)
+    // Kept for the card, not for the loop: the count is the only evidence a
+    // person has that a silent adapter is still asking.
+    this.seen = notifications.length
     for (const notification of notifications) {
       if (this.aborted.signal.aborted) return
       await this.follow(notification)

@@ -12,7 +12,17 @@
  */
 
 import type { ComponentType } from 'react'
-import type { ModelCatalog, SettingsSection, SourceHealth } from './api.ts'
+import type { ModelCatalog, SettingsSection, SourceHealth, SourceKind } from './api.ts'
+
+/**
+ * Header registered for sections nobody claimed one for.
+ *
+ * Adapters are the reason this exists: each ships its own settings section with
+ * its own id, and a page that had to name them all would need an edit every time
+ * a platform is added. One wildcard claims the strip for every section, and the
+ * card itself decides whether that section is an adapter at all.
+ */
+export const ANY_SECTION = '*'
 
 /** What a section component is handed. */
 export interface SectionProps {
@@ -22,10 +32,15 @@ export interface SectionProps {
   readonly onReload: () => void
 }
 
-/** What a section's header area is handed: the section, and every live source. */
+/** What a section's header area is handed. */
 export interface SectionHeaderProps {
   readonly section: SettingsSection
+  /** Every live source, each measuring itself. */
   readonly sources: readonly SourceHealth[]
+  /** Every registered source kind, including the ones with nothing running. */
+  readonly kinds: readonly SourceKind[]
+  /** Ask the host to tear one adapter down and bring it back up. */
+  readonly onReconnect: (kind: string, instance: string) => void
 }
 
 /** Claimed sections; absent means the generic form draws it. */
@@ -93,5 +108,5 @@ export function registerSectionHeader(
  * @returns the claimed header, or undefined when nobody claimed one.
  */
 export function sectionHeaderComponent(id: string): ComponentType<SectionHeaderProps> | undefined {
-  return HEADERS.get(id)
+  return HEADERS.get(id) ?? HEADERS.get(ANY_SECTION)
 }

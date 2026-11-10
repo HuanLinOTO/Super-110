@@ -181,7 +181,41 @@ describe('source health', () => {
       url: BASE + '/api/sources',
     })
     expect(response.status).toBe(200)
-    expect(json).toEqual({ sources: service.sources })
+    expect(json).toEqual({ sources: service.sources, kinds: [] })
+  })
+
+  it('lists every registered kind, so an adapter with nothing running still has a row', async () => {
+    const service = new FakeService()
+    service.kinds = [{ kind: 'onebot', instances: [] }, { kind: 'feishu', instances: ['default'] }]
+    const panel = panelOf(service)
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/sources' })
+    expect(json).toEqual({ sources: [], kinds: service.kinds })
+  })
+
+  it('restarts one adapter on request, and reports why when the host refuses', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const handler = (req: unknown, res: unknown) => panel.handler(req as never, res as never)
+
+    const ok = await call(handler, { url: BASE + '/api/sources/onebot/default/reconnect', method: 'POST' })
+    expect(ok.response.status).toBe(200)
+    expect(ok.json).toEqual({ ok: true })
+    expect(service.reconnected).toEqual([['onebot', 'default']])
+
+    service.reconnectError = new Error('never started')
+    const refused = await call(handler, { url: BASE + '/api/sources/onebot/default/reconnect', method: 'POST' })
+    expect(refused.response.status).toBe(400)
+    expect(refused.json).toEqual({ error: 'never started' })
+  })
+
+  it('refuses a reconnect that is not a POST', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/sources/onebot/default/reconnect',
+    })
+    expect(response.status).toBe(405)
+    expect(service.reconnected).toEqual([])
   })
 
   it('is read-only: there is nothing here to write', async () => {

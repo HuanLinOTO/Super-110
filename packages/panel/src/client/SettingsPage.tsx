@@ -14,6 +14,7 @@ import type { ChoiceTable, ConfigEntry, ModelCatalog, SettingsSection, SettingsS
 import { saveSettings } from './api.ts'
 import { rowLabel } from './names.ts'
 import { sectionComponent, sectionHeaderComponent } from './sections.ts'
+import type { SourceKind } from './api.ts'
 import { SchemaForm } from './schema-form.tsx'
 import type { GroupClaim } from './schema-patch.ts'
 
@@ -35,6 +36,10 @@ export interface SettingsPageProps {
   readonly choices?: ChoiceTable | undefined
   /** What every live source says about itself; the header area draws it. */
   readonly sources?: readonly SourceHealth[] | undefined
+  /** Every registered source kind, so an adapter with nothing running still says so. */
+  readonly kinds?: readonly SourceKind[] | undefined
+  /** Ask the host to restart one adapter. */
+  readonly onReconnect?: ((kind: string, instance: string) => void) | undefined
   readonly error?: string | undefined
 }
 
@@ -210,6 +215,8 @@ export function SettingsPage({
   onReload,
   choices,
   sources,
+  kinds,
+  onReconnect,
   error,
 }: SettingsPageProps): ReactElement {
   const sections = useMemo(
@@ -265,7 +272,14 @@ export function SettingsPage({
         {/* The header answers "is this running" before the fields answer "what
             is it set to": a person opens an adapter's page to find out why it
             went quiet, not to read its endpoint back. */}
-        {Header === undefined ? null : <Header section={section} sources={sources ?? []} />}
+        {Header === undefined ? null : (
+              <Header
+                section={section}
+                sources={sources ?? []}
+                kinds={kinds ?? []}
+                onReconnect={onReconnect ?? (() => {})}
+              />
+            )}
         {Claimed === undefined
           ? <GenericSection section={section} choices={choices} onReload={onReload} />
           : <Claimed section={section} catalog={catalog} onReload={onReload} />}

@@ -90,30 +90,35 @@ export class OneBotClient implements OneBotTransport {
     const socket = factory(endpoint, headers)
     this.socket = socket
 
-    await new Promise<void>((resolve, reject) => {
+    // This never rejects. A first dial that fails is not a configuration error
+    // to report and stop on — the implementation may simply not be up yet — and
+    // a `start()` that rejects leaves the instance out of the registry, which is
+    // what used to make a bot restart-before-SnowLuma stay dead forever. The
+    // link state says "down" while the retry loop keeps going, which is the
+    // honest report.
+    await new Promise<void>((resolve) => {
       let settled = false
+      const settle = (): void => {
+        if (settled) return
+        settled = true
+        resolve()
+      }
       socket.addEventListener('open', () => {
-        if (!settled) {
-          settled = true
-          this.options.onStateChange?.('open')
-          resolve()
-        }
+        this.options.onStateChange?.('open')
+        settle()
       })
       socket.addEventListener('error', (event) => {
         const detail = String((event as { message?: string }).message ?? 'socket error')
-        if (!settled) {
-          settled = true
-          reject(new Error(`onebot: connect failed: ${detail}`))
-        }
         this.options.onStateChange?.('closed', detail)
+        settle()
+        // Some implementations emit `error` without a following `close`;
+        // scheduling here is a no-op when `close` also arrives.
+        this.scheduleReconnect()
       })
       socket.addEventListener('close', (event) => {
         const detail = `closed code=${String((event as { code?: number }).code ?? '?')}`
         this.options.onStateChange?.('closed', detail)
-        if (!settled) {
-          settled = true
-          reject(new Error(`onebot: ${detail}`))
-        }
+        settle()
         this.scheduleReconnect()
       })
       socket.addEventListener('message', (event) => {
@@ -128,9 +133,8 @@ export class OneBotClient implements OneBotTransport {
     this.reconnectTimer = schedule(() => {
       this.reconnectTimer = undefined
       if (this.closed) return
-      void this.dial().catch(() => {
-        // A failed redial is retried by the same path; the delay is the backoff.
-      })
+      // dial() never rejects; it schedules the next attempt itself on failure.
+      void this.dial()
     }, this.options.reconnectDelayMs)
   }
 }

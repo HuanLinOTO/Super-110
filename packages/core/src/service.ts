@@ -141,6 +141,8 @@ export class Orchestrator {
   private readonly threads = new Map<string, ThreadRef>()
   /** Route disposers, so stopping an instance also stops it receiving replies. */
   private readonly unbinds = new Map<string, () => void>()
+  /** What each instance was started with, so {@link reconnectSource} can replay it. */
+  private readonly sourceConfigs = new Map<string, unknown>()
   private lastThread: ThreadRef | undefined
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
@@ -413,6 +415,9 @@ export class Orchestrator {
    * @param config - the instance's own configuration.
    */
   async startSource(kind: string, instance: string, config: unknown): Promise<void> {
+    // Kept before the dial, so a first attempt that fails is not a dead end: the
+    // config is what a later reconnect replays.
+    this.sourceConfigs.set(`${kind}/${instance}`, config)
     const host: SourceHost = {
       ingest: async (event) => {
         await this.ingest(kind, instance, event)
@@ -436,6 +441,33 @@ export class Orchestrator {
       unbind()
       throw error
     }
+  }
+
+  /**
+   * Tear one instance down and start it again from the config it was given.
+   *
+   * The one operation a person needs when a source is wedged: a token was
+   * rotated, a platform's socket is half-dead, or the first dial failed before
+   * the other end was up. Restarting the whole process would do the same thing
+   * and take every other platform down with it.
+   *
+   * An instance that never came up is restartable here too — {@link startSource}
+   * records the config before it dials — so a failed first attempt stays fixable
+   * from the panel instead of waiting for a restart.
+   *
+   * @param kind - registered kind name.
+   * @param instance - instance name from configuration.
+   * @throws when this process was never told how to start that instance.
+   */
+  async reconnectSource(kind: string, instance: string): Promise<void> {
+    const key = `${kind}/${instance}`
+    const config = this.sourceConfigs.get(key)
+    if (config === undefined) {
+      throw new Error(`super110: source "${key}" was never started, so there is no config to retry`)
+    }
+    this.hostLog('info', 'reconnecting ' + key)
+    await this.stopSource(kind, instance)
+    await this.startSource(kind, instance, config)
   }
 
   /** Stop one source instance and release its routes. */
@@ -1116,6 +1148,10 @@ export class Super110 extends Service {
 
   stopSource(kind: string, instance: string): Promise<void> {
     return this.core.stopSource(kind, instance)
+  }
+
+  reconnectSource(kind: string, instance: string): Promise<void> {
+    return this.core.reconnectSource(kind, instance)
   }
 
   ingest(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {

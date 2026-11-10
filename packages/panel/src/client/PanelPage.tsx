@@ -21,6 +21,7 @@ import {
   fetchModels,
   fetchSettings,
   fetchSources,
+  reconnectSource,
   postTicketAction,
   previewOutbound,
   resetSession,
@@ -29,6 +30,7 @@ import {
   type PreviewView,
   type SettingsSnapshot,
   type SourceHealth,
+  type SourceKind,
 } from './api.ts'
 import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './model-choice.ts'
 import { CORE_NS, MODEL_NS } from './names.ts'
@@ -243,6 +245,7 @@ export function PanelPage(): ReactElement {
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
   const [choices, setChoices] = useState<ChoiceTable | undefined>(undefined)
   const [sources, setSources] = useState<readonly SourceHealth[]>([])
+  const [kinds, setKinds] = useState<readonly SourceKind[]>([])
   const [section, setSection] = useState<string | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
@@ -297,11 +300,28 @@ export function PanelPage(): ReactElement {
 
   const refreshSources = useCallback(async (): Promise<void> => {
     try {
-      setSources(await fetchSources())
+      const report = await fetchSources()
+      setSources(report.sources)
+      setKinds(report.kinds)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }, [])
+
+  // Restarting an adapter is a request, not a guess: the page asks the host and
+  // then re-reads the health it just disturbed, so the dot moves on its own
+  // instead of waiting for the next tick.
+  const reconnect = useCallback((kind: string, instance: string): void => {
+    void (async () => {
+      try {
+        await reconnectSource(kind, instance)
+        await refreshSources()
+        setError(undefined)
+      } catch (cause: unknown) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      }
+    })()
+  }, [refreshSources])
 
   const onAct = useCallback((id: string, action: 'cancel' | 'retry'): void => {
     void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {})
@@ -427,6 +447,8 @@ export function PanelPage(): ReactElement {
           catalog={catalog}
           choices={choices}
           sources={sources}
+          kinds={kinds}
+          onReconnect={reconnect}
           activeId={section}
           onSelect={setSection}
           onReload={() => {

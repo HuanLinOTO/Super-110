@@ -348,7 +348,31 @@ export function createPanel(options: PanelOptions): Panel {
           methodNotAllowed('GET')
           return
         }
-        send(200, { sources: service.sourceStatuses() })
+        send(200, { sources: service.sourceStatuses(), kinds: service.listSources?.() ?? [] })
+        return
+      }
+
+      // Bring one adapter back up without restarting the process. A wedged
+      // socket and a first dial that lost a race with the other end both look
+      // the same from here, and both are fixed by the same thing.
+      const reconnect = /^\/api\/sources\/([^/]+)\/([^/]+)\/reconnect$/u.exec(rest)
+      if (reconnect !== null) {
+        if (method !== 'POST') {
+          methodNotAllowed('POST')
+          return
+        }
+        if (service.reconnectSource === undefined) {
+          fail(503, 'this build cannot reconnect a source')
+          return
+        }
+        const kind = decodeURIComponent(reconnect[1] ?? '')
+        const instance = decodeURIComponent(reconnect[2] ?? '')
+        try {
+          await service.reconnectSource(kind, instance)
+          send(200, { ok: true })
+        } catch (error) {
+          fail(400, error instanceof Error ? error.message : String(error))
+        }
         return
       }
 

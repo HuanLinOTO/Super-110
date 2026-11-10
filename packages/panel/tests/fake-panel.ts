@@ -15,6 +15,7 @@ import type {
   PreviewInput,
   PreviewView,
   SourceHealthView,
+  SourceKindView,
   TicketView,
 } from '../src/contract.ts'
 
@@ -46,6 +47,12 @@ export class FakeService implements PanelService {
   resets = 0
   /** What the health card draws; a test fills this in. */
   sources: SourceHealthView[] = []
+  /** Every registered kind, including the ones with nothing running. */
+  kinds: SourceKindView[] = []
+  /** Reconnect calls the routes made, in order. */
+  readonly reconnected: [string, string][] = []
+  /** Set to make the next reconnect refuse, the way the host does for an unstarted instance. */
+  reconnectError: Error | undefined = undefined
   policy: GroupPolicyView = {
     listenMode: 'allowlist',
     listenGroups: ['1001'],
@@ -104,6 +111,16 @@ export class FakeService implements PanelService {
 
   sourceStatuses(): readonly SourceHealthView[] {
     return this.sources
+  }
+
+  listSources(): readonly SourceKindView[] {
+    return this.kinds
+  }
+
+  reconnectSource(kind: string, instance: string): Promise<void> {
+    if (this.reconnectError !== undefined) return Promise.reject(this.reconnectError)
+    this.reconnected.push([kind, instance])
+    return Promise.resolve()
   }
 
   previewOutbound(input: PreviewInput): PreviewView {

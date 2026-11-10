@@ -13,14 +13,11 @@ import { MODEL_SECTION_ID } from './names.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
 import { PanelPage } from './PanelPage.tsx'
-import { registerSection, registerSectionHeader } from './sections.ts'
+import { ANY_SECTION, registerSection, registerSectionHeader } from './sections.ts'
 import { SourceHealthCard } from './SourceHealth.tsx'
 
 /** One id, used for both the rail entry and the page it opens. */
 export const PANEL_ID = 'super110'
-
-/** The settings section the OneBot row is filed under, and the source kind it names. */
-const ONEBOT = 'onebot'
 
 /** `slots` is all this half needs from the shell. */
 export const inject = ['slots']
@@ -54,8 +51,18 @@ export function apply(ctx: Context): void {
 
   // An adapter's page opens with its own health: "is it running" is the question
   // that brought someone here, and it is answerable before any field is read.
-  ctx.effect(() => registerSectionHeader(ONEBOT, (props) => (
-    <SourceHealthCard kind={ONEBOT} sources={props.sources} />
+  //
+  // Registered for every section, not for a list of known adapter ids: a list
+  // would need an edit here every time a platform is added, and the first one to
+  // be forgotten would be the one somebody is debugging. The card decides for
+  // itself whether the section it was handed belongs to a source kind.
+  ctx.effect(() => registerSectionHeader(ANY_SECTION, (props) => (
+    <SourceHealthCard
+      sectionId={props.section.id}
+      sources={props.sources}
+      kinds={props.kinds}
+      onReconnect={props.onReconnect}
+    />
   )))
 
   ctx.effect(() =>

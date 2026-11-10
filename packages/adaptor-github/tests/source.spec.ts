@@ -12,6 +12,17 @@ async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> 
   }
 }
 
+/**
+ * Wait for a settled polling pass.
+ *
+ * `start` returns before the first round trip on purpose — a slow network must
+ * not hold the whole profile up — so a test that depends on the bookmark being
+ * set has to wait for it rather than assume it.
+ */
+async function listening(h: { source: GitHubSource }): Promise<void> {
+  await waitUntil(() => h.source.status().link === 'up')
+}
+
 function harness(overrides: Partial<GitHubSourceOptions> = {}) {
   const github = new MockGitHub({ login: 'octocat' })
   const events: InboundEvent[] = []
@@ -51,22 +62,27 @@ describe('GitHubSource', () => {
     expect(h.github.calls.some((call) => call.path === '/user' && call.token === 'ghp_test')).toBe(true)
   })
 
-  it('says nothing about a thread it has just met, however much was said there', async () => {
+  it('says nothing about a thread it has just met, and spends no request doing it', async () => {
     const h = harness()
     h.github.addComment('acme/widgets', '12', '@octocat 一个月前的问题', { at: '2026-01-01T00:00:00Z' })
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
     await h.source.start()
-    await waitUntil(() => h.github.calls.some((call) => call.path.includes('/comments')))
+    await listening(h)
     await h.source.stop()
     // A bot that arrives mid-conversation and answers the backlog is a bot that
     // looks broken to everybody who had already moved on.
     expect(h.events).toEqual([])
+    // And reading the notification already said where the thread stood: opening
+    // its comment stream to learn nothing is a request per watched thread, per
+    // start.
+    expect(h.github.calls.some((call) => call.path.includes('/comments'))).toBe(false)
   })
 
   it('hands over a comment said after it started listening', async () => {
     const h = harness()
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
     await h.source.start()
+    await listening(h)
     h.github.addComment('acme/widgets', '12', '@octocat 这个页面白屏了', { at: '2026-01-01T00:05:00Z' })
     h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
     await waitUntil(() => h.events.length > 0)
@@ -82,6 +98,7 @@ describe('GitHubSource', () => {
     const h = harness()
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
     await h.source.start()
+    await listening(h)
     h.github.addComment('acme/widgets', '12', '@octocat 一', { at: '2026-01-01T00:05:00Z' })
     h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
     await waitUntil(() => h.events.length > 0)
@@ -97,9 +114,10 @@ describe('GitHubSource', () => {
     const h = harness()
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
     await h.source.start()
+    await listening(h)
     h.github.addComment('acme/widgets', '12', '我看看', { login: 'octocat', at: '2026-01-01T00:05:00Z' })
     h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
-    await waitUntil(() => h.github.calls.filter((call) => call.path.includes('since=')).length >= 2)
+    await waitUntil(() => h.github.calls.some((call) => call.path.includes('since=')))
     await h.source.stop()
     expect(h.events).toEqual([])
   })
@@ -117,6 +135,7 @@ describe('GitHubSource', () => {
     const h = harness()
     h.github.notify('acme/widgets', '9', '2026-01-01T00:00:00Z', 'Discussion')
     await h.source.start()
+    await waitUntil(() => h.logs.length > 0)
     await h.source.stop()
     expect(h.logs.filter((line) => line.includes('Discussion'))).toHaveLength(1)
   })

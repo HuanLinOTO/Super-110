@@ -89,7 +89,12 @@ export interface TicketView {
  * structural; this list exists for the one case that is not: reading something
  * the router needs to answer without delegating.
  */
-export const SUPERVISOR_ALLOW: readonly string[] = []
+export const SUPERVISOR_ALLOW: readonly string[] = [
+  // GitHub is the one platform whose conversations *are* the work items, so
+  // reading one is part of answering rather than a delegation: without this,
+  // "帮我看下那个 PR" wakes a worker to run one command nobody else needed.
+  'github',
+]
 
 /**
  * The PTC presentation transport.

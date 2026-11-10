@@ -15,16 +15,18 @@ import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import type { SourceFactory } from '@super110/core'
 import { GITHUB_KIND } from './normalize.ts'
 import { GitHubSource } from './source.ts'
+import { ghStoredToken, githubTool } from './tools.ts'
 
 export * from './api.ts'
 export * from './normalize.ts'
 export * from './source.ts'
+export * from './tools.ts'
 export * from './wire.ts'
 
 export const name = 'super110-github'
 
-/** The core owns admission and routing; this plugin only needs it to exist. */
-export const inject = ['super110']
+/** The core owns admission and routing; the tool layer needs a registry to register into. */
+export const inject = ['super110', 'tools']
 
 export interface Config {
   /** A personal access token. Every read and every comment is made as its owner. */
@@ -51,7 +53,7 @@ export const Config: Schema<Config> = Schema.object({
   token: Schema.string()
     .role('secret')
     .description('访问令牌')
-    .comment('classic token，勾 notifications 和 repo；读通知、发评论都用它，评论会以这个账号的名义出现')
+    .comment('留空就借用本机 gh 已登录的那个；要自己填就填 classic token，勾 notifications 和 repo')
     .default(''),
   apiBaseUrl: Schema.string()
     .description('API 地址')
@@ -106,12 +108,20 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  if (config.token.trim() === '') {
-    // Loud, but not fatal: a profile may legitimately ship this row disabled and
-    // fill the token in later. Nothing is started, so nothing enters a retry loop.
-    console.warn('[super110/github] token is empty; no GitHub connection will be made')
-    return
-  }
+  // The token the source runs on, once one has been found. The tool reads it too,
+  // so a deployment has one credential answer rather than two.
+  let live: string | undefined = config.token.trim() === '' ? undefined : config.token.trim()
+
+  // Registered before anything can return early: `gh` works off whatever
+  // credential the machine already holds, so the tool is usable even when this
+  // adapter is not listening to anything yet.
+  ctx.effect(() =>
+    ctx.tools.register(
+      githubTool({
+        token: () => live,
+      }),
+    ),
+  )
 
   const factory: SourceFactory = {
     kind: GITHUB_KIND,
@@ -137,7 +147,20 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => {
     let disposed = false
-    void ctx.super110.startSource(GITHUB_KIND, INSTANCE, config).catch((error: unknown) => {
+    void (async () => {
+      // Configured first, then whatever `gh auth login` already stored: an
+      // operator who has the GitHub CLI set up should not have to paste a
+      // second copy of the same credential into a form.
+      const token = live ?? (await ghStoredToken())
+      if (token === undefined) {
+        // Loud, but not fatal: a profile may legitimately ship this row disabled
+        // and fill the token in later. Nothing started, so no retry loop.
+        console.warn('[super110/github] no token: fill one in here, or run `gh auth login` and let this row borrow that credential')
+        return
+      }
+      live = token
+      await ctx.super110.startSource(GITHUB_KIND, INSTANCE, { ...config, token })
+    })().catch((error: unknown) => {
       if (!disposed) console.error('[super110/github] failed to start:', error)
     })
     return async () => {

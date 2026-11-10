@@ -201,9 +201,11 @@ interface SchemaNode {
 function maskWalk(node: SchemaNode | undefined, value: unknown, path: string[], found: string[][]): unknown {
   if (node === undefined) return value
   if (node.meta?.role === 'secret') {
-    // An absent secret stays absent: a form must be able to tell "unset" from
-    // "set to something you are not allowed to see".
-    if (value === undefined) return value
+    // An absent or empty secret stays as it is: a form must be able to tell
+    // "unset" from "set to something you are not allowed to see". Masking the
+    // empty string puts eight dots in a field that holds nothing, and eight dots
+    // read as "already configured" — the opposite of what an unset row says.
+    if (value === undefined || value === '') return value
     found.push(path)
     return SECRET_MASK
   }

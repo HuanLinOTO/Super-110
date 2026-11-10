@@ -276,6 +276,17 @@ describe('Super ability boundary', () => {
     expect(denied).toEqual(['bash'])
   })
 
+  it('keeps a whitelisted global tool, which is how the router keeps its presenters', async () => {
+    // md2img answers *as* the router rather than working for it: it turns the
+    // reply into the one picture a phone screen can take. It is mounted as a
+    // global row because that row carries its settings, so without this the
+    // whitelist would deny the router the very tool that speaks for it.
+    const h = harness({ toolNames: ['bash', 'md2img', 'image_gen', 'github'] })
+    await h.service.start()
+    const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
+    expect(denied).toEqual(['bash'])
+  })
+
   it('starts even when the registry has no restrict(), rather than refusing to run', async () => {
     const h = harness({ withRestrict: false })
     await expect(h.service.start()).resolves.toBeUndefined()

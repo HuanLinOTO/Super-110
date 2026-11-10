@@ -75,14 +75,21 @@
     - id: super110-panel
       name: '@super110/panel'
 
-    # Presenter: markdown -> one image. Router (Super) only — it is the single
-    # long-content outbound form after the process card was dropped.
+    # Presenter: markdown -> one image. The single long-content outbound form
+    # after the process card was dropped.
+    #
+    # Mounted HERE and not inside a preset, because this row is where its
+    # settings live. A preset mount would register a second instance on the
+    # schema defaults, and the Settings page would be editing the copy nothing
+    # reads. The router reaches it through SUPERVISOR_ALLOW; the worker
+    # inherits it from the global layer.
     - id: super110-md2img
       name: '@super110/tool-md2img'
 
     # Producer: image generation with multipart true editing
     # (POST /v1/images/edits) first, reference mode as the fallback. Disabled
-    # until a deployment supplies its own endpoint and key.
+    # until a deployment supplies its own endpoint and key — and it is the row
+    # to enable, since it is also the only mount: see the note above.
     - id: super110-image-gen
       name: '@super110/tool-image-gen'
       disabled: true

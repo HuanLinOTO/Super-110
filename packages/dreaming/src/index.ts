@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import { claimSettingsSection, defaultRoute, type SettingsGroupClaim } from '@super110/core'
 import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
 import { renderDreamPrompt } from './prompt.ts'
 
@@ -300,11 +300,19 @@ function mount(ctx: Context, config: Config): void {
     return
   }
 
+  // A dream is a fresh session, and a fresh session has no log to remember a
+  // model in: without a route the driver throws "has no provider/model", the
+  // throw is contained at the driver boundary, and the run returns an empty
+  // candidates file that reads exactly like "nothing worth remembering".
+  const route = defaultRoute(ctx) ?? {}
+
   const agents = (ctx as unknown as {
     agents: {
       create(options: Record<string, unknown>): Promise<{
-        agent: { followup(input: { content: { type: 'text'; text: string }[] }): void }
-        whenIdle(): Promise<void>
+        agent: {
+          followup(input: { content: { type: 'text'; text: string }[]; source: { kind: 'user' } }): void
+          whenIdle(): Promise<void>
+        }
         dispose(): Promise<void>
       }>
     }
@@ -344,17 +352,18 @@ function mount(ctx: Context, config: Config): void {
           })),
       runAgent: async ({ prompt, maxTokens, model }) => {
         const cut = model.indexOf('/')
+        const chosen = cut < 0 ? route : { provider: model.slice(0, cut), model: model.slice(cut + 1) }
         const handle = await agents.create({
           sessionId: 'super110-dream-' + Date.now().toString(36),
-          agentOptions: {
-            maxTokens,
-            ...(cut < 0 ? {} : { provider: model.slice(0, cut), model: model.slice(cut + 1) }),
-          },
+          agentOptions: { maxTokens, ...chosen },
           meta: { cwd: super110.stateDir },
         })
         try {
-          handle.agent.followup({ content: [{ type: 'text', text: prompt }] })
-          await handle.whenIdle()
+          // `whenIdle` is on the agent, not on the handle: the handle only owns
+          // disposal. Calling it on the handle throws inside the tool, which is
+          // how the first real dream died.
+          handle.agent.followup({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })
+          await handle.agent.whenIdle()
         } finally {
           await handle.dispose()
         }

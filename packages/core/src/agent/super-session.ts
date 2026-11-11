@@ -13,7 +13,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent, AgentHandle, AgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { defaultRoute } from './default-route.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -46,32 +47,6 @@ export const SUPER_SESSION_ID = 'super110-super'
 const SESSION_ID_FILE = 'session-id'
 
 
-
-/**
- * Read `ctx.agentDefaultModel` without declaring it required.
- *
- * A headless deployment may not mount it; the session then opens exactly as
- * before, and the first request says what is missing.
- *
- * @param ctx - the plugin context.
- * @returns the selection, or undefined when nobody publishes one.
- */
-function defaultRoute(ctx: Context): AgentOptions | undefined {
-  const service = (ctx as unknown as {
-    get?: (name: string) => {
-      currentSelection?: () => { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
-    } | undefined
-  }).get?.('agentDefaultModel')
-  const current = service?.currentSelection?.()
-  if (typeof current?.provider !== 'string' || typeof current.model !== 'string') return undefined
-  return {
-    provider: current.provider,
-    model: current.model,
-    // Branded at the seam: the effort id type is nominal, and this value came
-    // from the same service that publishes those ids.
-    ...(typeof current.reasoningEffort === 'string' ? { reasoningEffort: current.reasoningEffort as never } : {}),
-  }
-}
 
 /** One line for an error, whatever shape it arrived in. */
 function describeError(error: unknown): string {

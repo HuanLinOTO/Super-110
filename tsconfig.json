@@ -18,6 +18,8 @@
     { "path": "./packages/adaptor-github" },
     { "path": "./packages/tool-image-gen" },
     { "path": "./packages/tool-md2img" },
+    { "path": "./packages/memory" },
+    { "path": "./packages/dreaming" },
     { "path": "./packages/panel" },
     { "path": "./packages/worker-prompt" }
   ]

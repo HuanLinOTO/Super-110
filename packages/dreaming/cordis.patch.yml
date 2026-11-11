@@ -1,0 +1,14 @@
+# The @super110/dreaming bundle patch.
+#
+# Offline consolidation: reads the resident session's log plus ended tickets and
+# writes candidate rules into <stateDir>/memory/dreams/<date>/. It never touches
+# the live conversation — a dream runs in its own session and is disposed after.
+
+- insert:
+    - id: super110-dreaming
+      name: '@super110/dreaming'
+      config:
+        idleDays: 3
+        maxEvents: 400
+        maxTokens: 12000
+        model: ''

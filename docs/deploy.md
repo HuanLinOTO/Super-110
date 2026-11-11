@@ -220,6 +220,20 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     # …其余键重述…
 ```
 
+## 三¾、本地 dev 实例加一个新包
+
+`.dsh-dev/profiles/dev/` 是独立的 DSH_HOME，它加载哪些包**只看 `package.json` 里的 `dsh.profile.bundles`**。`cordis.patch.yml` 是覆盖层：它改已有行的配置、把行 disabled，但**加不了新包**——写进去的陌生 id 会被静默忽略。
+
+所以新包要三步，缺一步就是「改完没有任何反应」：
+
+```
+1. .dsh-dev/profiles/dev/package.json  dependencies 里加 link:D:/…/packages/<leaf>
+2. 同一个 package.json 的 dsh.profile.bundles 里加 '@super110/<leaf>'
+3. cd .dsh-dev/profiles/dev && pnpm install
+```
+
+`pnpm link:dev` 只做第一步的 link，不维护 bundles 列表。三步做完重启，验证方式是最直接的：这个包在 `stateDir` 下该建的目录建出来没有。
+
 ## 四、起
 
 开发时用启动器，别手打密钥——它从 `<DSH_HOME>/.credentials.yaml` 的 `refs:` 读，转成环境变量再拉起实例：

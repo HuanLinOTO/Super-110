@@ -527,7 +527,13 @@ export async function describeChoices(
   if (presets !== undefined) {
     choices['preset'] = (await presets.list()).map((preset) => ({
       value: preset.id,
-      label: preset.broken === undefined ? preset.name ?? preset.id : (preset.name ?? preset.id) + '（加载失败）',
+      // The first line carries the reason, not just the verdict: "加载失败" on
+      // its own sent this repository hunting through a live profile for why a
+      // preset would not mount. The rest of an aggregate is unreadable in a
+      // dropdown, and the first line already names the row that broke.
+      label: preset.broken === undefined
+        ? preset.name ?? preset.id
+        : (preset.name ?? preset.id) + '（加载失败：' + preset.broken.split('\n')[0] + '）',
     }))
   }
   if (permissions !== undefined) {

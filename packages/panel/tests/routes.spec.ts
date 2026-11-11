@@ -61,7 +61,7 @@ describe('GET /api/choices', () => {
     expect(json).toEqual({
       preset: [
         { value: 'super110-router', label: 'Router' },
-        { value: 'gone', label: 'gone（加载失败）' },
+        { value: 'gone', label: 'gone（加载失败：boom）' },
       ],
       'permission-preset': [{ value: 'workspace-write', label: 'Workspace Write' }],
     })
@@ -506,6 +506,7 @@ describe('POST /api/dream', () => {
         return {
           ran: true,
           candidates: '## 候选 1\n\n当 x 时，y。\n',
+          wrote: true,
           outputPath: 'D:/state/memory/dreams/2026-11-11/candidates.md',
           events: 12,
           tickets: 1,
@@ -530,7 +531,7 @@ describe('POST /api/dream', () => {
     const service = new FakeService()
     service.dreaming = {
       inspect: () => ({ inboxLines: 0, topics: 0, dueReasons: [] }),
-      run: async () => ({ ran: true, candidates: '   ', events: 198, tickets: 0 }),
+      run: async () => ({ ran: true, candidates: '   ', wrote: false, events: 198, tickets: 0 }),
     }
     const panel = panelOf(service)
 

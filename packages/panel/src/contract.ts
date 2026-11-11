@@ -133,6 +133,8 @@ export interface DreamRunView {
   readonly ran: boolean
   readonly reason?: string
   readonly candidates: string
+  /** Decided by the dreaming package: whether entries were written, not whether the file is empty. */
+  readonly wrote: boolean
   readonly outputPath?: string
   readonly events?: number
   readonly tickets?: number

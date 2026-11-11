@@ -161,7 +161,7 @@ export function dreamView(result: DreamRunView): DreamView {
   return {
     ran: result.ran,
     reason: result.reason ?? '',
-    wrote: result.candidates.trim() !== '',
+    wrote: result.wrote,
     candidates: result.candidates,
     outputPath: result.outputPath ?? '',
     events: result.events ?? 0,

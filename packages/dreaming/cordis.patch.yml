@@ -9,6 +9,7 @@
       name: '@super110/dreaming'
       config:
         idleDays: 3
+        lookbackDays: 3
         maxEvents: 400
         maxTokens: 12000
         model: ''

@@ -769,6 +769,19 @@ export class Orchestrator {
    *
    * @returns the section text, or an empty string when nothing is running.
    */
+  /**
+   * The conversation last spoken on.
+   *
+   * Published so a feature that keeps per-conversation state — a memory hint,
+   * a per-group rule — can ask which conversation it is decorating, instead of
+   * keeping its own copy of the last inbound thread and drifting from this one.
+   *
+   * @returns the thread, or undefined before the first message and after a reset.
+   */
+  get currentThread(): ThreadRef | undefined {
+    return this.lastThread
+  }
+
   situationalContext(): string {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return ''
@@ -1119,10 +1132,23 @@ export interface Super110Options {
 /** The service a plugin graph sees; it forwards to {@link Orchestrator}. */
 export class Super110 extends Service {
   private readonly core: Orchestrator
+  private readonly options: Super110Options
 
   constructor(ctx: Context, options: Super110Options) {
     super(ctx, 'super110')
+    this.options = options
     this.core = new Orchestrator({ ctx, config: options.config, stateDir: options.stateDir })
+  }
+
+  /**
+   * Where this deployment keeps its state.
+   *
+   * Published because a package that owns files underneath must not re-derive
+   * the rule from DSH_HOME: two answers to the question of where state lives is
+   * how a deployment ends up with a memory tree nobody reads.
+   */
+  get stateDir(): string {
+    return this.options.stateDir
   }
 
   get session(): SuperSession {
@@ -1150,6 +1176,11 @@ export class Super110 extends Service {
   /** Every report a ticket filed. For offline readers, not for the model. */
   listTicketReports(id: string): readonly Report[] {
     return this.core.listTicketReports(id)
+  }
+
+  /** The conversation last spoken on, if any. */
+  get currentThread(): ThreadRef | undefined {
+    return this.core.currentThread
   }
 
   /**

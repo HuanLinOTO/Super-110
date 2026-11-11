@@ -37,6 +37,8 @@ export interface Config {
   maxTokens: number
   /** Provider-qualified model for dreams. Empty uses the deployment default. */
   model: string
+  /** Agent preset the dreaming session mounts. It needs a file reader and a writer. */
+  agentPreset: string
 }
 
 /** Where one dream's inputs and outputs live. */
@@ -92,7 +94,15 @@ export function dueReasons(signals: DreamSignals, minInbox: number, idleDays: nu
   const reasons: string[] = []
   if (signals.inboxLines >= minInbox) reasons.push(signals.inboxLines + ' 条收件箱')
   if (signals.failedTickets > 0) reasons.push(signals.failedTickets + ' 张失败的票据')
-  if (signals.daysSince >= idleDays) reasons.push('距上次做梦 ' + Math.floor(signals.daysSince) + ' 天')
+  if (signals.daysSince >= idleDays) {
+    // A bot that never dreamed is not "infinity days since"; that is arithmetic
+    // leaking into a sentence a person reads.
+    reasons.push(
+      Number.isFinite(signals.daysSince)
+        ? '距上次做梦 ' + Math.floor(signals.daysSince) + ' 天'
+        : '还没做过梦',
+    )
+  }
   return reasons
 }
 
@@ -100,6 +110,14 @@ export interface DreamResult {
   readonly ran: boolean
   readonly reason?: string
   readonly candidates: string
+  /**
+   * Whether the file carries candidate entries.
+   *
+   * Not "the file is non-empty": a dream that found nothing still writes
+   * 「本轮无候选」, and calling that "wrote something" makes the page say
+   * 写出候选 directly above a line that says there are none.
+   */
+  readonly wrote: boolean
   readonly outputPath?: string
   readonly events?: number
   readonly tickets?: number
@@ -240,7 +258,7 @@ export class DreamEngine {
     const { paths, since, due } = this.measure(now)
 
     if (!force && due.length === 0) {
-      return { ran: false, reason: '没有值得做梦的信号', candidates: '' }
+      return { ran: false, reason: '没有值得做梦的信号', candidates: '', wrote: false }
     }
 
     const window = await collectWindow({
@@ -261,7 +279,7 @@ export class DreamEngine {
     // this whole split exists to prevent. `force` means "do not make me wait
     // for a signal", never "make something up".
     if (window.events.length === 0 && window.tickets.length === 0) {
-      return { ran: false, reason: '这段时间没有可读的东西', candidates: '' }
+      return { ran: false, reason: '这段时间没有可读的东西', candidates: '', wrote: false }
     }
 
     mkdirSync(join(paths.input, '..'), { recursive: true })
@@ -287,10 +305,96 @@ export class DreamEngine {
     return {
       ran: true,
       candidates,
+      wrote: hasCandidates(candidates),
       outputPath: paths.output,
       events: window.events.length,
       tickets: window.tickets.length,
     }
+  }
+}
+
+/**
+ * Whether a candidates file holds candidates rather than a "nothing this time" note.
+ *
+ * Matched on the heading the prompt asks for, not on the absence of a phrase: a
+ * model that invents its own way of saying "none" is still saying none, and a
+ * model that writes a candidate in its own format still wrote one.
+ *
+ * @param text - the candidates file.
+ * @returns true when at least one `## 候选` heading is present.
+ */
+export function hasCandidates(text: string): boolean {
+  return /^##\s*候选/mu.test(text)
+}
+
+/** The session API this package needs; structural so a test needs no agent. */
+export interface DreamSessions {
+  create(options: Record<string, unknown>): Promise<{
+    agent: {
+      session: unknown
+      followup(input: { content: { type: 'text'; text: string }[]; source: { kind: 'user' } }): void
+      whenIdle(): Promise<void>
+    }
+    dispose(): Promise<void>
+  }>
+}
+
+/** What one dreaming session is opened with. */
+export interface DreamSessionOptions {
+  readonly sessions: DreamSessions
+  /** Absent when the host has no permission service; the host default then rules. */
+  readonly permissionPresets?: { set(session: unknown, preset: string): void } | undefined
+  /** Where the memory tree lives; the session's cwd. */
+  readonly stateDir: string
+  /** Which assembly gives this session its tools. */
+  readonly agentPreset: string
+  /** The deployment's permission answer; blank leaves it to the host default. */
+  readonly permissionPreset: string
+  /** Provider and model for a session with no route of its own. */
+  readonly route: object
+}
+
+/**
+ * Open a session, hand it the prompt, wait for it, and close it again.
+ *
+ * Pulled out of `apply` so what a dream is *given* can be asserted without
+ * standing up a plugin graph. The preset and the permission are exactly the two
+ * things whose absence does not throw — a session without a preset simply comes
+ * up with no file tools, asks where the read tool is, and answers the question
+ * wrong.
+ *
+ * @param options - host seams and the assembly this session runs under.
+ * @param call - the prompt, its token budget, and a model override.
+ */
+export async function runDreamSession(
+  options: DreamSessionOptions,
+  call: { readonly prompt: string; readonly maxTokens: number; readonly model: string },
+): Promise<void> {
+  const cut = call.model.indexOf('/')
+  const chosen = cut < 0 ? options.route : { provider: call.model.slice(0, cut), model: call.model.slice(cut + 1) }
+  const handle = await options.sessions.create({
+    sessionId: 'super110-dream-' + Date.now().toString(36),
+    agentOptions: { maxTokens: call.maxTokens, ...chosen },
+    // A preset is what gives this session its tools. Without one it inherits the
+    // deployment's default assembly — in a real profile a chat toolset with no
+    // file reader at all.
+    meta: { cwd: options.stateDir, agentPreset: options.agentPreset },
+  })
+  try {
+    // Same permission as the resident session, read from one place: a dream that
+    // cannot write its own candidates file is a dream with nothing to show, and
+    // a dream allowed more than the bot is a hole.
+    const allowed = options.permissionPreset.trim()
+    if (allowed !== '' && options.permissionPresets !== undefined) {
+      options.permissionPresets.set(handle.agent.session, allowed)
+    }
+    // `whenIdle` is on the agent, not on the handle: the handle only owns
+    // disposal. Calling it on the handle throws inside the tool, which is how
+    // the first real dream died.
+    handle.agent.followup({ content: [{ type: 'text', text: call.prompt }], source: { kind: 'user' } })
+    await handle.agent.whenIdle()
+  } finally {
+    await handle.dispose()
   }
 }
 
@@ -323,7 +427,7 @@ function countTopics(dir: string): number {
  */
 export const CONFIG_GROUPS: SettingsGroupClaim[] = [
   { row: 'super110-dreaming', title: '节奏', fields: ['idleDays', 'lookbackDays'] },
-  { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens', 'model'] },
+  { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens', 'model', 'agentPreset'] },
 ]
 
 export function apply(ctx: Context, config: Config): void {
@@ -352,6 +456,8 @@ export function apply(ctx: Context, config: Config): void {
 type Super110Like = {
   readonly stateDir: string
   readonly owners: readonly string[]
+  /** The deployment's permission answer; absent on an older core. */
+  readonly permissionPreset?: string
   readonly session: { readonly sessionId: string }
   useSuperAgent(hook: (agentCtx: Context) => void): () => void
   listTicketReports(id: string): readonly { kind: string; text: string; at: number }[]
@@ -382,21 +488,14 @@ function mount(ctx: Context, config: Config): void {
   // candidates file that reads exactly like "nothing worth remembering".
   const route = defaultRoute(ctx) ?? {}
 
-  const agents = (ctx as unknown as {
-    agents: {
-      create(options: Record<string, unknown>): Promise<{
-        agent: {
-          followup(input: { content: { type: 'text'; text: string }[]; source: { kind: 'user' } }): void
-          whenIdle(): Promise<void>
-        }
-        dispose(): Promise<void>
-      }>
-    }
-  }).agents
+  const agents = (ctx as unknown as { agents: DreamSessions }).agents
   // Read through `get` rather than declaring `sessionQuery` as a dependency: a
   // deployment without it can still mount this package, run a dream over
   // tickets alone, and say why the session log contributed nothing. Declaring
   // it would instead keep the whole plugin off the rails entry.
+  const permissionPresets = (ctx as unknown as { get?: (name: string) => unknown }).get?.('permissionPresets') as
+    | { set(session: unknown, preset: string): void }
+    | undefined
   const sessionQuery = (ctx as unknown as { get?: (name: string) => unknown }).get?.('sessionQuery') as
     | {
         filterEvents(
@@ -426,24 +525,17 @@ function mount(ctx: Context, config: Config): void {
             ...(ticket.ended === undefined ? {} : { endedReason: ticket.ended.reason }),
             reports: super110.listTicketReports(ticket.id),
           })),
-      runAgent: async ({ prompt, maxTokens, model }) => {
-        const cut = model.indexOf('/')
-        const chosen = cut < 0 ? route : { provider: model.slice(0, cut), model: model.slice(cut + 1) }
-        const handle = await agents.create({
-          sessionId: 'super110-dream-' + Date.now().toString(36),
-          agentOptions: { maxTokens, ...chosen },
-          meta: { cwd: super110.stateDir },
-        })
-        try {
-          // `whenIdle` is on the agent, not on the handle: the handle only owns
-          // disposal. Calling it on the handle throws inside the tool, which is
-          // how the first real dream died.
-          handle.agent.followup({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })
-          await handle.agent.whenIdle()
-        } finally {
-          await handle.dispose()
-        }
-      },
+      runAgent: (call) => runDreamSession(
+        {
+          sessions: agents,
+          permissionPresets,
+          stateDir: super110.stateDir,
+          agentPreset: config.agentPreset,
+          permissionPreset: super110.permissionPreset ?? '',
+          route: route ?? {},
+        },
+        call,
+      ),
     },
     config,
   )
@@ -482,7 +574,7 @@ function mount(ctx: Context, config: Config): void {
             // A run that read 198 events and wrote nothing and a night with
             // nothing to remember used to arrive as the same empty string, and
             // the only way to tell them apart was to go and stat the file.
-            wrote: result.candidates.trim() !== '',
+            wrote: result.wrote,
             candidates: result.candidates,
             outputPath: result.outputPath ?? '',
             events: result.events ?? 0,
@@ -504,4 +596,8 @@ export const Config: Schema<Config> = Schema.object({
   maxEvents: Schema.natural().min(1).description('读取上限').comment('一次做梦最多读几条事件，超出取最近的').default(400),
   maxTokens: Schema.natural().min(1).description('输出上限').comment('做梦会话一次能写多少 token').default(12_000),
   model: Schema.string().description('模型').comment('写成 provider/model，留空用部署默认').default(''),
+  agentPreset: Schema.string()
+    .description('预设')
+    .comment('做梦会话挂哪套工具，默认那套只有读写文件')
+    .default('super110-dreamer'),
 })

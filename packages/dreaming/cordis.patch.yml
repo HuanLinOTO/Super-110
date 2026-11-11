@@ -5,6 +5,33 @@
 # the live conversation — a dream runs in its own session and is disposed after.
 
 - insert:
+    # The dreaming session's own assembly: read a window, write one file.
+    #
+    # It needs a preset of its own. Without one the session inherits the
+    # deployment's default assembly — in a real profile a chat toolset with no
+    # file reader at all — and the first live dream went looking for a read tool,
+    # did not find one, and tried to fake it with a `gh` shell alias.
+    #
+    # No shell and no web on purpose: a dream that can reach the network is a
+    # dream that can be talked into writing rules about things it never saw.
+    - id: super110-dreamer
+      name: '@super110/preset'
+      config:
+        id: super110-dreamer
+        name: Super-110 Dreamer
+        description: 做梦的离线会话：读一份窗口，写一份候选
+        order: 91
+        plugins:
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          # `sampleOverCapGlobResults` is required and has no default — leaving it
+          # out does not fall back, it fails the whole preset with "invalid
+          # config", and the only trace is a "加载失败" label in Settings.
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+
     - id: super110-dreaming
       name: '@super110/dreaming'
       config:
@@ -13,3 +40,4 @@
         maxEvents: 400
         maxTokens: 12000
         model: ''
+        agentPreset: super110-dreamer

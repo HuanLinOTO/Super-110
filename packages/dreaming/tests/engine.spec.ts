@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DreamEngine, dreamPaths, dueReasons, localDate, type DreamHost } from '../src/index.ts'
+import { DreamEngine, dreamPaths, dueReasons, hasCandidates, localDate, type DreamHost } from '../src/index.ts'
 import type { RawEvent, TicketFact } from '../src/collect.ts'
 
 const CONFIG = { idleDays: 3, lookbackDays: 3, maxEvents: 100, maxTokens: 1000, model: '' }
@@ -32,6 +32,12 @@ describe('dueReasons', () => {
     expect(dueReasons({ inboxLines: 0, failedTickets: 0, daysSince: 1 }, 5, 3)).toEqual([])
   })
 
+  it('says a bot that never dreamed has never dreamed', () => {
+    // Infinity is how `run` spells "no marker yet", and it reached the page as
+    // "距上次做梦 Infinity 天".
+    expect(dueReasons({ inboxLines: 0, failedTickets: 0, daysSince: Number.POSITIVE_INFINITY }, 5, 3)).toEqual(['还没做过梦'])
+  })
+
   it('names every reason that applies', () => {
     const reasons = dueReasons({ inboxLines: 9, failedTickets: 2, daysSince: 4 }, 5, 3)
     expect(reasons.length).toBe(3)
@@ -42,6 +48,18 @@ describe('dueReasons', () => {
 describe('localDate', () => {
   it('formats the local calendar day', () => {
     expect(localDate(Date.UTC(2026, 10, 11, 12, 0, 0))).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
+})
+
+describe('hasCandidates', () => {
+  it('reads a "nothing this time" note as no candidates', () => {
+    // The file is written either way, so "non-empty" is not the question the
+    // page is asking — and 写出候选 above 「本轮无候选」 is the page contradicting
+    // itself in two adjacent lines.
+    expect(hasCandidates('本轮无候选\n')).toBe(false)
+    expect(hasCandidates('')).toBe(false)
+    expect(hasCandidates('## 候选 1\n\n当 x 时，y。\n')).toBe(true)
+    expect(hasCandidates('## 候选 2\n')).toBe(true)
   })
 })
 
@@ -115,6 +133,7 @@ describe('DreamEngine', () => {
     })
     const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
     expect(result.candidates).toContain('候选 1')
+    expect(result.wrote).toBe(true)
     expect(readFileSync(paths.marker, 'utf8')).toBe(String(NOW))
   })
 

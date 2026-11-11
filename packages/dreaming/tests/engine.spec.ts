@@ -73,6 +73,19 @@ describe('DreamEngine', () => {
     expect(result.events).toBe(1)
   })
 
+  it('refuses to dream over an empty window even when forced', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dream-'))
+    // Zero events and zero tickets: a model handed this would invent a rule,
+    // and nothing downstream could tell it from a rule it had evidence for.
+    const host = hostAt(dir, { events: async (): Promise<RawEvent[]> => [] })
+    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    expect(result.ran).toBe(false)
+    expect(result.reason).toContain('没有可读')
+    expect(host.prompts).toEqual([])
+    const paths = dreamPaths(dir, localDate(NOW))
+    expect(() => readFileSync(paths.input, 'utf8')).toThrow()
+  })
+
   it('writes the window before handing it over', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dream-'))
     const host = hostAt(dir)
@@ -120,5 +133,39 @@ describe('DreamEngine', () => {
     })
     await new DreamEngine(host, CONFIG, () => NOW).run(true)
     expect(seenSince).toBe(NOW - 5 * 86_400_000)
+  })
+})
+
+describe('DreamEngine.inspect', () => {
+  it('counts the tree the way a run would read it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dream-'))
+    const paths = dreamPaths(dir, localDate(NOW))
+    mkdirSync(join(paths.root, 'inbox'), { recursive: true })
+    writeFileSync(join(paths.root, 'inbox', '2026-11-11.md'), 'a\nb\n\nc\n', 'utf8')
+    mkdirSync(paths.topics, { recursive: true })
+    writeFileSync(join(paths.topics, 'one.md'), 'x', 'utf8')
+    writeFileSync(join(paths.topics, 'two.md'), 'y', 'utf8')
+    // Not a topic: the count is what the recall index would show, so it counts
+    // the files the index reads and nothing else.
+    writeFileSync(join(paths.topics, 'notes.txt'), 'z', 'utf8')
+
+    const state = new DreamEngine(hostAt(dir), CONFIG, () => NOW).inspect()
+    expect(state.inboxLines).toBe(3)
+    expect(state.topics).toBe(2)
+    expect(state.dueReasons).toContain('3 条收件箱')
+    // A bot that never dreamed has no date to show; the card says 从没.
+    expect(state.lastSuccessAt).toBeUndefined()
+  })
+
+  it('says nothing is due when the last dream was recent and the inbox is empty', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dream-'))
+    const paths = dreamPaths(dir, localDate(NOW))
+    mkdirSync(join(paths.marker, '..'), { recursive: true })
+    writeFileSync(paths.marker, String(NOW - 60 * 60 * 1000), 'utf8')
+
+    const state = new DreamEngine(hostAt(dir), CONFIG, () => NOW).inspect()
+    expect(state.lastSuccessAt).toBe(NOW - 60 * 60 * 1000)
+    expect(state.dueReasons).toEqual([])
+    expect(state.inboxLines).toBe(0)
   })
 })

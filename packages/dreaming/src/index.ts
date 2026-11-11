@@ -1,0 +1,341 @@
+/**
+ * Offline memory consolidation for Super-110.
+ *
+ * A dream is not a background service: it is one agent, one window, one output
+ * file, started when there is a reason and disposed when it is done. The reason
+ * matters — a run with nothing to read rewrites memory for no gain, and every
+ * rewrite is a chance to lose something.
+ *
+ * @module @super110/dreaming
+ */
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import Schema from '@deepseek-ai/schemastery'
+import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
+import { renderDreamPrompt } from './prompt.ts'
+
+export * from './collect.ts'
+export * from './prompt.ts'
+
+export const name = 'super110-dreaming'
+
+/** Needs the resident conversation to attach a tool, and its state directory. */
+export const inject = ['agents', 'super110']
+
+export interface Config {
+  /** Days since the last successful dream before one is due. */
+  idleDays: number
+  /** How far back a first run looks when there is no marker yet. */
+  lookbackDays: number
+  /** Hard cap on events in one window; the newest win. */
+  maxEvents: number
+  /** Output cap for the dreaming session, so one night has a known ceiling. */
+  maxTokens: number
+  /** Provider-qualified model for dreams. Empty uses the deployment default. */
+  model: string
+}
+
+/** Where one dream's inputs and outputs live. */
+export interface DreamPaths {
+  readonly root: string
+  readonly topics: string
+  readonly tombstones: string
+  readonly input: string
+  readonly output: string
+  readonly marker: string
+}
+
+/** Resolve the memory layout for one date. */
+export function dreamPaths(stateDir: string, date: string): DreamPaths {
+  const root = join(stateDir, 'memory')
+  const day = join(root, 'dreams', date)
+  return {
+    root,
+    topics: join(root, 'topics'),
+    tombstones: join(root, 'tombstones.md'),
+    input: join(day, 'input.md'),
+    output: join(day, 'candidates.md'),
+    marker: join(root, 'dreams', '.last-success'),
+  }
+}
+
+/** Local calendar date, so two dreams cannot land in the same folder by accident. */
+export function localDate(at: number): string {
+  const d = new Date(at)
+  const pad = (v: number): string => String(v).padStart(2, '0')
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+}
+
+/** Why a dream is due, or nothing at all. */
+export interface DreamSignals {
+  readonly inboxLines: number
+  readonly failedTickets: number
+  readonly daysSince: number
+}
+
+/**
+ * Decide whether a dream is worth running.
+ *
+ * All three signals are reasons to look, not orders to write: the run still
+ * has to pass its own gate before anything reaches long-term memory.
+ *
+ * @param signals - what the caller measured.
+ * @param minInbox - inbox lines that make a run worthwhile.
+ * @param idleDays - days that make a run worthwhile on their own.
+ * @returns the reasons, or an empty array when nothing is due.
+ */
+export function dueReasons(signals: DreamSignals, minInbox: number, idleDays: number): string[] {
+  const reasons: string[] = []
+  if (signals.inboxLines >= minInbox) reasons.push(signals.inboxLines + ' 条收件箱')
+  if (signals.failedTickets > 0) reasons.push(signals.failedTickets + ' 张失败的票据')
+  if (signals.daysSince >= idleDays) reasons.push('距上次做梦 ' + Math.floor(signals.daysSince) + ' 天')
+  return reasons
+}
+
+export interface DreamResult {
+  readonly ran: boolean
+  readonly reason?: string
+  readonly candidates: string
+  readonly outputPath?: string
+  readonly events?: number
+  readonly tickets?: number
+}
+
+/** Everything the engine needs from the host, injected so tests need no agent. */
+export interface DreamHost {
+  readonly stateDir: string
+  readonly sessionId: string
+  readonly owners: readonly string[]
+  events(sessionId: string, since: number, until: number): Promise<readonly RawEvent[]>
+  tickets(since: number): readonly TicketFact[]
+  runAgent(input: { prompt: string; maxTokens: number; model: string }): Promise<void>
+}
+
+function readText(path: string): string {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+function countLines(path: string): number {
+  const text = readText(path)
+  return text === '' ? 0 : text.split('\n').filter((line) => line.trim() !== '').length
+}
+
+/**
+ * One dream: measure, collect, render, hand off, read back.
+ *
+ * The engine owns every side effect except the agent call itself, so the two
+ * halves can be tested apart — and so a host without a session model can still
+ * be given a working memory pipeline.
+ */
+export class DreamEngine {
+  constructor(
+    private readonly host: DreamHost,
+    private readonly config: Config,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** When the last dream finished, or `undefined` on a first run. */
+  lastSuccess(paths: DreamPaths): number | undefined {
+    const raw = readText(paths.marker).trim()
+    if (raw === '') return undefined
+    const at = Number.parseInt(raw, 10)
+    return Number.isFinite(at) ? at : undefined
+  }
+
+  /**
+   * Run one dream.
+   * @param force - skip the signal check (a person asked for it).
+   * @returns what happened, including the candidate text for the caller to read.
+   */
+  async run(force = false): Promise<DreamResult> {
+    const now = this.now()
+    const paths = dreamPaths(this.host.stateDir, localDate(now))
+    const since = this.lastSuccess(paths) ?? now - this.config.lookbackDays * 86_400_000
+    const daysSince = (now - since) / 86_400_000
+
+    const inboxLines = countInbox(join(paths.root, 'inbox'))
+    const failed = this.host.tickets(since).filter((t) => t.reports.some((r) => r.kind === 'failed')).length
+
+    if (!force) {
+      const reasons = dueReasons({ inboxLines, failedTickets: failed, daysSince }, 1, this.config.idleDays)
+      if (reasons.length === 0) {
+        return { ran: false, reason: '没有值得做梦的信号', candidates: '' }
+      }
+    }
+
+    const window = await collectWindow({
+      since,
+      until: now,
+      sessions: {
+        sessionsSince: async () => [this.host.sessionId],
+        eventsOf: async (id) => this.host.events(id, since, now),
+      },
+      tickets: { endedBetween: () => this.host.tickets(since) },
+      owners: this.host.owners,
+      maxEvents: this.config.maxEvents,
+    })
+
+    mkdirSync(join(paths.input, '..'), { recursive: true })
+    mkdirSync(paths.topics, { recursive: true })
+    writeFileSync(paths.input, renderWindow(window), 'utf8')
+
+    const prompt = renderDreamPrompt({
+      inputPath: paths.input,
+      outputPath: paths.output,
+      topicsDir: paths.topics,
+      tombstonesPath: paths.tombstones,
+      date: localDate(now),
+      owners: this.host.owners,
+    })
+
+    await this.host.runAgent({ prompt, maxTokens: this.config.maxTokens, model: this.config.model })
+
+    const candidates = readText(paths.output)
+    if (candidates.trim() !== '') {
+      mkdirSync(join(paths.marker, '..'), { recursive: true })
+      writeFileSync(paths.marker, String(now), 'utf8')
+    }
+    return {
+      ran: true,
+      candidates,
+      outputPath: paths.output,
+      events: window.events.length,
+      tickets: window.tickets.length,
+    }
+  }
+}
+
+/** Lines waiting in the inbox, across every day file. */
+function countInbox(dir: string): number {
+  if (!existsSync(dir)) return 0
+  let total = 0
+  for (const name of readdirSync(dir)) total += countLines(join(dir, name))
+  return total
+}
+
+/**
+ * Mount the engine and its one model-facing tool.
+ * @param ctx - plugin context.
+ * @param config - resolved configuration.
+ */
+export function apply(ctx: Context, config: Config): void {
+  const attach = (ctx as unknown as { super110?: { useSuperAgent?: (hook: (agentCtx: Context) => void) => () => void } })
+    .super110?.useSuperAgent
+  if (attach === undefined) return
+
+  const super110 = (ctx as unknown as {
+    super110: {
+      stateDir: string
+      session: { sessionId: string }
+      config: { owners: readonly string[] }
+      listTicketReports(id: string): readonly { kind: string; text: string; at: number }[]
+      listTickets(): readonly {
+        id: string; goal: string; status: string; updatedAt: number
+        ended?: { at: number; reason: string }
+      }[]
+    }
+  }).super110
+
+  const agents = (ctx as unknown as {
+    agents: {
+      create(options: Record<string, unknown>): Promise<{
+        agent: { followup(input: { content: { type: 'text'; text: string }[] }): void }
+        whenIdle(): Promise<void>
+        dispose(): Promise<void>
+      }>
+    }
+  }).agents
+  const sessionQuery = (ctx as unknown as {
+    sessionQuery?: {
+      filterEvents(
+        sessionId: string,
+        filters: readonly { kind: 'time'; from?: number; to?: number }[],
+      ): Promise<readonly { seq: number; time: number; type: string; text: string }[]>
+    }
+  }).sessionQuery
+
+  const engine = new DreamEngine(
+    {
+      stateDir: super110.stateDir,
+      sessionId: super110.session.sessionId,
+      owners: super110.config.owners,
+      events: async (sessionId, since, until) => {
+        if (sessionQuery === undefined) return []
+        const documents = await sessionQuery.filterEvents(sessionId, [{ kind: 'time', from: since, to: until }])
+        return documents.map((doc) => ({ seq: doc.seq, at: doc.time, type: doc.type, text: doc.text }))
+      },
+      tickets: (since) =>
+        super110
+          .listTickets()
+          .filter((ticket) => ticket.status === 'ended' && ticket.updatedAt >= since)
+          .map((ticket) => ({
+            id: ticket.id,
+            goal: ticket.goal,
+            status: ticket.status,
+            ...(ticket.ended === undefined ? {} : { endedReason: ticket.ended.reason }),
+            reports: super110.listTicketReports(ticket.id),
+          })),
+      runAgent: async ({ prompt, maxTokens, model }) => {
+        const cut = model.indexOf('/')
+        const handle = await agents.create({
+          sessionId: 'super110-dream-' + Date.now().toString(36),
+          agentOptions: {
+            maxTokens,
+            ...(cut < 0 ? {} : { provider: model.slice(0, cut), model: model.slice(cut + 1) }),
+          },
+          meta: { cwd: super110.stateDir },
+        })
+        try {
+          handle.agent.followup({ content: [{ type: 'text', text: prompt }] })
+          await handle.whenIdle()
+        } finally {
+          await handle.dispose()
+        }
+      },
+    },
+    config,
+  )
+
+  attach((agentCtx: Context) => {
+    agentCtx.tools.register(
+      defineTool({
+        name: 'super110_dream',
+        description:
+          '做一次梦：把这段时间的会话和票据过一遍，提炼成下次能照着做的候选规则，写在 memory/dreams/<日期>/candidates.md 里。只产出候选，不改任何现有记忆。主人说「该想想了」「整理一下记忆」时用它。',
+        parameters: {
+          force: { type: 'boolean', description: '可选。true 表示跳过信号检查直接做一次。' },
+        },
+        output: {
+          schema: { type: 'json' },
+          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+        },
+        async execute(args) {
+          const result = await engine.run(args.force === true)
+          return {
+            ran: result.ran,
+            reason: result.reason ?? '',
+            candidates: result.candidates,
+            outputPath: result.outputPath ?? '',
+            events: result.events ?? 0,
+            tickets: result.tickets ?? 0,
+          }
+        },
+      }),
+    )
+  })
+}
+
+export const Config: Schema<Config> = Schema.object({
+  idleDays: Schema.number().default(3).description('距上次成功做梦多少天算该做了。'),
+  lookbackDays: Schema.number().default(3).description('第一次做梦往前看几天。'),
+  maxEvents: Schema.number().default(400).description('一次做梦最多读多少条事件，超出取最近的。'),
+  maxTokens: Schema.number().default(12000).description('做梦会话的输出上限。'),
+  model: Schema.string().default('').description('做梦用的模型，写成 provider/model。留空用部署默认。'),
+})

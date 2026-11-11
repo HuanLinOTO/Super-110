@@ -170,6 +170,13 @@ function session(h: Harness, owners: string[] = []): SuperSession {
   })
 }
 
+/** The error the session backend throws while another writer holds the lease. */
+function leaseConflict(): Error {
+  const error = new Error('session "x" is already owned by an active write handle')
+  error.name = 'SessionAlreadyOwnedError'
+  return error
+}
+
 describe('SuperSession', () => {
   it('falls back to creating a session the first time, because nothing is persisted yet', async () => {
     const h = harness()
@@ -212,6 +219,48 @@ describe('SuperSession', () => {
     await Promise.all([s.ensure(), s.ensure(), s.ensure()])
     expect(h.resumed).toBe(1)
     expect(h.created).toBe(1)
+  })
+
+  it('waits out a write lease another holder is still releasing, because a busy lease is a window and not a verdict', async () => {
+    const h = harness()
+    let attempts = 0
+    h.resumeBehaviour = async () => {
+      attempts += 1
+      if (attempts === 1) throw leaseConflict()
+      return {}
+    }
+    vi.useFakeTimers()
+    try {
+      const opening = session(h).ensure()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await opening
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(h.resumed).toBe(2)
+    // The point of retrying: a lease conflict is not "the log is missing", so it
+    // must never reach create and end up as a second, unrelated failure.
+    expect(h.created).toBe(0)
+  })
+
+  it('names the other process when the lease never clears, instead of blaming the session id', async () => {
+    const h = harness()
+    h.resumeBehaviour = async () => {
+      throw leaseConflict()
+    }
+    vi.useFakeTimers()
+    let error: unknown
+    try {
+      const opening = session(h).ensure().catch((failure: unknown) => {
+        error = failure
+      })
+      await vi.advanceTimersByTimeAsync(5_000)
+      await opening
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(String(error)).toContain('another Super-110 process')
+    expect(h.created).toBe(0)
   })
 
   it('shows the session in the WebUI: attached, permissioned and titled', async () => {

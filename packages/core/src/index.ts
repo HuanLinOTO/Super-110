@@ -369,7 +369,12 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     let disposed = false
     void service.start().catch((error: unknown) => {
-      if (!disposed) console.warn('[super110] resident session open failed:', error)
+      // Not a degraded mode: the resident session is the only place an inbound
+      // message can land, so the bot keeps every platform connection alive and
+      // answers none of them. Reported as an error rather than a warning for
+      // that reason, and left non-fatal so the WebUI still comes up and the
+      // reason can be read from a browser.
+      if (!disposed) console.error('[super110] resident session did not open; inbound messages will fail:', error)
     })
     // The panel is its own package (@super110/panel): a view is not part of the
     // orchestration core, and a deployment that wants no page simply does not

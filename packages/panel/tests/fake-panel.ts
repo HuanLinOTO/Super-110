@@ -8,6 +8,7 @@
 
 import { Readable } from 'node:stream'
 import type {
+  DreamingView,
   GroupPolicyView,
   PanelRequest,
   PanelResponse,
@@ -53,6 +54,12 @@ export class FakeService implements PanelService {
   readonly reconnected: [string, string][] = []
   /** Set to make the next reconnect refuse, the way the host does for an unstarted instance. */
   reconnectError: Error | undefined = undefined
+  /** The dreaming handle the debug view reads; left undefined, the deployment has none. */
+  dreaming: DreamingView | undefined = undefined
+  /** Where the state tree lives; left undefined, the debug view says so. */
+  stateDir: string | undefined = undefined
+  /** The resident conversation, as the core publishes it. */
+  session: { sessionId: string } | undefined = undefined
   policy: GroupPolicyView = {
     listenMode: 'allowlist',
     listenGroups: ['1001'],

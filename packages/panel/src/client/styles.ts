@@ -96,6 +96,12 @@ export const STYLES = [
   // Right-aligned: a value column that starts at a different x on every row is
   // a column of ragged text, and these three rows are read as a table.
   '.s110-kv dd { margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  // Debug readings are a terminal, not a table: the value sits next to its name
+  // instead of being flung to the far edge of a full-width card, and the column
+  // is capped so a long path does not push the label off-screen.
+  '.s110-col[data-narrow] { max-width: 560px; }',
+  '.s110-kv[data-left] { grid-template-columns: max-content minmax(0, 1fr); }',
+  '.s110-kv[data-left] dd { text-align: left; }',
   // One line, ellipsised: a goal written by a model can run for a paragraph,
   // and the card is a scannable row — the full text is in the tooltip.
   '.s110-goal { font-size: 14px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
@@ -117,6 +123,10 @@ export const STYLES = [
   '.s110-actions button:hover { border-color: currentColor; }',
   '.s110-link { font: inherit; font-size: 12px; font-weight: 400; padding: 3px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); background: transparent; color: inherit; cursor: pointer; }',
   '.s110-link:hover { border-color: currentColor; }',
+  '.s110-link:disabled { opacity: .35; cursor: default; }',
+  // The candidates as the dreaming session wrote them: monospace and line-broken,
+  // capped so one long night cannot push the rest of the card out of view.
+  '.s110-pre { margin: 0; max-height: 340px; overflow: auto; padding: 10px 12px; border-radius: 9px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, currentColor 6%, transparent); }',
   // A bare word that acts: for the one secondary action a card header carries,
   // a bordered button would compete with the card's own title.
   '.s110-text { font: inherit; font-size: 12px; font-weight: 400; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; color: #2563eb; cursor: pointer; }',

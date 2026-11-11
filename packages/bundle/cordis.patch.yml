@@ -69,6 +69,19 @@
       name: '@super110/adaptor-github'
       disabled: true
 
+    # Memory: the durable side of the resident conversation. Not disable-able —
+    # turning dreaming off must lose only the automatic production of memory,
+    # never the recall of what already exists.
+    - id: super110-memory
+      name: '@super110/memory'
+
+    # Dreaming: offline consolidation. It reads the resident session's log and
+    # writes candidate rules; it never touches the live conversation, because a
+    # dream runs in its own session and is disposed after. Disable this row and
+    # the bot stops learning but keeps remembering.
+    - id: super110-dreaming
+      name: '@super110/dreaming'
+
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the
     # client module system attaches a half-package to.

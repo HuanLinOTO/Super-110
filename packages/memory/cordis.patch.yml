@@ -1,0 +1,15 @@
+# The @super110/memory bundle patch.
+#
+# Storage, index injection and recall for the bot's own long-term memory. This
+# row has no switch: recall must keep working when @super110/dreaming is removed
+# (docs/memory-and-dreaming.md §7), so the only thing an operator can tune here
+# is where the tree lives.
+#
+# `root` stays empty so the memory lands under the core's stateDir instead of
+# baking a machine-specific path into a shared repository.
+
+- insert:
+    - id: super110-memory
+      name: '@super110/memory'
+      config:
+        root: ''

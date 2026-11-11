@@ -25,7 +25,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
-import type { ThreadRef, Trigger } from './domain/model.ts'
+import type { Report, ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey, threadLabel } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
@@ -855,6 +855,22 @@ export class Orchestrator {
     return ticket === undefined ? undefined : this.view(ticket)
   }
 
+  /**
+   * Every report one ticket ever filed, in order.
+   *
+   * Deliberately not a field on {@link TicketView}: that projection is what the
+   * model reads through `super110_status`, and handing it the whole report trail
+   * would bury the one line that matters under a transcript. The caller here is
+   * an offline reader — dreaming has to decide whether a failure is recurring,
+   * and cannot do that from the latest report alone.
+   *
+   * @param id - ticket id.
+   * @returns the reports, or an empty array when the ticket is unknown.
+   */
+  listTicketReports(id: string): readonly Report[] {
+    return this.board.get(id)?.reports ?? []
+  }
+
   /** The stage of one ticket. */
   stageOf(id: string): string | undefined {
     return this.dispatcher.stageOf(id) ?? undefined
@@ -1129,6 +1145,24 @@ export class Super110 extends Service {
   /** One ticket by id. */
   getTicket(id: string): TicketView | undefined {
     return this.core.getTicket(id)
+  }
+
+  /** Every report a ticket filed. For offline readers, not for the model. */
+  listTicketReports(id: string): readonly Report[] {
+    return this.core.listTicketReports(id)
+  }
+
+  /**
+   * Attach a contribution to the resident conversation.
+   *
+   * The seam a feature package needs to put something into the bot's own
+   * prompt or tool list. See {@link SuperSession.useAgent}.
+   *
+   * @param hook - receives the resident agent's scoped context.
+   * @returns a disposer for a hook that has not fired yet.
+   */
+  useSuperAgent(hook: (agentCtx: Context) => void): () => void {
+    return this.core.session.useAgent(hook)
   }
 
   /** The stage of one ticket. */

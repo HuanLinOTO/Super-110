@@ -267,7 +267,7 @@ export function apply(ctx: Context, config: Config): void {
   } catch (error) {
     // Dreaming is the side that may be unavailable (no seam, no session model);
     // the deployment keeps working and the log says why.
-    console.warn('[dreaming] mount failed: ' + (error instanceof Error ? error.stack : String(error)))
+    console.warn('[dreaming] mount failed: ' + (error instanceof Error ? error.message : String(error)))
   }
 }
 

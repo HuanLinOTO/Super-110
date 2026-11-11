@@ -72,6 +72,23 @@ export function localDate(at: number): string {
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
 }
 
+/**
+ * The title a dream's session carries in the sidebar.
+ *
+ * A dream opens a real session, and the title dsh would give it comes from the
+ * prompt — every night reads "做梦 你是十一灵的离线巩固", so a list of them says
+ * nothing about which night is which. The timestamp is the only thing that
+ * makes them tellable apart.
+ *
+ * @param at - the instant the dream started.
+ * @returns `[Dreaming] 2026-11-11 23:24`.
+ */
+export function dreamTitle(at: number): string {
+  const d = new Date(at)
+  const pad = (v: number): string => String(v).padStart(2, '0')
+  return '[Dreaming] ' + localDate(at) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+}
+
 /** Why a dream is due, or nothing at all. */
 export interface DreamSignals {
   readonly inboxLines: number
@@ -154,6 +171,14 @@ export interface DreamHost {
   readonly sessionIdOf: () => string
   readonly ownersOf: () => readonly string[]
   events(sessionId: string, since: number, until: number): Promise<readonly RawEvent[]>
+  /**
+   * Why the session log contributed nothing, when it could not be read at all.
+   *
+   * An empty window and an unreadable one used to be the same sentence. They are
+   * not the same event: one means the bot had a quiet few days, the other means
+   * the memory pipeline is broken and will never produce anything.
+   */
+  logProblem?(): string | undefined
   tickets(since: number): readonly TicketFact[]
   runAgent(input: { prompt: string; maxTokens: number; model: string }): Promise<void>
 }
@@ -279,7 +304,7 @@ export class DreamEngine {
     // this whole split exists to prevent. `force` means "do not make me wait
     // for a signal", never "make something up".
     if (window.events.length === 0 && window.tickets.length === 0) {
-      return { ran: false, reason: '这段时间没有可读的东西', candidates: '', wrote: false }
+      return { ran: false, reason: this.host.logProblem?.() ?? '这段时间没有可读的东西', candidates: '', wrote: false }
     }
 
     mkdirSync(join(paths.input, '..'), { recursive: true })
@@ -314,6 +339,23 @@ export class DreamEngine {
 }
 
 /**
+ * Read a host service right now.
+ *
+ * Never captured at mount: the loader provides services over several turns, and
+ * a value read in `apply` freezes whatever happened to be there. The caller
+ * asks again on every use, so a provider that arrives late is simply found late.
+ *
+ * @param ctx - the plugin context.
+ * @param name - service name.
+ * @returns the service, or undefined when this deployment never provides one.
+ */
+function hostService<T>(ctx: Context, name: string): T | undefined {
+  const getter = (ctx as unknown as { get?: (service: string, strict?: boolean) => unknown }).get
+  // strict=false: absence is a deployment shape, not an error.
+  return typeof getter === 'function' ? (getter.call(ctx, name, false) as T | undefined) : undefined
+}
+
+/**
  * Whether a candidates file holds candidates rather than a "nothing this time" note.
  *
  * Matched on the heading the prompt asks for, not on the absence of a phrase: a
@@ -325,6 +367,14 @@ export class DreamEngine {
  */
 export function hasCandidates(text: string): boolean {
   return /^##\s*候选/mu.test(text)
+}
+
+/** The host's session log, as this package reads it. */
+interface SessionQuery {
+  filterEvents(
+    sessionId: string,
+    filters: readonly { kind: 'time'; from?: number; to?: number }[],
+  ): Promise<readonly { seq: number; time: number; type: string; text: string }[]>
 }
 
 /** The session API this package needs; structural so a test needs no agent. */
@@ -342,14 +392,22 @@ export interface DreamSessions {
 /** What one dreaming session is opened with. */
 export interface DreamSessionOptions {
   readonly sessions: DreamSessions
-  /** Absent when the host has no permission service; the host default then rules. */
-  readonly permissionPresets?: { set(session: unknown, preset: string): void } | undefined
+  /**
+   * Resolved per use rather than captured.
+   *
+   * `apply` runs while the loader is still settling, and a provider that arrives
+   * a moment later is invisible to a value read at mount time — the dream then
+   * silences itself forever and reports "nothing to read".
+   */
+  readonly permissionPresets?: (() => { set(session: unknown, preset: string): void } | undefined) | undefined
   /** Where the memory tree lives; the session's cwd. */
   readonly stateDir: string
   /** Which assembly gives this session its tools. */
   readonly agentPreset: string
   /** The deployment's permission answer; blank leaves it to the host default. */
   readonly permissionPreset: string
+  /** Names the session; absent when the host has no title service. Resolved per use. */
+  readonly sessionTitle?: (() => { rename(session: unknown, title: string): void } | undefined) | undefined
   /** Provider and model for a session with no route of its own. */
   readonly route: object
 }
@@ -372,8 +430,9 @@ export async function runDreamSession(
 ): Promise<void> {
   const cut = call.model.indexOf('/')
   const chosen = cut < 0 ? options.route : { provider: call.model.slice(0, cut), model: call.model.slice(cut + 1) }
+  const startedAt = Date.now()
   const handle = await options.sessions.create({
-    sessionId: 'super110-dream-' + Date.now().toString(36),
+    sessionId: 'super110-dream-' + startedAt.toString(36),
     agentOptions: { maxTokens: call.maxTokens, ...chosen },
     // A preset is what gives this session its tools. Without one it inherits the
     // deployment's default assembly — in a real profile a chat toolset with no
@@ -381,12 +440,23 @@ export async function runDreamSession(
     meta: { cwd: options.stateDir, agentPreset: options.agentPreset },
   })
   try {
+    // A title is a label, not a precondition: a host without the service, or one
+    // that refuses, must not cost the night's candidates.
+    const titles = options.sessionTitle?.()
+    if (titles !== undefined) {
+      try {
+        titles.rename(handle.agent.session, dreamTitle(startedAt))
+      } catch {
+        // The session keeps whatever name it was given; the dream still runs.
+      }
+    }
     // Same permission as the resident session, read from one place: a dream that
     // cannot write its own candidates file is a dream with nothing to show, and
     // a dream allowed more than the bot is a hole.
     const allowed = options.permissionPreset.trim()
-    if (allowed !== '' && options.permissionPresets !== undefined) {
-      options.permissionPresets.set(handle.agent.session, allowed)
+    const permissions = options.permissionPresets?.()
+    if (allowed !== '' && permissions !== undefined) {
+      permissions.set(handle.agent.session, allowed)
     }
     // `whenIdle` is on the agent, not on the handle: the handle only owns
     // disposal. Calling it on the handle throws inside the tool, which is how
@@ -482,36 +552,23 @@ function mount(ctx: Context, config: Config): void {
     return
   }
 
-  // A dream is a fresh session, and a fresh session has no log to remember a
-  // model in: without a route the driver throws "has no provider/model", the
-  // throw is contained at the driver boundary, and the run returns an empty
-  // candidates file that reads exactly like "nothing worth remembering".
-  const route = defaultRoute(ctx) ?? {}
-
   const agents = (ctx as unknown as { agents: DreamSessions }).agents
   // Read through `get` rather than declaring `sessionQuery` as a dependency: a
   // deployment without it can still mount this package, run a dream over
   // tickets alone, and say why the session log contributed nothing. Declaring
   // it would instead keep the whole plugin off the rails entry.
-  const permissionPresets = (ctx as unknown as { get?: (name: string) => unknown }).get?.('permissionPresets') as
-    | { set(session: unknown, preset: string): void }
-    | undefined
-  const sessionQuery = (ctx as unknown as { get?: (name: string) => unknown }).get?.('sessionQuery') as
-    | {
-        filterEvents(
-          sessionId: string,
-          filters: readonly { kind: 'time'; from?: number; to?: number }[],
-        ): Promise<readonly { seq: number; time: number; type: string; text: string }[]>
-      }
-    | undefined
   const engine = new DreamEngine(
     {
       stateDirOf: () => super110.stateDir,
       sessionIdOf: () => super110.session.sessionId,
       ownersOf: () => super110.owners,
+      logProblem: () => hostService<SessionQuery>(ctx, 'sessionQuery') === undefined
+        ? '读不到会话日志：这个部署没有 sessionQuery 服务'
+        : undefined,
       events: async (sessionId, since, until) => {
-        if (sessionQuery === undefined) return []
-        const documents = await sessionQuery.filterEvents(sessionId, [{ kind: 'time', from: since, to: until }])
+        const query = hostService<SessionQuery>(ctx, 'sessionQuery')
+        if (query === undefined) return []
+        const documents = await query.filterEvents(sessionId, [{ kind: 'time', from: since, to: until }])
         return documents.map((doc) => ({ seq: doc.seq, at: doc.time, type: doc.type, text: doc.text }))
       },
       tickets: (since) =>
@@ -528,11 +585,16 @@ function mount(ctx: Context, config: Config): void {
       runAgent: (call) => runDreamSession(
         {
           sessions: agents,
-          permissionPresets,
+          permissionPresets: () => hostService(ctx, 'permissionPresets'),
+          sessionTitle: () => hostService(ctx, 'sessionTitle'),
           stateDir: super110.stateDir,
           agentPreset: config.agentPreset,
           permissionPreset: super110.permissionPreset ?? '',
-          route: route ?? {},
+          // Read per dream, and per dream only: a fresh session has no log to
+          // remember a model in, so without a route the driver throws "has no
+          // provider/model" and the run returns an empty candidates file that
+          // reads exactly like "nothing worth remembering".
+          route: defaultRoute(ctx) ?? {},
         },
         call,
       ),

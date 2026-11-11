@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DreamEngine, dreamPaths, dueReasons, hasCandidates, localDate, type DreamHost } from '../src/index.ts'
+import { DreamEngine, dreamPaths, dreamTitle, dueReasons, hasCandidates, localDate, type DreamHost } from '../src/index.ts'
 import type { RawEvent, TicketFact } from '../src/collect.ts'
 
 const CONFIG = { idleDays: 3, lookbackDays: 3, maxEvents: 100, maxTokens: 1000, model: '' }
@@ -42,6 +42,15 @@ describe('dueReasons', () => {
     const reasons = dueReasons({ inboxLines: 9, failedTickets: 2, daysSince: 4 }, 5, 3)
     expect(reasons.length).toBe(3)
     expect(reasons.join(' ')).toContain('失败的票据')
+  })
+})
+
+describe('dreamTitle', () => {
+  it('puts the local date and minute into the one line a sidebar shows', () => {
+    // Local time, not UTC: a person reads their own night, and two dreams an
+    // hour apart in the same evening must not both say 15:24.
+    expect(dreamTitle(new Date(2026, 10, 11, 23, 24, 55).getTime())).toBe('[Dreaming] 2026-11-11 23:24')
+    expect(dreamTitle(new Date(2026, 0, 2, 5, 7, 0).getTime())).toBe('[Dreaming] 2026-01-02 05:07')
   })
 })
 
@@ -89,6 +98,18 @@ describe('DreamEngine', () => {
     expect(result.ran).toBe(true)
     expect(host.prompts.length).toBe(1)
     expect(result.events).toBe(1)
+  })
+
+  it('says the log could not be read instead of blaming a quiet week', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dream-'))
+    const host = hostAt(dir, {
+      events: async (): Promise<RawEvent[]> => [],
+      logProblem: () => '读不到会话日志：这个部署没有 sessionQuery 服务',
+    })
+    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    // A quiet week and a broken pipeline are different sentences; reporting both
+    // as 「没有可读的东西」 hides the one that never fixes itself.
+    expect(result.reason).toContain('sessionQuery')
   })
 
   it('refuses to dream over an empty window even when forced', async () => {

@@ -33,7 +33,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -178,31 +178,45 @@ if (!has('no-build')) {
  *
  * Written here rather than left to documentation because a fresh clone has no
  * hmr row at all, and the symptom is not an error — it is "my change did
- * nothing". An existing row is never rewritten: whoever tuned it owns it.
+ * nothing". This row is generated, so it is rewritten on every run: a row frozen
+ * at a first boot stops watching the package added the next day.
  *
  * @param profileDir - the profile directory this run uses.
  */
 function ensureHmr(profileDir) {
   const patchPath = join(profileDir, 'cordis.patch.yml')
-  const packagesDir = join(here, '..', 'packages').replace(/\\/g, '/')
+  const repoPackages = join(here, '..', 'packages')
+  const packagesDir = repoPackages.replace(/\\/g, '/')
+  // Only the compiled directories, never the whole tree. chokidar puts a kernel
+  // watch on everything it is handed, and `packages/` is twenty packages of
+  // `src/`, `tests/` and `node_modules`: watching the parent added nine seconds
+  // to startup on this checkout, watching the build output adds under two.
+  const roots = readdirSync(repoPackages, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(join(repoPackages, entry.name, 'lib')))
+    .map((entry) => `      - '${packagesDir}/${entry.name}/lib'`)
+  if (roots.length === 0) return
   const want = [
     '# Native HMR over this repository build output (written by scripts/dev-run.mjs).',
     '- id: hmr',
     '  config:',
-    `    root: ['${packagesDir}']`,
+    '    root:',
+    ...roots,
     // No '**/.*' here: see the function comment.
     "    ignored: ['**/node_modules', 'cache', 'data']",
-    '',
-  ].join('\n')
+  ].join('\n') + '\n'
   const current = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
-  if (/-\s*id:\s*hmr\b/u.test(current)) {
-    if (!/ignored:/u.test(current)) {
-      console.log('warn     the profile has an hmr row without `ignored`; hot reload may silently do nothing')
-    }
+  const row = /^- id: hmr\n(?:[ \t].*\n)*/mu.exec(current)
+  if (row === null) {
+    appendFileSync(patchPath, (current.endsWith('\n') || current === '' ? '' : '\n') + want)
+    console.log('hmr      watching ' + roots.length + ' build directories')
     return
   }
-  appendFileSync(patchPath, (current.endsWith('\n') || current === '' ? '' : '\n') + want)
-  console.log('hmr      root + ignored written to ' + patchPath)
+  // Rewritten on every run, unlike the other rows: this one is generated from
+  // the packages that exist right now, and a row frozen at a checkout's first
+  // boot stops watching the package added the next day.
+  if (row[0].trimEnd() === want.trimEnd()) return
+  writeFileSync(patchPath, current.slice(0, row.index) + want + current.slice(row.index + row[0].length), 'utf8')
+  console.log('hmr      watching ' + roots.length + ' build directories')
 }
 ensureHmr(join(home, 'profiles', profile))
 

@@ -787,6 +787,18 @@ export class Orchestrator {
     return this.options.config.owners
   }
 
+  /**
+   * The permission preset this deployment gives its agents.
+   *
+   * Published for the same reason as {@link owners}: dreaming opens a session of
+   * its own and has to run it under the same rules. A second copy of the answer
+   * in that package's config would be a second truth about what an agent may
+   * touch, and the copy nobody edited would be the one a dream ran under.
+   */
+  get permissionPreset(): string {
+    return this.options.config.permissionPreset
+  }
+
   situationalContext(): string {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return ''

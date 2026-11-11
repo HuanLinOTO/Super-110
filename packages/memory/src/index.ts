@@ -25,7 +25,7 @@ import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import Schema from '@deepseek-ai/schemastery'
-import { resolveStateDir, type Super110 } from '@super110/core'
+import { threadKey, type Super110 } from '@super110/core'
 import { MemoryStore } from './store.ts'
 import { recallTool } from './tool.ts'
 
@@ -80,7 +80,7 @@ export function memoryContextOrder(prompt: { getContextOrder(name: 'TEAM_IDENTIT
 
 export function apply(ctx: Context, config: Config): void {
   const core: Super110 = ctx.super110
-  const store = new MemoryStore({ root: resolveRoot(config.root) })
+  const store = new MemoryStore({ root: resolveRoot(config.root, core.stateDir) })
 
   // One value, two readers: a dreaming pass appends to the same inbox the live
   // session does, and neither needs its own copy of the layout rules.
@@ -96,7 +96,13 @@ export function apply(ctx: Context, config: Config): void {
       agentCtx.systemPrompt.context({
         name: MEMORY_CONTEXT,
         order: memoryContextOrder(agentCtx.systemPrompt),
-        text: () => store.index(),
+        // Index plus this conversation's hint in one block: both are re-read at
+        // every assembly, and a hint with no matching topics contributes nothing.
+        text: () => {
+          const thread = core.currentThread
+          const hint = thread === undefined ? '' : store.hint(threadKey(thread))
+          return [store.index(), hint].filter((part) => part !== '').join('\n')
+        },
       }),
     )
   })
@@ -105,15 +111,16 @@ export function apply(ctx: Context, config: Config): void {
 /**
  * Where the tree lives.
  *
- * An explicit `root` wins. Empty means "under the core state directory", and the
- * core's own rule (`resolveStateDir`) is reused rather than copied: a deployment
- * that moved `stateDir` must not end up with two ideas of where its memory is.
+ * An explicit root wins; empty means underneath the core state directory. The
+ * directory is asked of the service rather than re-derived from DSH_HOME — two
+ * answers to that question is how a deployment ends up with a memory tree
+ * nobody reads.
  *
- * That rule reads `DSH_HOME` because the service does not expose the resolved
- * directory (§7 lists the missing seams; this is one of them), so a deployment
- * that sets a non-empty core `stateDir` must set `root` here as well.
+ * @param configured - the configured root, possibly empty.
+ * @param stateDir - the core's resolved state directory.
+ * @returns an absolute path.
  */
-function resolveRoot(configured: string): string {
+function resolveRoot(configured: string, stateDir: string): string {
   const trimmed = configured.trim()
-  return trimmed === '' ? join(resolveStateDir(''), 'memory') : resolve(trimmed)
+  return trimmed === '' ? join(stateDir, 'memory') : resolve(trimmed)
 }

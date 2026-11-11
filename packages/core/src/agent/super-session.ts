@@ -46,11 +46,31 @@ export const SUPER_SESSION_ID = 'super110-super'
  */
 const SESSION_ID_FILE = 'session-id'
 
+/**
+ * How long a busy write lease is waited out, and how many times.
+ *
+ * Six 250 ms steps cover the shutdown of a previous process without turning a
+ * genuinely held session into a half-minute startup hang.
+ */
+const LEASE_ATTEMPTS = 6
+const LEASE_RETRY_MS = 250
+
 
 
 /** One line for an error, whatever shape it arrived in. */
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Whether the failure is somebody else holding the session's write lease.
+ *
+ * Matched by name rather than by class: the error is thrown by the session
+ * persistence backend, which a deployment may swap, and importing its class
+ * would tie this package to one backend's identity.
+ */
+function isLeaseConflict(error: unknown): boolean {
+  return error instanceof Error && error.name === 'SessionAlreadyOwnedError'
 }
 
 /** Read the current id, seeding the file on a first boot. */
@@ -296,13 +316,38 @@ export class SuperSession {
       for (const hook of this.agentHooks) hook(agentCtx)
     }
 
-    let handle: AgentHandle
-    try {
-      // A resumed session keeps its history; only the first boot creates one.
-      handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
-    } catch (resumeError) {
-      // Falling back to create is only right when the session is genuinely
-      // absent. Swallowing the resume error turned every other failure into
+    // A resumed session keeps its history; only the first boot creates one.
+    const resume = (): Promise<AgentHandle> => ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    let handle: AgentHandle | undefined
+    let resumeError: unknown
+    for (let attempt = 0; handle === undefined; attempt += 1) {
+      try {
+        handle = await resume()
+      } catch (error) {
+        resumeError = error
+        // The write lease is a kernel lock on the session directory, and its
+        // holder releases it by closing the session — so a busy lease is a
+        // window, not a verdict. At startup the holder is often the previous
+        // process of this very bot, still shutting down. Giving up here left the
+        // resident session unopened for the rest of the process's life: the bot
+        // stayed connected and mute, and one warn line at startup was the whole
+        // record of it.
+        if (!isLeaseConflict(error) || attempt >= LEASE_ATTEMPTS) break
+        await new Promise((resolve) => setTimeout(resolve, LEASE_RETRY_MS))
+      }
+    }
+    if (handle === undefined) {
+      // Creating is only right when the log is genuinely absent. A busy lease is
+      // not absence: create would hit 'already exists' and bury the holder — the
+      // one fact that says who has to stop — under a compound error.
+      if (isLeaseConflict(resumeError)) {
+        throw new Error(
+          'session "' + sessionId + '" is still held by another writer after ' + LEASE_ATTEMPTS +
+            ' retries; another Super-110 process is probably running against ' + stateDir,
+          { cause: resumeError },
+        )
+      }
+      // Swallowing the resume error turned every other failure into
       // 'SessionAlreadyExistsError' — the session was there, the setup threw,
       // and the log blamed the id instead of the cause.
       const preset = (this.options.agentPreset ?? '').trim()

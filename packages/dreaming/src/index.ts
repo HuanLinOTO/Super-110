@@ -240,15 +240,15 @@ function countInbox(dir: string): number {
 /**
  * How the rail lists this package's fields.
  *
- * Three blocks rather than one column: when a dream runs, how much it may read,
- * and which model answers — three separate reasons a person opens the page.
+ * Two blocks: when a dream runs, and what one is allowed to spend. The model
+ * answers the second question too — it is the same "what does a night cost"
+ * decision, and a block holding one field under a heading that repeats the
+ * field's own name is a heading that explains nothing.
  */
-const CONFIG_GROUPS: SettingsGroupClaim[] = [
+export const CONFIG_GROUPS: SettingsGroupClaim[] = [
   { row: 'super110-dreaming', title: '节奏', fields: ['idleDays', 'lookbackDays'] },
-  { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens'] },
-  { row: 'super110-dreaming', title: '模型', fields: ['model'] },
+  { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens', 'model'] },
 ]
-
 
 export function apply(ctx: Context, config: Config): void {
   // The rail entry is claimed unconditionally and before anything that can
@@ -299,7 +299,6 @@ function mount(ctx: Context, config: Config): void {
     console.warn('[dreaming] no super110 service; dreaming stays offline')
     return
   }
-
 
   const agents = (ctx as unknown as {
     agents: {
@@ -393,10 +392,14 @@ function mount(ctx: Context, config: Config): void {
   })
 }
 
+// A description is the field's *name* in the settings rail and the comment is
+// the line under it. A name that is itself a sentence sets the label as wide as
+// the sentence and leaves the line below it empty, which is the one thing the
+// two-field split exists to avoid — see @super110/core's Config.
 export const Config: Schema<Config> = Schema.object({
-  idleDays: Schema.number().default(3).description('距上次成功做梦多少天算该做了。'),
-  lookbackDays: Schema.number().default(3).description('第一次做梦往前看几天。'),
-  maxEvents: Schema.number().default(400).description('一次做梦最多读多少条事件，超出取最近的。'),
-  maxTokens: Schema.number().default(12000).description('做梦会话的输出上限。'),
-  model: Schema.string().default('').description('做梦用的模型，写成 provider/model。留空用部署默认。'),
+  idleDays: Schema.natural().min(1).description('间隔').comment('距上次成功做梦多少天算该做了').default(3),
+  lookbackDays: Schema.natural().min(1).description('首次回溯').comment('还没做过梦时往前看几天').default(3),
+  maxEvents: Schema.natural().min(1).description('读取上限').comment('一次做梦最多读几条事件，超出取最近的').default(400),
+  maxTokens: Schema.natural().min(1).description('输出上限').comment('做梦会话一次能写多少 token').default(12_000),
+  model: Schema.string().description('模型').comment('写成 provider/model，留空用部署默认').default(''),
 })

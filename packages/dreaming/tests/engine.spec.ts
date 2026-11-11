@@ -11,9 +11,9 @@ const NOW = Date.UTC(2026, 10, 11, 12, 0, 0)
 function hostAt(stateDir: string, over: Partial<DreamHost> = {}): DreamHost & { prompts: string[] } {
   const prompts: string[] = []
   const host = {
-    stateDir,
-    sessionId: 'super110-super',
-    owners: ['onebot:10001'],
+    stateDirOf: () => stateDir,
+    sessionIdOf: () => 'super110-super',
+    ownersOf: () => ['onebot:10001'],
     events: async (): Promise<RawEvent[]> => [
       { seq: 1, at: NOW - 1000, type: 'user', text: 'sender="小明(10001)" 太长了' },
     ],

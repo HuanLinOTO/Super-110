@@ -782,6 +782,11 @@ export class Orchestrator {
     return this.lastThread
   }
 
+  /** Owner ids, exactly as configured. */
+  get owners(): readonly string[] {
+    return this.options.config.owners
+  }
+
   situationalContext(): string {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return ''
@@ -1149,6 +1154,17 @@ export class Super110 extends Service {
    */
   get stateDir(): string {
     return this.options.stateDir
+  }
+
+  /**
+   * Owner ids, exactly as configured.
+   *
+   * Published for the same reason as {@link stateDir}: a package that has to
+   * agree with the core about who an owner is must read the same list, not a
+   * copy that a profile edit will leave behind.
+   */
+  get owners(): readonly string[] {
+    return this.core.owners
   }
 
   get session(): SuperSession {

@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
+import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
 import { renderDreamPrompt } from './prompt.ts'
 
@@ -229,9 +230,25 @@ function countInbox(dir: string): number {
  * @param ctx - plugin context.
  * @param config - resolved configuration.
  */
+/**
+ * How the rail lists this package's fields.
+ *
+ * Three blocks rather than one column: when a dream runs, how much it may read,
+ * and which model answers — three separate reasons a person opens the page.
+ */
+const CONFIG_GROUPS: SettingsGroupClaim[] = [
+  { row: 'super110-dreaming', title: '节奏', fields: ['idleDays', 'lookbackDays'] },
+  { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens'] },
+  { row: 'super110-dreaming', title: '模型', fields: ['model'] },
+]
+
 export function apply(ctx: Context, config: Config): void {
+
   const attach = (ctx as unknown as { super110?: { useSuperAgent?: (hook: (agentCtx: Context) => void) => () => void } })
     .super110?.useSuperAgent
+  // No early return: this apply still owns the settings section it just claimed,
+  // and a bare `return` here ends the plugin scope before the panel has had a
+  // chance to hand back a registry to register into.
   if (attach === undefined) return
 
   const super110 = (ctx as unknown as {
@@ -333,6 +350,16 @@ export function apply(ctx: Context, config: Config): void {
         },
       }),
     )
+  })
+
+  // Claimed last, after everything that can fail: this apply still owns the
+  // rail entry, and a scope that ends early takes the registration with it.
+  claimSettingsSection(ctx, {
+    id: 'dreaming',
+    title: '做梦',
+    order: 14,
+    entries: ['super110-dreaming'],
+    groups: CONFIG_GROUPS,
   })
 }
 

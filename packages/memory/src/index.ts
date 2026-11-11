@@ -25,7 +25,7 @@ import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import Schema from '@deepseek-ai/schemastery'
-import { threadKey, type Super110 } from '@super110/core'
+import { claimSettingsSection, threadKey, type SettingsGroupClaim, type Super110 } from '@super110/core'
 import { MemoryStore } from './store.ts'
 import { recallTool } from './tool.ts'
 
@@ -78,7 +78,25 @@ export function memoryContextOrder(prompt: { getContextOrder(name: 'TEAM_IDENTIT
   return prompt.getContextOrder('TEAM_IDENTITY') + 1
 }
 
+/**
+ * How the rail lists this package's fields.
+ *
+ * `root` is the only knob, and it is the one a deployment is most likely to
+ * change, so it gets the whole block rather than a trailing catch-all.
+ */
+const CONFIG_GROUPS: SettingsGroupClaim[] = [{ row: 'super110-memory', title: '存储', fields: ['root'] }]
+
 export function apply(ctx: Context, config: Config): void {
+  // One section per package, next to 核心: memory is a capability of the
+  // deployment, not a platform adapter and not a view.
+  claimSettingsSection(ctx, {
+    id: 'memory',
+    title: '记忆',
+    order: 12,
+    entries: ['super110-memory'],
+    groups: CONFIG_GROUPS,
+  })
+
   const core: Super110 = ctx.super110
   const store = new MemoryStore({ root: resolveRoot(config.root, core.stateDir) })
 

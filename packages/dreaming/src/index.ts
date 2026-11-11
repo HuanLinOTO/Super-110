@@ -377,7 +377,7 @@ function mount(ctx: Context, config: Config): void {
       defineTool({
         name: 'super110_dream',
         description:
-          '做一次梦：把这段时间的会话和票据过一遍，提炼成下次能照着做的候选规则，写在 memory/dreams/<日期>/candidates.md 里。只产出候选，不改任何现有记忆。主人说「该想想了」「整理一下记忆」时用它。',
+          '做一次梦：把这段时间的会话和票据过一遍，提炼成下次能照着做的候选规则，写在 memory/dreams/<日期>/candidates.md 里。只产出候选，不改任何现有记忆。主人说「该想想了」「整理一下记忆」时用它。返回里 wrote 是这次到底有没有写出候选：false 且 events 大于 0 说明梦跑了但没有可固化的东西，不是失败。',
         parameters: {
           force: { type: 'boolean', description: '可选。true 表示跳过信号检查直接做一次。' },
         },
@@ -390,6 +390,10 @@ function mount(ctx: Context, config: Config): void {
           return {
             ran: result.ran,
             reason: result.reason ?? '',
+            // A run that read 198 events and wrote nothing and a night with
+            // nothing to remember used to arrive as the same empty string, and
+            // the only way to tell them apart was to go and stat the file.
+            wrote: result.candidates.trim() !== '',
             candidates: result.candidates,
             outputPath: result.outputPath ?? '',
             events: result.events ?? 0,

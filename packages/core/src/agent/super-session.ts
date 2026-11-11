@@ -144,6 +144,18 @@ export class SuperSession {
   private opening: Promise<AgentHandle> | undefined
   private disposal: Promise<void> | undefined
 
+  /**
+   * Plugins that contribute to the resident agent's own scope.
+   *
+   * A plugin's `apply` runs before the first message arrives, so the agent
+   * usually does not exist yet. Hooks therefore wait for {@link open}, which
+   * re-runs them after a reset — the scope is per-agent, and a retired session
+   * takes its prompt registry with it.
+   */
+  private readonly agentHooks: ((agentCtx: Context) => void)[] = []
+  /** The live agent scope, once {@link open} has run. */
+  private agentCtx: Context | undefined
+
   private readonly idFile: string
   private currentId: SessionId
 
@@ -187,6 +199,36 @@ export class SuperSession {
   }
 
   /**
+   * Run a contribution against the resident agent's scope: prompt sections,
+   * runtime contexts, tools.
+   *
+   * This is the only seam a feature package needs. Everything a feature adds
+   * to the bot's own conversation — a memory index in the prompt, a recall
+   * tool — has to land on *this* agent's registry rather than the global one,
+   * because the global layer is inherited by every worker as well.
+   *
+   * A hook registered while the agent is already live runs immediately. An
+   * operator who adds a package to a running process should see the effect
+   * without a restart; a hook registered earlier waits for the next open.
+   *
+   * @param hook - receives the agent's scoped context.
+   * @returns a disposer that withdraws a *pending* hook. Contributions already
+   *   installed belong to the agent and are not retracted.
+   */
+  useAgent(hook: (agentCtx: Context) => void): () => void {
+    const live = this.agentCtx
+    if (live !== undefined) {
+      hook(live)
+      return () => undefined
+    }
+    this.agentHooks.push(hook)
+    return () => {
+      const at = this.agentHooks.indexOf(hook)
+      if (at >= 0) this.agentHooks.splice(at, 1)
+    }
+  }
+
+  /**
    * Open the resident session, or return the one already open.
    *
    * Concurrent callers share one attempt: two inbound messages racing at
@@ -210,6 +252,9 @@ export class SuperSession {
     if (this.disposal) return this.disposal
     const handle = this.handle
     this.handle = undefined
+    // The scope dies with the agent; the next open installs a fresh one and
+    // re-runs every pending hook.
+    this.agentCtx = undefined
     this.disposal = (async () => {
       if (handle) await handle.dispose()
     })().finally(() => {
@@ -263,8 +308,12 @@ export class SuperSession {
       ...(route === undefined ? {} : route),
     }
     const setup = (agentCtx: Context): void => {
+      this.agentCtx = agentCtx
       this.installPrompt(agentCtx)
       this.options.installTools?.(agentCtx)
+      // Last, so a feature package sees the kernel's own sections and tools
+      // already in place.
+      for (const hook of this.agentHooks) hook(agentCtx)
     }
 
     let handle: AgentHandle

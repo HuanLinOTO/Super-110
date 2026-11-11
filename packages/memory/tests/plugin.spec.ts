@@ -51,7 +51,15 @@ function harness(): Harness {
       return () => undefined
     },
   }
-  const ctx = { super110: core } as unknown as Context
+  // The settings slot is reached through `ctx.inject`; this harness has no
+  // panel, so the callback runs with a scope whose `get` finds nothing and the
+  // section registry simply never registers. That is the documented outcome for
+  // a headless deployment, not a failure.
+  const ctx = {
+    super110: core,
+    inject: (_names: string[], callback: (scope: unknown) => void) => callback(ctx),
+    get: () => undefined,
+  } as unknown as Context
   const config = Config({}) as unknown as { root: string }
   // An explicit root keeps the test off the deployment's DSH_HOME.
   apply(ctx, { root: join(dir, 'memory') })

@@ -79,16 +79,26 @@ export interface TicketSource {
  * @returns the role. Unknown senders are `member`, never `owner`.
  */
 export function classifyRole(text: string, owners: readonly string[]): EvidenceRole {
-  const matched = /sender="[^"]*?\(([^()]*)\)"/.exec(text)
-  if (matched === null) return 'unknown'
-  const senderId = matched[1].trim()
-  if (senderId === '') return 'unknown'
+  const senderId = senderOf(text)
+  if (senderId === undefined) return 'unknown'
   for (const entry of owners) {
     const cut = entry.indexOf(':')
     const bare = cut < 0 ? entry : entry.slice(cut + 1)
     if (bare.trim() === senderId) return 'owner'
   }
   return 'member'
+}
+
+/**
+ * The uid the transcript prints beside a display name, or undefined.
+ *
+ * @param text - rendered message text.
+ * @returns the bare uid.
+ */
+function senderOf(text: string): string | undefined {
+  const matched = /sender="[^"]*?\(([^()]*)\)"/.exec(text)
+  const captured = matched?.[1]?.trim()
+  return captured === undefined || captured === '' ? undefined : captured
 }
 
 /** Bound one line of evidence, so a single long message cannot become the window. */
@@ -127,7 +137,7 @@ export async function collectWindow(options: CollectOptions): Promise<DreamWindo
     for (const raw of await sessions.eventsOf(sessionId)) {
       if (raw.at < since || raw.at > until) continue
       const role = classifyRole(raw.text, owners)
-      const senderMatch = /sender="[^"]*?\(([^()]*)\)"/.exec(raw.text)
+      const senderId = senderOf(raw.text)
       collected.push({
         id: sessionId + '#' + raw.seq,
         at: raw.at,
@@ -135,7 +145,7 @@ export async function collectWindow(options: CollectOptions): Promise<DreamWindo
         text: clip(raw.text),
         session: sessionId,
         role,
-        ...(senderMatch === null ? {} : { senderId: senderMatch[1].trim() }),
+        ...(senderId === undefined ? {} : { senderId }),
       })
     }
   }

@@ -157,8 +157,12 @@ export class DreamEngine {
   async run(force = false): Promise<DreamResult> {
     const now = this.now()
     const paths = dreamPaths(this.host.stateDir, localDate(now))
-    const since = this.lastSuccess(paths) ?? now - this.config.lookbackDays * 86_400_000
-    const daysSince = (now - since) / 86_400_000
+    const last = this.lastSuccess(paths)
+    const since = last ?? now - this.config.lookbackDays * 86_400_000
+    // A bot that has never dreamed is not 'due', it is overdue. Collapsing the
+    // two would make the first run depend on lookbackDays happening to exceed
+    // idleDays, which is a coincidence rather than a rule.
+    const daysSince = last === undefined ? Number.POSITIVE_INFINITY : (now - last) / 86_400_000
 
     const inboxLines = countInbox(join(paths.root, 'inbox'))
     const failed = this.host.tickets(since).filter((t) => t.reports.some((r) => r.kind === 'failed')).length

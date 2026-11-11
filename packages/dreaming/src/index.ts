@@ -107,9 +107,16 @@ export interface DreamResult {
 
 /** Everything the engine needs from the host, injected so tests need no agent. */
 export interface DreamHost {
-  readonly stateDir: string
-  readonly sessionId: string
-  readonly owners: readonly string[]
+  /**
+   * These three are functions, not values.
+   *
+   * A plugin's `apply` runs while the core service is still being constructed,
+   * so anything that reaches through it has to be read at use time rather than
+   * captured at mount time.
+   */
+  readonly stateDirOf: () => string
+  readonly sessionIdOf: () => string
+  readonly ownersOf: () => readonly string[]
   events(sessionId: string, since: number, until: number): Promise<readonly RawEvent[]>
   tickets(since: number): readonly TicketFact[]
   runAgent(input: { prompt: string; maxTokens: number; model: string }): Promise<void>
@@ -157,7 +164,7 @@ export class DreamEngine {
    */
   async run(force = false): Promise<DreamResult> {
     const now = this.now()
-    const paths = dreamPaths(this.host.stateDir, localDate(now))
+    const paths = dreamPaths(this.host.stateDirOf(), localDate(now))
     const last = this.lastSuccess(paths)
     const since = last ?? now - this.config.lookbackDays * 86_400_000
     // A bot that has never dreamed is not 'due', it is overdue. Collapsing the
@@ -179,11 +186,11 @@ export class DreamEngine {
       since,
       until: now,
       sessions: {
-        sessionsSince: async () => [this.host.sessionId],
+        sessionsSince: async () => [this.host.sessionIdOf()],
         eventsOf: async (id) => this.host.events(id, since, now),
       },
       tickets: { endedBetween: () => this.host.tickets(since) },
-      owners: this.host.owners,
+      owners: this.host.ownersOf(),
       maxEvents: this.config.maxEvents,
     })
 
@@ -197,7 +204,7 @@ export class DreamEngine {
       topicsDir: paths.topics,
       tombstonesPath: paths.tombstones,
       date: localDate(now),
-      owners: this.host.owners,
+      owners: this.host.ownersOf(),
     })
 
     await this.host.runAgent({ prompt, maxTokens: this.config.maxTokens, model: this.config.model })
@@ -242,27 +249,57 @@ const CONFIG_GROUPS: SettingsGroupClaim[] = [
   { row: 'super110-dreaming', title: '模型', fields: ['model'] },
 ]
 
+
 export function apply(ctx: Context, config: Config): void {
+  // The rail entry is claimed unconditionally and before anything that can
+  // fail: a package whose tools cannot mount still has settings a person can
+  // edit, and a section claimed after an early return never appears.
+  claimSettingsSection(ctx, {
+    id: 'dreaming',
+    title: '做梦',
+    order: 14,
+    entries: ['super110-dreaming'],
+    groups: CONFIG_GROUPS,
+  })
 
-  const attach = (ctx as unknown as { super110?: { useSuperAgent?: (hook: (agentCtx: Context) => void) => () => void } })
-    .super110?.useSuperAgent
-  // No early return: this apply still owns the settings section it just claimed,
-  // and a bare `return` here ends the plugin scope before the panel has had a
-  // chance to hand back a registry to register into.
-  if (attach === undefined) return
+  try {
+    mount(ctx, config)
+  } catch (error) {
+    // Dreaming is the side that may be unavailable (no seam, no session model);
+    // the deployment keeps working and the log says why.
+    console.warn('[dreaming] mount failed: ' + (error instanceof Error ? error.stack : String(error)))
+  }
+}
 
-  const super110 = (ctx as unknown as {
-    super110: {
-      stateDir: string
-      session: { sessionId: string }
-      config: { owners: readonly string[] }
-      listTicketReports(id: string): readonly { kind: string; text: string; at: number }[]
-      listTickets(): readonly {
-        id: string; goal: string; status: string; updatedAt: number
-        ended?: { at: number; reason: string }
-      }[]
-    }
-  }).super110
+/** How the core publishes what dreaming needs. Kept structural so the plugin
+ *  declares no dependency on core's internal types. */
+type Super110Like = {
+  readonly stateDir: string
+  readonly owners: readonly string[]
+  readonly session: { readonly sessionId: string }
+  useSuperAgent(hook: (agentCtx: Context) => void): () => void
+  listTicketReports(id: string): readonly { kind: string; text: string; at: number }[]
+  listTickets(): readonly {
+    id: string
+    goal: string
+    status: string
+    updatedAt: number
+    ended?: { at: number; reason: string }
+  }[]
+}
+
+/** Start the engine and put its one tool on the resident conversation. */
+function mount(ctx: Context, config: Config): void {
+  // Read through the services themselves rather than capturing a method: a
+  // detached `useSuperAgent` loses `this` and throws inside the core, which
+  // reads as "cannot read properties of undefined" in a package that looks
+  // perfectly fine.
+  const super110 = (ctx as unknown as { super110?: Super110Like }).super110
+  if (super110 === undefined) {
+    console.warn('[dreaming] no super110 service; dreaming stays offline')
+    return
+  }
+
 
   const agents = (ctx as unknown as {
     agents: {
@@ -273,20 +310,23 @@ export function apply(ctx: Context, config: Config): void {
       }>
     }
   }).agents
-  const sessionQuery = (ctx as unknown as {
-    sessionQuery?: {
-      filterEvents(
-        sessionId: string,
-        filters: readonly { kind: 'time'; from?: number; to?: number }[],
-      ): Promise<readonly { seq: number; time: number; type: string; text: string }[]>
-    }
-  }).sessionQuery
-
+  // Read through `get` rather than declaring `sessionQuery` as a dependency: a
+  // deployment without it can still mount this package, run a dream over
+  // tickets alone, and say why the session log contributed nothing. Declaring
+  // it would instead keep the whole plugin off the rails entry.
+  const sessionQuery = (ctx as unknown as { get?: (name: string) => unknown }).get?.('sessionQuery') as
+    | {
+        filterEvents(
+          sessionId: string,
+          filters: readonly { kind: 'time'; from?: number; to?: number }[],
+        ): Promise<readonly { seq: number; time: number; type: string; text: string }[]>
+      }
+    | undefined
   const engine = new DreamEngine(
     {
-      stateDir: super110.stateDir,
-      sessionId: super110.session.sessionId,
-      owners: super110.config.owners,
+      stateDirOf: () => super110.stateDir,
+      sessionIdOf: () => super110.session.sessionId,
+      ownersOf: () => super110.owners,
       events: async (sessionId, since, until) => {
         if (sessionQuery === undefined) return []
         const documents = await sessionQuery.filterEvents(sessionId, [{ kind: 'time', from: since, to: until }])
@@ -324,7 +364,7 @@ export function apply(ctx: Context, config: Config): void {
     config,
   )
 
-  attach((agentCtx: Context) => {
+  super110.useSuperAgent((agentCtx: Context) => {
     agentCtx.tools.register(
       defineTool({
         name: 'super110_dream',
@@ -350,16 +390,6 @@ export function apply(ctx: Context, config: Config): void {
         },
       }),
     )
-  })
-
-  // Claimed last, after everything that can fail: this apply still owns the
-  // rail entry, and a scope that ends early takes the registration with it.
-  claimSettingsSection(ctx, {
-    id: 'dreaming',
-    title: '做梦',
-    order: 14,
-    entries: ['super110-dreaming'],
-    groups: CONFIG_GROUPS,
   })
 }
 

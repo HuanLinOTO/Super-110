@@ -105,6 +105,24 @@ export interface DreamResult {
   readonly tickets?: number
 }
 
+/**
+ * What a dream would find right now.
+ *
+ * Read by the panel's debug view. The reasons are computed here rather than
+ * there because the thresholds are this package's config: a page inventing its
+ * own answer to "should it dream" would be a second truth over the same knob.
+ */
+export interface MemoryState {
+  /** Lines waiting in the inbox, across every day file. */
+  readonly inboxLines: number
+  /** Topic files on disk. */
+  readonly topics: number
+  /** Absent when no dream has ever written a candidate. */
+  readonly lastSuccessAt?: number
+  /** Why a dream is worth running; empty when nothing is due. */
+  readonly dueReasons: readonly string[]
+}
+
 /** Everything the engine needs from the host, injected so tests need no agent. */
 export interface DreamHost {
   /**
@@ -158,12 +176,41 @@ export class DreamEngine {
   }
 
   /**
-   * Run one dream.
-   * @param force - skip the signal check (a person asked for it).
-   * @returns what happened, including the candidate text for the caller to read.
+   * What a dream would find right now, without running one.
+   *
+   * Measured through the same {@link measure} a run uses, so a card that reads
+   * "12 条收件箱" and a run that ignores those twelve cannot disagree.
+   *
+   * @returns the signals plus what the tree currently holds.
    */
-  async run(force = false): Promise<DreamResult> {
-    const now = this.now()
+  inspect(): MemoryState {
+    const { paths, last, inboxLines, due } = this.measure(this.now())
+    return {
+      inboxLines,
+      topics: countTopics(paths.topics),
+      ...(last === undefined ? {} : { lastSuccessAt: last }),
+      dueReasons: due,
+    }
+  }
+
+  /**
+   * Everything a run decides on, read once.
+   *
+   * @param now - the instant the run is happening at.
+   * @returns today's paths, the window, the signals, and why a dream is due.
+   */
+  private measure(now: number): {
+    paths: DreamPaths
+    /** Where the window starts: the last success, or the lookback floor. */
+    since: number
+    /** When the last dream finished, or `undefined` on a first run. */
+    last: number | undefined
+    inboxLines: number
+    /** Tickets that ended in failure inside the window. */
+    failed: number
+    /** Why a dream is worth running; empty when nothing is. */
+    due: string[]
+  } {
     const paths = dreamPaths(this.host.stateDirOf(), localDate(now))
     const last = this.lastSuccess(paths)
     const since = last ?? now - this.config.lookbackDays * 86_400_000
@@ -171,15 +218,29 @@ export class DreamEngine {
     // two would make the first run depend on lookbackDays happening to exceed
     // idleDays, which is a coincidence rather than a rule.
     const daysSince = last === undefined ? Number.POSITIVE_INFINITY : (now - last) / 86_400_000
-
     const inboxLines = countInbox(join(paths.root, 'inbox'))
     const failed = this.host.tickets(since).filter((t) => t.reports.some((r) => r.kind === 'failed')).length
+    return {
+      paths,
+      since,
+      last,
+      inboxLines,
+      failed,
+      due: dueReasons({ inboxLines, failedTickets: failed, daysSince }, 1, this.config.idleDays),
+    }
+  }
 
-    if (!force) {
-      const reasons = dueReasons({ inboxLines, failedTickets: failed, daysSince }, 1, this.config.idleDays)
-      if (reasons.length === 0) {
-        return { ran: false, reason: '没有值得做梦的信号', candidates: '' }
-      }
+  /**
+   * Run one dream.
+   * @param force - skip the signal check (a person asked for it).
+   * @returns what happened, including the candidate text for the caller to read.
+   */
+  async run(force = false): Promise<DreamResult> {
+    const now = this.now()
+    const { paths, since, due } = this.measure(now)
+
+    if (!force && due.length === 0) {
+      return { ran: false, reason: '没有值得做梦的信号', candidates: '' }
     }
 
     const window = await collectWindow({
@@ -193,6 +254,15 @@ export class DreamEngine {
       owners: this.host.ownersOf(),
       maxEvents: this.config.maxEvents,
     })
+
+    // A window with nothing in it is not a weak dream, it is no dream. Asking
+    // the model to consolidate zero events gets a rule made up on the spot, and
+    // an invented rule is one the next session would follow — the one failure
+    // this whole split exists to prevent. `force` means "do not make me wait
+    // for a signal", never "make something up".
+    if (window.events.length === 0 && window.tickets.length === 0) {
+      return { ran: false, reason: '这段时间没有可读的东西', candidates: '' }
+    }
 
     mkdirSync(join(paths.input, '..'), { recursive: true })
     mkdirSync(paths.topics, { recursive: true })
@@ -230,6 +300,12 @@ function countInbox(dir: string): number {
   let total = 0
   for (const name of readdirSync(dir)) total += countLines(join(dir, name))
   return total
+}
+
+/** Topic files on disk: what "how much does it remember" counts. */
+function countTopics(dir: string): number {
+  if (!existsSync(dir)) return 0
+  return readdirSync(dir).filter((name) => name.endsWith('.md')).length
 }
 
 /**
@@ -371,6 +447,19 @@ function mount(ctx: Context, config: Config): void {
     },
     config,
   )
+
+  // The panel's whole handle on this package: what a dream would find, and how
+  // to start one. Published on the service the same way memory publishes its
+  // store — a page reads it without knowing this package's file layout, and a
+  // deployment without this plugin simply has no such property.
+  Object.defineProperty(super110, 'dreaming', {
+    value: {
+      inspect: () => engine.inspect(),
+      run: (force = false) => engine.run(force),
+    },
+    configurable: true,
+    enumerable: false,
+  })
 
   super110.useSuperAgent((agentCtx: Context) => {
     agentCtx.tools.register(

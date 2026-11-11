@@ -140,7 +140,7 @@ commit 格式：`dream <date>: +N topics, M 替换, K skill 草稿`。`report.md
 
 | 层 | 形态 | 频率 | 约 token |
 |---|---|---|---|
-| 1 索引注入 | `MEMORY.md` 全文，每行一个标题 + 链接，**不含正文** | 会话首次组装 + 每次 compaction 后 | 索引体积 |
+| 1 索引注入 | 主题名列表（**不含路径、不含正文**），硬截断 ≤20 行 / ≤600 字符 | 每个 model step（G3 未解决前的退化形态） | 数百 token |
 | 2 thread 提示 | `<memory hint>这个话题有 N 条记忆：<主题>…</memory>` | 每条入站消息 | 30 |
 | 3 按需检索 | `super110_recall(query, thread?) → top-3`；**命中 1 条时直接带正文** | 模型调用 | 150~500 |
 
@@ -164,15 +164,15 @@ commit 格式：`dream <date>: +N topics, M 替换, K skill 草稿`。`report.md
 
 **两个包**：`@super110/memory`（存储／注入／召回／inbox，不可禁用）与 `@super110/dreaming`（批处理，可禁用——禁用后只失去自动产生记忆，召回照常）。拆分依据：生命周期不同、写权限不同、依赖单向、失败隔离、可测性不同。
 
-已具备：`stateDir`、`ctx.sessionQuery`、`listTickets()`、`systemPrompt.context()`、`tools.register()`、`schedule_create`（`new` 会话 + `daily`）、`threadKey`。
+已具备：`stateDir`、`ctx.sessionQuery`、`listTickets()`、`listTicketReports()`、`systemPrompt.context()`、`tools.register()`、`schedule_create`（`new` 会话 + `daily`）、`threadKey`、**`useSuperAgent(hook)`**。
 
 必须补的缺口：
 
 | # | 缺口 | 影响 | 修法 |
 |---|---|---|---|
 | G1 | 插件挂载到常驻 agent 的入口缺失 | 注入与工具注册都挂不上，方案落不了地 | 加 `useSuperAgent(hook)` |
-| G2 | 对外 `TicketView` 只有 `latestReport` | 做梦无法判断失败是否反复出现 | 暴露 `reports[]`（仅供做梦读） |
-| G3 | 没有 compaction 之后的钩子 | `systemPrompt.context` 每 step 求值，做不出「仅压缩后注入一次」 | 需要 compaction 事件或推系统消息的能力 |
+| G2 | 对外 `TicketView` 只有 `latestReport` | 做梦无法判断失败是否反复出现 | 已补：`listTicketReports(id)` 独立方法，不给 `TicketView` 加字段（那个投影是递给模型的） |
+| G3 | 没有 compaction 之后的钩子 | `systemPrompt.context` 每 step 求值，做不出「仅压缩后注入一次」 | 需要 compaction 事件或推系统消息的能力。**P0 退路**：`index()` 只输出主题名、不含路径与正文，硬截断 ≤20 行 / ≤600 字符，这样每 step 的代价是几百 token 而不是三千 |
 | G4 | 做梦会话不能指定模型 | 无法让做梦用更强模型 | `ScheduleSessionCreateSpec` 加 `model` |
 
 G4 值得单独说：记忆没有模型绑定（强模型写的记忆给别的模型执行同样有效），而记忆生成模型之间差 22 个百分点。后台进程不受交互延迟约束，**它应该是整条链路上用最强模型的一环**。
@@ -231,7 +231,7 @@ G4 值得单独说：记忆没有模型绑定（强模型写的记忆给别的�
 **未验证**：
 
 1. 生产模型 `GLM5.2N` 无任何记忆类公开评测；最近数据点是 GLM-5.3 在 FrontierMemory 1.0 上 68.9%（第 3）。能否支撑第 ③ 步的判断质量只能由 P0 实测。
-2. G3 不到位时，第一版退化为「会话首次组装注入一次索引」。
+2. G3 不到位时，注入退化为「每个 model step 一次主题名列表」——`systemPrompt.context` 没有「只算一次」的语义，靠截断把代价压到几百 token。
 3. 公开记忆榜不可比且受评分 prompt 主导（仅换评分 prompt 可使分数由 0.9013 降至 0.4803），**不以任何公开榜作为验收依据**。
 4. `inbox/` 的 N、`salience` 步长、归档的 90 天均为初始值。
 5. §4.5 的「非主人只进 watch.md」是最保守取值，可能导致某些群长期学不到东西。

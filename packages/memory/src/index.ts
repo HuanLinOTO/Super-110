@@ -1,0 +1,119 @@
+/**
+ * `@super110/memory` — what the bot remembers across sessions.
+ *
+ * The plan (`docs/memory-and-dreaming.md`) splits memory in two: this package
+ * owns *storage, injection and recall*, and `@super110/dreaming` owns producing
+ * memory offline. The split is a permission boundary, not a tidy-up: nothing in
+ * the live conversation writes a durable claim. The model may append to
+ * `inbox/` ({@link MemoryStore.appendInbox}) and read what already exists, and
+ * that is the whole write surface. A rule that runs a group is therefore always
+ * something a dreaming pass decided — with evidence attached — rather than
+ * something a model asserted while it was busy.
+ *
+ * Every contribution lands on the *resident* agent's scope through
+ * `ctx.super110.useSuperAgent` (§7 G1): the global tool layer is inherited by
+ * every worker, and a worker recalling rules from other groups would be exactly
+ * the cross-contamination §4.5–4.6 spends its effort preventing.
+ *
+ * The package is not disable-able (§7): turning dreaming off must lose only the
+ * automatic production of memory, never the recall of what already exists.
+ *
+ * @module @super110/memory
+ */
+
+import { join, resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+import Schema from '@deepseek-ai/schemastery'
+import { resolveStateDir, type Super110 } from '@super110/core'
+import { MemoryStore } from './store.ts'
+import { recallTool } from './tool.ts'
+
+export * from './frontmatter.ts'
+export * from './store.ts'
+export * from './tool.ts'
+
+export const name = 'super110-memory'
+
+/**
+ * The core is the only dependency: it owns the state directory the tree lives in
+ * and the resident session the contributions attach to. A profile without it
+ * keeps this plugin dormant rather than half-started.
+ */
+export const inject = ['super110']
+
+export interface Config {
+  /** Root of the memory tree. Empty resolves to `<stateDir>/memory`. */
+  root: string
+}
+
+export const Config: Schema<Config> = Schema.object({
+  root: Schema.string()
+    .description('记忆目录')
+    .comment('留空用 <stateDir>/memory')
+    .default(''),
+})
+
+declare module '@super110/core' {
+  interface Super110 {
+    /** The memory tree this package installed on the service. */
+    readonly memory: MemoryStore
+  }
+}
+
+/** Prompt context name; unique on the resident agent's scope. */
+export const MEMORY_CONTEXT = 'super110:memory'
+
+/**
+ * Where the index sits among the runtime contexts.
+ *
+ * Just after the router's own identity and task sections, before the harness
+ * description: who I am and what I am doing frames what I remember, and both
+ * frame the facts about the environment.
+ *
+ * @param prompt - the scope's prompt registry, which owns the order table.
+ * @returns the order to register with.
+ */
+export function memoryContextOrder(prompt: { getContextOrder(name: 'TEAM_IDENTITY'): number }): number {
+  return prompt.getContextOrder('TEAM_IDENTITY') + 1
+}
+
+export function apply(ctx: Context, config: Config): void {
+  const core: Super110 = ctx.super110
+  const store = new MemoryStore({ root: resolveRoot(config.root) })
+
+  // One value, two readers: a dreaming pass appends to the same inbox the live
+  // session does, and neither needs its own copy of the layout rules.
+  Object.defineProperty(core, 'memory', { value: store, configurable: true, enumerable: false })
+
+  core.useSuperAgent((agentCtx) => {
+    agentCtx.effect(() => agentCtx.tools.register(recallTool(store)))
+    // A *context*, not a section: it is re-evaluated at every assembly, which is
+    // how a topic written overnight shows up in the next reply without a
+    // restart. §7 G3 notes there is no compaction-only hook yet; the index is
+    // capped at 20 lines so per-step evaluation stays inside the prompt budget.
+    agentCtx.effect(() =>
+      agentCtx.systemPrompt.context({
+        name: MEMORY_CONTEXT,
+        order: memoryContextOrder(agentCtx.systemPrompt),
+        text: () => store.index(),
+      }),
+    )
+  })
+}
+
+/**
+ * Where the tree lives.
+ *
+ * An explicit `root` wins. Empty means "under the core state directory", and the
+ * core's own rule (`resolveStateDir`) is reused rather than copied: a deployment
+ * that moved `stateDir` must not end up with two ideas of where its memory is.
+ *
+ * That rule reads `DSH_HOME` because the service does not expose the resolved
+ * directory (§7 lists the missing seams; this is one of them), so a deployment
+ * that sets a non-empty core `stateDir` must set `root` here as well.
+ */
+function resolveRoot(configured: string): string {
+  const trimmed = configured.trim()
+  return trimmed === '' ? join(resolveStateDir(''), 'memory') : resolve(trimmed)
+}

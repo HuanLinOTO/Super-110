@@ -18,6 +18,7 @@ import type { ReactElement } from 'react'
 import {
   BASE,
   fetchChoices,
+  fetchDebug,
   fetchModels,
   fetchSettings,
   fetchSources,
@@ -25,7 +26,10 @@ import {
   postTicketAction,
   previewOutbound,
   resetSession,
+  runDream,
   type ChoiceTable,
+  type DebugView,
+  type DreamView,
   type ModelCatalog,
   type PreviewView,
   type SettingsSnapshot,
@@ -136,6 +140,32 @@ function BackIcon(): ReactElement {
   )
 }
 
+/** The way back out of a second-level view's sibling: a bug, for the internals. */
+function BugIcon(): ReactElement {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M5.7 5.6a2.3 2.3 0 0 1 4.6 0v3.3a2.3 2.3 0 0 1-4.6 0V5.6Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M5.7 6.6H3.4M12.6 6.6h-2.3M5.7 9.3H3.6M12.4 9.3h-2.1M6.6 3.9 5.5 2.4M9.4 3.9 10.5 2.4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/**
+ * A duration the way a person says it.
+ *
+ * @param ms - milliseconds.
+ * @returns "不到 1 分钟", "42 分钟", "7 小时", "3 天 4 小时".
+ */
+function spanText(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return '不到 1 分钟'
+  if (minutes < 60) return minutes + ' 分钟'
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return hours + ' 小时'
+  return Math.floor(hours / 24) + ' 天 ' + (hours % 24) + ' 小时'
+}
+
 /**
  * One ticket.
  *
@@ -240,7 +270,11 @@ function PolicyGroup({ label, ids }: { readonly label: string; readonly ids: rea
 export function PanelPage(): ReactElement {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
   const [error, setError] = useState<string | undefined>(undefined)
-  const [view, setView] = useState<'dashboard' | 'tickets' | 'settings'>('dashboard')
+  const [view, setView] = useState<'dashboard' | 'tickets' | 'settings' | 'debug'>('dashboard')
+  const [debug, setDebug] = useState<DebugView | undefined>(undefined)
+  const [dream, setDream] = useState<DreamView | undefined>(undefined)
+  const [dreamError, setDreamError] = useState<string | undefined>(undefined)
+  const [dreaming, setDreaming] = useState(false)
   const [settings, setSettings] = useState<SettingsSnapshot | undefined>(undefined)
   const [catalog, setCatalog] = useState<ModelCatalog | undefined>(undefined)
   const [choices, setChoices] = useState<ChoiceTable | undefined>(undefined)
@@ -308,6 +342,32 @@ export function PanelPage(): ReactElement {
     }
   }, [])
 
+  // Read on arrival, like health and for the same reason: these numbers answer
+  // "right now", and a cached one is a comfortable lie.
+  const refreshDebug = useCallback(async (): Promise<void> => {
+    try {
+      setDebug(await fetchDebug())
+      setError(undefined)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [])
+
+  // A dream is a whole model session, so the button stays disabled until it
+  // answers; the debug read that follows is what turns the fresh memory state
+  // into what the cards show.
+  const startDream = useCallback((): void => {
+    setDreamError(undefined)
+    setDreaming(true)
+    void runDream()
+      .then((result) => {
+        setDream(result)
+        return refreshDebug()
+      })
+      .catch((cause: unknown) => setDreamError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setDreaming(false))
+  }, [refreshDebug])
+
   // Restarting an adapter is a request, not a guess: the page asks the host and
   // then re-reads the health it just disturbed, so the dot moves on its own
   // instead of waiting for the next tick.
@@ -357,6 +417,11 @@ export function PanelPage(): ReactElement {
     void refreshSources()
   }, [view, catalog, choices, refreshModels, refreshChoices, refreshSources])
 
+  useEffect(() => {
+    if (view !== 'debug') return
+    void refreshDebug()
+  }, [view, refreshDebug])
+
   const openSettings = (id: string): void => {
     setSection(id)
     setView('settings')
@@ -387,6 +452,7 @@ export function PanelPage(): ReactElement {
   // being worked on, then the most recently finished. The list is already in
   // that order, so "first" is the whole rule.
   const featured = tickets[0]
+  const memory = debug?.memory
 
   return (
     <div className="s110">
@@ -400,7 +466,7 @@ export function PanelPage(): ReactElement {
                 <BackIcon />
               </button>
             )}
-          <span className="s110-title">{view === 'tickets' ? '票据' : '十一灵'}</span>
+          <span className="s110-title">{view === 'tickets' ? '票据' : view === 'debug' ? '调试' : '十一灵'}</span>
         </span>
         <span className="s110-spacer" />
         <div className="s110-stats">
@@ -429,6 +495,15 @@ export function PanelPage(): ReactElement {
               <TrashIcon />
             </button>
           )}
+        <button
+          className="s110-gear"
+          type="button"
+          aria-label="调试"
+          aria-pressed={view === 'debug'}
+          onClick={() => setView(view === 'debug' ? 'dashboard' : 'debug')}
+        >
+          <BugIcon />
+        </button>
         <button
           className="s110-gear"
           type="button"
@@ -464,6 +539,75 @@ export function PanelPage(): ReactElement {
           {tickets.length === 0
             ? <div className="s110-empty">没有票据</div>
             : tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} onAct={onAct} />)}
+        </div>
+      ) : view === 'debug' ? (
+        /* The internals, in the order they are read: what this process is, what
+           it remembers, and the one action worth pressing from here. */
+        <div className="s110-main" data-single="">
+          <div className="s110-col" data-narrow="">
+            <section className="s110-card">
+              <header><span>运行时</span></header>
+              <dl className="s110-kv" data-left="">
+                <dt>会话</dt>
+                <dd title={debug?.sessionId}>{debug?.sessionId ?? '—'}</dd>
+                <dt>状态目录</dt>
+                <dd title={debug?.stateDir}>{debug?.stateDir ?? '—'}</dd>
+                <dt>运行</dt>
+                <dd>{debug === undefined ? '—' : spanText(debug.uptimeMs)}</dd>
+              </dl>
+            </section>
+
+            <section className="s110-card">
+              <header><span>记忆</span></header>
+              <dl className="s110-kv" data-left="">
+                <dt>收件箱</dt>
+                <dd>{memory === undefined ? '—' : memory.inboxLines + ' 条'}</dd>
+                <dt>规则</dt>
+                <dd>{memory === undefined ? '—' : memory.topics + ' 条'}</dd>
+                <dt>上次做梦</dt>
+                <dd>
+                  {memory?.lastSuccessAt === undefined
+                    ? '从没'
+                    : spanText(Date.now() - memory.lastSuccessAt) + '前'}
+                </dd>
+              </dl>
+            </section>
+
+            <section className="s110-card">
+              <header>
+                <span>做梦</span>
+                <span className="s110-spacer" />
+                {memory === undefined
+                  ? null
+                  : (
+                    <button className="s110-link" type="button" disabled={dreaming} onClick={startDream}>
+                      {dreaming ? '做梦…' : '做梦'}
+                    </button>
+                  )}
+              </header>
+              {memory === undefined
+                ? <div className="s110-meta">这个部署没有做梦插件</div>
+                : (
+                  <div className="s110-meta">
+                    {memory.dueReasons.length === 0 ? '没有值得做梦的信号' : memory.dueReasons.join(' · ')}
+                  </div>
+                )}
+              {dreamError === undefined ? null : <div className="s110-error">{dreamError}</div>}
+              {dream === undefined
+                ? null
+                : dream.ran === false
+                  ? <div className="s110-meta">{dream.reason}</div>
+                  : (
+                    <>
+                      <div className="s110-meta">
+                        {dream.events} 条事件 · {dream.tickets} 张票据 · {dream.wrote ? '写出候选' : '没有可固化的东西'}
+                      </div>
+                      {dream.wrote ? <pre className="s110-pre">{dream.candidates}</pre> : null}
+                      <div className="s110-path" title={dream.outputPath}>{dream.outputPath}</div>
+                    </>
+                  )}
+            </section>
+          </div>
         </div>
       ) : (
         <div className="s110-main">

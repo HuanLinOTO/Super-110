@@ -10,11 +10,14 @@
  */
 
 import { Buffer } from 'node:buffer'
+import { uptime } from 'node:process'
 import type {
   AgentPresetService,
   ConfigEditorService,
+  DreamRunView,
   GroupPolicyView,
   LlmService,
+  MemoryStateView,
   PanelRequest,
   PanelResponse,
   PanelService,
@@ -106,6 +109,64 @@ export interface Panel {
 export interface EventFrame {
   readonly tickets: TicketSections
   readonly groups: GroupPolicyView
+}
+
+/** What the debug view draws: the resident conversation, its state, and the memory. */
+export interface DebugView {
+  /** Id of the conversation the bot is in; absent on a bare test double. */
+  readonly sessionId?: string
+  /** Absolute path of the state tree; absent on a bare test double. */
+  readonly stateDir?: string
+  /** Milliseconds this process has been up. */
+  readonly uptimeMs: number
+  /** Absent when no dreaming plugin is mounted. */
+  readonly memory?: MemoryStateView
+}
+
+/** One dream's outcome, flattened so every branch is visible on the page. */
+export interface DreamView {
+  readonly ran: boolean
+  readonly reason: string
+  /** False when a run read events and wrote nothing — not the same as failing. */
+  readonly wrote: boolean
+  readonly candidates: string
+  readonly outputPath: string
+  readonly events: number
+  readonly tickets: number
+}
+
+/**
+ * Assemble the debug view.
+ *
+ * @param service - the orchestration service.
+ * @returns what the page's three cards draw.
+ */
+export function debugView(service: PanelService): DebugView {
+  const memory = service.dreaming?.inspect()
+  return {
+    ...(service.session === undefined ? {} : { sessionId: service.session.sessionId }),
+    ...(service.stateDir === undefined ? {} : { stateDir: service.stateDir }),
+    uptimeMs: Math.round(uptime() * 1000),
+    ...(memory === undefined ? {} : { memory }),
+  }
+}
+
+/**
+ * Flatten one dream for the page.
+ *
+ * @param result - what the engine returned.
+ * @returns the same facts, with the empty branches made explicit.
+ */
+export function dreamView(result: DreamRunView): DreamView {
+  return {
+    ran: result.ran,
+    reason: result.reason ?? '',
+    wrote: result.candidates.trim() !== '',
+    candidates: result.candidates,
+    outputPath: result.outputPath ?? '',
+    events: result.events ?? 0,
+    tickets: result.tickets ?? 0,
+  }
 }
 
 /**
@@ -528,6 +589,43 @@ export function createPanel(options: PanelOptions): Panel {
           return
         }
         send(200, service.previewOutbound(input.value))
+        return
+      }
+
+      // What a person needs to see before believing a bug report: which
+      // conversation is resident, where its state lives, and what a dream would
+      // find. Read-only, and assembled in one place so the shape is testable.
+      if (rest === '/api/debug') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        send(200, debugView(service))
+        return
+      }
+
+      // One dream, now. Forced on purpose: the page already shows why a dream
+      // would be due, so a button that then refused for want of a signal would
+      // be answering a question the person read and overruled.
+      if (rest === '/api/dream') {
+        if (method !== 'POST') {
+          methodNotAllowed('POST')
+          return
+        }
+        if (!originAllowed(req)) {
+          fail(403, 'cross-origin write refused')
+          return
+        }
+        const dreaming = service.dreaming
+        if (dreaming === undefined) {
+          fail(503, 'this deployment has no dreaming plugin')
+          return
+        }
+        try {
+          send(200, dreamView(await dreaming.run(true)))
+        } catch (error) {
+          fail(500, error instanceof Error ? error.message : String(error))
+        }
         return
       }
 

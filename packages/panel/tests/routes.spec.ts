@@ -463,3 +463,124 @@ describe('POST /api/session/reset', () => {
     expect(service.resets).toBe(0)
   })
 })
+
+describe('GET /api/debug', () => {
+  it('reports the resident conversation, its state and what a dream would find', async () => {
+    const service = new FakeService()
+    service.stateDir = 'D:/state'
+    service.session = { sessionId: 'super110-super' }
+    service.dreaming = {
+      inspect: () => ({ inboxLines: 4, topics: 2, lastSuccessAt: 1_700_000_000_000, dueReasons: ['4 条收件箱'] }),
+      run: async () => ({ ran: false }),
+    }
+    const panel = panelOf(service)
+
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/debug' })
+    expect(response.status).toBe(200)
+    expect(json).toMatchObject({
+      sessionId: 'super110-super',
+      stateDir: 'D:/state',
+      memory: { inboxLines: 4, topics: 2, dueReasons: ['4 条收件箱'] },
+    })
+    // Uptime is this process's own; the shape is what a page can rely on.
+    expect(typeof (json as { uptimeMs?: unknown }).uptimeMs).toBe('number')
+  })
+
+  it('leaves the memory card out rather than failing when dreaming is not mounted', async () => {
+    const panel = panelOf(new FakeService())
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/debug' })
+    expect(response.status).toBe(200)
+    expect(json).not.toHaveProperty('memory')
+    expect(json).not.toHaveProperty('sessionId')
+  })
+})
+
+describe('POST /api/dream', () => {
+  it('runs one dream, forced, and reports what it wrote', async () => {
+    const service = new FakeService()
+    const forced: boolean[] = []
+    service.dreaming = {
+      inspect: () => ({ inboxLines: 0, topics: 0, dueReasons: [] }),
+      run: async (force?: boolean) => {
+        forced.push(force === true)
+        return {
+          ran: true,
+          candidates: '## 候选 1\n\n当 x 时，y。\n',
+          outputPath: 'D:/state/memory/dreams/2026-11-11/candidates.md',
+          events: 12,
+          tickets: 1,
+        }
+      },
+    }
+    const panel = panelOf(service)
+
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/dream',
+      method: 'POST',
+    })
+    expect(response.status).toBe(200)
+    // The button is the signal: the card already showed why a dream was due, so
+    // a run that then refused for want of a signal would ask again.
+    expect(forced).toEqual([true])
+    expect(json).toMatchObject({ ran: true, wrote: true, events: 12, tickets: 1 })
+    expect((json as { candidates?: string }).candidates).toContain('候选 1')
+  })
+
+  it('tells a run that wrote nothing apart from a failure', async () => {
+    const service = new FakeService()
+    service.dreaming = {
+      inspect: () => ({ inboxLines: 0, topics: 0, dueReasons: [] }),
+      run: async () => ({ ran: true, candidates: '   ', events: 198, tickets: 0 }),
+    }
+    const panel = panelOf(service)
+
+    const { json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/dream', method: 'POST' })
+    expect(json).toMatchObject({ ran: true, wrote: false, events: 198 })
+  })
+
+  it('answers 503 when this deployment has no dreaming plugin', async () => {
+    const panel = panelOf(new FakeService())
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/dream',
+      method: 'POST',
+    })
+    expect(response.status).toBe(503)
+  })
+
+  it('reports what the dream threw instead of an empty socket', async () => {
+    const service = new FakeService()
+    service.dreaming = {
+      inspect: () => ({ inboxLines: 0, topics: 0, dueReasons: [] }),
+      run: async () => {
+        throw new Error('没有模型路由')
+      },
+    }
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/dream',
+      method: 'POST',
+    })
+    expect(response.status).toBe(500)
+    expect(json).toEqual({ error: '没有模型路由' })
+  })
+
+  it('refuses a cross-origin write', async () => {
+    const service = new FakeService()
+    let ran = 0
+    service.dreaming = {
+      inspect: () => ({ inboxLines: 0, topics: 0, dueReasons: [] }),
+      run: async () => {
+        ran += 1
+        return { ran: true, candidates: '' }
+      },
+    }
+    const panel = panelOf(service)
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/dream',
+      method: 'POST',
+      headers: { origin: 'https://evil.example', host: '127.0.0.1:3080' },
+    })
+    expect(response.status).toBe(403)
+    expect(ran).toBe(0)
+  })
+})

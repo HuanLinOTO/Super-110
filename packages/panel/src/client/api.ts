@@ -130,6 +130,34 @@ export interface ResetView {
   readonly tickets: number
 }
 
+/** What the debug view reads. */
+export interface DebugView {
+  /** Absent when the server could not name its conversation. */
+  readonly sessionId?: string
+  readonly stateDir?: string
+  /** Milliseconds the bot process has been up. */
+  readonly uptimeMs: number
+  /** Absent when no dreaming plugin is mounted in this deployment. */
+  readonly memory?: {
+    readonly inboxLines: number
+    readonly topics: number
+    readonly lastSuccessAt?: number
+    readonly dueReasons: readonly string[]
+  }
+}
+
+/** One dream's outcome, flattened by the server. */
+export interface DreamView {
+  readonly ran: boolean
+  readonly reason: string
+  /** False when a run read events and wrote nothing; not the same as failing. */
+  readonly wrote: boolean
+  readonly candidates: string
+  readonly outputPath: string
+  readonly events: number
+  readonly tickets: number
+}
+
 /** Outcome of a settings write, flattened so every branch is easy to show. */
 export interface SaveResult {
   readonly ok: boolean
@@ -161,6 +189,28 @@ export async function fetchSettings(): Promise<SettingsSnapshot> {
  */
 export async function resetSession(): Promise<ResetView> {
   return readJson<ResetView>(await fetch(BASE + '/api/session/reset', { method: 'POST' }), '删除对话')
+}
+
+/**
+ * Read the bot's internals for the debug view.
+ *
+ * @returns the resident conversation, the state directory and the memory run.
+ */
+export async function fetchDebug(): Promise<DebugView> {
+  return readJson<DebugView>(await fetch(BASE + '/api/debug'), '读取调试信息')
+}
+
+/**
+ * Run one dream and wait for it.
+ *
+ * No timeout: a dream is a whole model session, and a page that gave up halfway
+ * would report a failure that is still running. The read that follows is what
+ * keeps the result once the request is done.
+ *
+ * @returns what the dream wrote.
+ */
+export async function runDream(): Promise<DreamView> {
+  return readJson<DreamView>(await fetch(BASE + '/api/dream', { method: 'POST' }), '做梦')
 }
 
 /**

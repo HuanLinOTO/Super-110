@@ -116,6 +116,42 @@ export interface SourceKindView {
   readonly instances: readonly string[]
 }
 
+/** What a dream would find right now, as the dreaming package measures it. */
+export interface MemoryStateView {
+  /** Lines waiting in the inbox, across every day file. */
+  readonly inboxLines: number
+  /** Topic files on disk. */
+  readonly topics: number
+  /** Absent when no dream has ever written a candidate. */
+  readonly lastSuccessAt?: number
+  /** Why a dream is worth running; empty when nothing is due. */
+  readonly dueReasons: readonly string[]
+}
+
+/** One dream's raw outcome, before the page flattens it. */
+export interface DreamRunView {
+  readonly ran: boolean
+  readonly reason?: string
+  readonly candidates: string
+  readonly outputPath?: string
+  readonly events?: number
+  readonly tickets?: number
+}
+
+/**
+ * The dreaming package's handle, published on the core service.
+ *
+ * Optional on {@link PanelService} because the package can be left out of a
+ * profile: the debug view then says so instead of the whole panel failing to
+ * mount over a card it cannot fill.
+ */
+export interface DreamingView {
+  /** What a dream would find now, measured the way a run measures it. */
+  inspect(): MemoryStateView
+  /** Run one dream; `force` skips the signal check. */
+  run(force?: boolean): Promise<DreamRunView>
+}
+
 /** The service this plugin renders. */
 export interface PanelService {
   listTickets(filter?: { status?: TicketStatus }): TicketView[]
@@ -145,6 +181,12 @@ export interface PanelService {
    * only implement what a route under test needs.
    */
   resetSession?(): Promise<{ sessionId: string; tickets: number }>
+  /** Where this deployment keeps its state; the debug view shows the path. */
+  readonly stateDir?: string
+  /** The conversation currently resident, which resetting replaces. */
+  readonly session?: { readonly sessionId: string }
+  /** The dreaming package, when this profile mounted it. */
+  readonly dreaming?: DreamingView
 }
 
 /**

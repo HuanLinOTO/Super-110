@@ -73,6 +73,11 @@ function defaultRoute(ctx: Context): AgentOptions | undefined {
   }
 }
 
+/** One line for an error, whatever shape it arrived in. */
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** Read the current id, seeding the file on a first boot. */
 function readOrSeedSessionId(file: string): string {
   // The state directory may not exist yet: a first boot constructs this class
@@ -320,14 +325,26 @@ export class SuperSession {
     try {
       // A resumed session keeps its history; only the first boot creates one.
       handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
-    } catch {
+    } catch (resumeError) {
+      // Falling back to create is only right when the session is genuinely
+      // absent. Swallowing the resume error turned every other failure into
+      // 'SessionAlreadyExistsError' — the session was there, the setup threw,
+      // and the log blamed the id instead of the cause.
       const preset = (this.options.agentPreset ?? '').trim()
-      handle = await ctx.agents.create({
-        sessionId,
-        agentOptions,
-        meta: { cwd: workspace.path, ...(preset === '' ? {} : { agentPreset: preset }) },
-        setup,
-      })
+      try {
+        handle = await ctx.agents.create({
+          sessionId,
+          agentOptions,
+          meta: { cwd: workspace.path, ...(preset === '' ? {} : { agentPreset: preset }) },
+          setup,
+        })
+      } catch (createError) {
+        throw new Error(
+          'resident session ' + sessionId + ' could neither be resumed (' +
+            describeError(resumeError) + ') nor created (' + describeError(createError) + ')',
+          { cause: resumeError },
+        )
+      }
     }
 
     try {

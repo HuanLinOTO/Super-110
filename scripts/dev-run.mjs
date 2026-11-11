@@ -4,19 +4,25 @@
  * Three things this exists to prevent:
  *
  * 1. **Typing keys on a command line.** Secrets live in
- *    <DSH_HOME>/.credentials.yaml under \`refs:\`, and this launcher turns each
- *    entry into an environment variable. A plugin keyed by \`apiKeyEnv\` finds it
+ *    <DSH_HOME>/.credentials.yaml under `refs:`, and this launcher turns each
+ *    entry into an environment variable. A plugin keyed by `apiKeyEnv` finds it
  *    and nothing secret ever reaches a shell history or the repository.
  * 2. **Borrowing the operator's DSH_HOME.** The home defaults to <repo>/.dsh-dev,
  *    which is gitignored, so a dev run cannot fight the real installation over
  *    credentials, ports or session state.
- * 3. **Running yesterday's build.** It rebuilds first. dsh loads \`lib/\` and
- *    \`tsc -b\` is incremental, so a skipped rebuild looks exactly like "my change
+ * 3. **Running yesterday's build.** It rebuilds first. dsh loads `lib/` and
+ *    `tsc -b` is incremental, so a skipped rebuild looks exactly like "my change
  *    did nothing".
+ * 4. **Starting beside a run that never exited.** A second instance on the same
+ *    profile does not fail fast: its webserver retries `EADDRINUSE` for about
+ *    ninety seconds before giving up with "2 required plugins did not
+ *    activate", and its resident session — the bot's only conversation —
+ *    loses the write lease to the first one. Neither message names the cause,
+ *    so both arrive as "startup is very slow" and "the bot went mute".
  *
- * It stays in the foreground on purpose: that is what \`pnpm dev\` means
+ * It stays in the foreground on purpose: that is what `pnpm dev` means
  * everywhere else, and Ctrl-C is the stop button. To run it detached, hand the
- * job to the shell — \`Start-Process\` on Windows, \`nohup … &\` elsewhere — which
+ * job to the shell — `Start-Process` on Windows, `nohup … &` elsewhere — which
  * is also the only way to get a process that truly outlives this one.
  *
  *   pnpm dev
@@ -28,6 +34,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,6 +63,79 @@ if (!existsSync(home)) {
 }
 if (!existsSync(bin)) {
   console.error('FAIL: dsh CLI not found at ' + bin + ' (pass --bin <.../apps/cli/lib/bin.js>).')
+  process.exit(1)
+}
+
+/**
+ * The port this profile serves on, read from its own webserver row.
+ *
+ * Read from the profile rather than written here: the port is what lets two
+ * profiles run side by side, and a second copy in this file would drift from
+ * the one the operator edits.
+ *
+ * @param dir - the profile directory.
+ * @returns the configured port, or undefined when the row names none.
+ */
+function readPort(dir) {
+  const patch = join(dir, 'cordis.patch.yml')
+  if (!existsSync(patch)) return undefined
+  const text = readFileSync(patch, 'utf8')
+  const at = text.search(/^- id: webserver\b/mu)
+  if (at < 0) return undefined
+  const tail = text.slice(at + 1)
+  const next = tail.search(/^- /mu)
+  const row = next < 0 ? tail : tail.slice(0, next)
+  const port = row.match(/^\s*port:\s*(\d+)/mu)
+  return port === null ? undefined : Number(port[1])
+}
+
+/**
+ * Whether something is already listening on a port.
+ *
+ * A bind attempt rather than a connect: a live listener that refuses
+ * connections still owns the port, which is exactly the state that makes dsh
+ * retry for a minute and a half.
+ *
+ * @param port - the port to try to claim.
+ * @returns whether another process holds it.
+ */
+function portTaken(port) {
+  return new Promise((settle) => {
+    const probe = createServer()
+    probe.once('error', (error) => settle(error.code === 'EADDRINUSE'))
+    probe.once('listening', () => probe.close(() => settle(false)))
+    probe.listen(port, '127.0.0.1')
+  })
+}
+
+/**
+ * Print who holds a port, straight to the terminal.
+ *
+ * Windows only, and best-effort: this repository is developed there, and one
+ * readable line beats a portable "something is listening". The child inherits
+ * stdio on purpose — reading its output through a pipe is what a confined shell
+ * refuses to allow.
+ *
+ * @param port - the port to look up.
+ */
+function reportOccupant(port) {
+  if (process.platform !== 'win32') return
+  const script =
+    'Get-NetTCPConnection -LocalPort ' + port + ' -State Listen -ErrorAction SilentlyContinue |' +
+    ' Select-Object -First 1 -ExpandProperty OwningProcess |' +
+    ' ForEach-Object { $p = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $_);' +
+    ' Write-Output ("      pid " + $p.ProcessId + "  " + $p.CommandLine) }'
+  spawnSync('powershell', ['-NoProfile', '-Command', script], { stdio: 'inherit' })
+}
+
+const profileDir = join(home, 'profiles', profile)
+const port = readPort(profileDir)
+if (port !== undefined && (await portTaken(port))) {
+  console.error('FAIL: port ' + port + ' is already serving this profile.')
+  reportOccupant(port)
+  console.error('      A dev instance from an earlier run is still alive. Stop it, then start again:')
+  console.error('      a second one retries EADDRINUSE for ninety seconds and then fails, and the')
+  console.error('      resident session it fights over leaves the bot unable to answer.')
   process.exit(1)
 }
 

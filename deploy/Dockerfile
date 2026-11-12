@@ -66,7 +66,9 @@ COPY --from=builder /opt/profile-seed /opt/profile-seed
 RUN cd /opt/super-110 && ./node_modules/.bin/playwright install --with-deps chromium
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint
-RUN chmod 0755 /usr/local/bin/super110-entrypoint
+# 仓库在 Windows 上开发，工作副本可能是 CRLF；shell 脚本第一行带 \r 会直接
+# 报「/usr/local/bin/super110-entrypoint: not found」而不是语法错。
+RUN sed -i 's/\r$//' /usr/local/bin/super110-entrypoint && chmod 0755 /usr/local/bin/super110-entrypoint
 
 WORKDIR /opt/super-110
 EXPOSE 3080

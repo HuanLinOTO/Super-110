@@ -13,6 +13,11 @@
 - `deploy/profile/` 是 production profile 的模板。容器第一次启动时整份复制进
   `$DSH_HOME/profiles/prod`，之后它是卷里的东西——升级镜像不动它，WebUI 设置页
   写回的配置也留在这儿。
+- `$DSH_HOME/local.patch.yml` 是**这台机器自己的覆盖层**，凭据只写在这里。
+  它作为 `--patch` 叠在 profile 之上，不入仓库也不入镜像；放在 `DSH_HOME` 根下
+  而不是 `profiles/` 里，所以 `SUPER110_RESET_PROFILE=1` 重建 profile 时不会被
+  一起冲掉。这一层的规矩和 profile patch 一样：**按 id 覆写会整块替换 config，
+  必须重述全部键**。
 - 容器用 **host 网络**，不是图省事：OneBot 实现在宿主机 `127.0.0.1:23001`，反代
   在宿主机 `127.0.0.1:3080`，桥接网络里这两个地址都指向容器自己。
 
@@ -64,6 +69,23 @@ acme.sh --install-cert -d s110.pko.svcfusion.com --ecc \
 ```
 
 `--install-cert` 会把续期钩子写进 acme.sh 自己的配置，之后每次续期自动 reload。
+
+## 凭据放哪
+
+不放进 `deploy/profile/`，因为那个目录进仓库。写 `$DSH_HOME/local.patch.yml`：
+
+```yaml
+- id: super110-feishu
+  disabled: false
+  config:
+    mode: websocket
+    appId: cli_xxx
+    appSecret: xxx
+    # …重述全部键，否则被清空…
+```
+
+改完 `docker compose restart`。启动日志里会出现 `[super110] local overlay: …`，
+没有这一行就是文件不在那个路径上。
 
 ## 升级
 

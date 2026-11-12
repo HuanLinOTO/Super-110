@@ -70,18 +70,23 @@
     owners:
       - onebot:3509949348
       - github:94176676
+      - feishu:ou_c275c706f38f2f9d915377996ff58c51
     adminOnlyGroups: []
     persona: ""
-    # allowlist：只回应下面列出的会话。
+    # allowlist：只回应下面列出的会话。名单之外的入站消息在内核就被丢掉，
+    # 不进模型、不进票据板——日志里那行 dropped not-listening 就是它。
     listenMode: allowlist
-    # 先只开与 owner 的私聊。
+    # 平台前缀不能省：同一个数字在 QQ 和 Telegram 上是两个地方，写裸号码会让
+    # 两边互相打开。
     #
-    # 开群之前先读一遍：这台机器上 koishi 的 adapter-onebot 连的是同一个 OneBot
-    # 实现、同一个账号（262444672）。两个机器人都听同一个群就是各回一次，所以
-    # 加群这一步是两边的名单都要改——这里是 listen，那边是 chat110 的群名单。
-    # 写法：'onebot:default:group:<群号>'
+    # 这两个群和本机 koishi 的 adapter-onebot 共用同一个账号（262444672）。目前
+    # 不冲突——koishi 那边要 #123123123153 这个前缀才回，这边只认 @。换别的
+    # 机器人同听这两个群之前先想清楚：两个都回就是每句话各回一次。
     listen:
       - "onebot:default:private:3509949348"
+      - "onebot:default:group:747348481"
+      - "onebot:default:group:172701496"
+      - "feishu:default:private:oc_d32e6840b56a037b524202800429c11d"
 
 # ---------------------------------------------------------------- OneBot ----
 # 与 ~/koishi-app/koishi.yml 里 adapter-onebot 的 endpoint 一致：napcat 把

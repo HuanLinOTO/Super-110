@@ -37,6 +37,8 @@ packages/
 ├── preset/            @super110/preset            声明 agent 预设（worker / router / dreamer）
 ├── worker-prompt/     @super110/worker-prompt     下属的干活准则（挂在 worker 预设里）
 └── bundle/            @super110/bundle            汇总 patch，一次挂载全部
+
+deploy/                容器部署：Dockerfile、compose、production profile 模板、反代配置
 ```
 
 每个 adaptor 都带一个假服务端（`./testing` 导出），测试不打真实平台。
@@ -211,5 +213,5 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 ## 文档
 
 - [实现计划](docs/plans/2026-11-08-super-110-superagent-qq-bot.md)
-- [架构](docs/architecture.md) · [部署](docs/deploy.md) · [实现状态与陷阱清单](docs/STATUS.md)
+- [架构](docs/architecture.md) · [部署](docs/deploy.md) · [容器部署](docs/deploy-docker.md) · [实现状态与陷阱清单](docs/STATUS.md)
 - 新增 Source：[cookbook-add-source.md](docs/cookbook-add-source.md) · 新增工具：[cookbook-add-tool.md](docs/cookbook-add-tool.md)

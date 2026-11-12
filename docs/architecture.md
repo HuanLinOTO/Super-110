@@ -50,16 +50,15 @@ Follow-up 自带上下文：`<msg source=… channel_id=… sender="昵称(uid)"
 
 ```
 Super 调 super110_reply
-  ↓ ReplyOrchestrator.inspect
-      ├─ 空 → 拒
-      ├─ 超 longDocMinChars 且没附件 → 拒，要求先 md2img
-      ├─ 超 replyMaxChars → 拒
-      └─ 含换行 → 拒
+  ↓ ReplyOrchestrator.send
+      └─ 空（既没有 text 也没有 attachments）→ 拒
   ↓ SourceRouter.deliver（按 thread 的源身份找 Source）
   ↓ Source.deliver（节流 + 记录自己发的 message_id）
 ```
 
-模型自己输出的正文**不发**。没有「过程卡片」（合并转发节点）：长内容走 `md2img` 出图。
+模型自己输出的正文**不发**。没有「过程卡片」（合并转发节点）。
+
+**出站不设长度上限**。曾经有一条「超 200 字必须转图、超 60 字拒发」的阶梯，它把一种 IM 的说话习惯写成了所有信道的规矩：GitHub 的评审意见要成段，用聊天窗口的规矩去量它，等于禁止它有用。说多少话是这段对话的性质，模型看得见，这一层看不见。要发长文就发长文，要出图就用 `md2img` 出图，两件事都不是规矩。
 
 **被叫醒之前发生了什么**由 source 的读侧补齐：`Source.message(id)` 解析引用（`get_msg`），`Source.history(thread, n)` 带回上文（`get_group_msg_history` / `get_friend_msg_history`）。两条都是可选的，读不到时降级成「引用了一条我读不到的消息」或干脆不带上文——不能因为读不到就让人的消息进不来。合并转发同样在 `Source.forward(id)` 上，由 `super110_forward` 按需展开：它默认不展开，因为一张合并转发常有几十条，自动塞进每条 prompt 是拿便宜当免费。
 
@@ -160,7 +159,6 @@ Super 与 worker 是**两套预设组装**，不是两段提示。两个预设�
 | `GET /api/tickets` | 同一份数据的 JSON |
 | `GET /api/groups` · `PUT /api/groups` | 监听名单与管理员限定群 |
 | `POST /api/tickets/:id/cancel` · `/retry` | 人接管一张票 |
-| `POST /api/preview` | 出站预览：按 `replyMaxChars` / `longDocMinChars` 判断这句话会被怎么处理 |
 | `GET /api/events` | SSE，首帧立即、之后 2s 一次，**内容没变就不重发** |
 
 写操作全部先校验再落地：非法 JSON 400、超大 body 413、未知字段 400、跨站 `Origin` 403。

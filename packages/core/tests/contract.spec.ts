@@ -73,7 +73,7 @@ describe('source contract suite', () => {
 describeToolContract({ describe, it }, {
   label: 'super110_reply',
   tool: replyTool({
-    orchestrator: new ReplyOrchestrator(new SourceRouter(), { replyMaxChars: 60, longDocMinChars: 200 }),
+    orchestrator: new ReplyOrchestrator(new SourceRouter()),
     currentThread: () => thread,
     resolveThread: () => thread,
   }),

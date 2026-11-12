@@ -45,9 +45,9 @@ export function replyTool(options: ReplyToolOptions) {
   return defineTool({
     name: 'super110_reply',
     description:
-      '把话发给用户。这是唯一的发送出口：你自己输出的正文不会发给任何人。用它发阶段性跟进（kind=progress，短句，让用户知道还在动）和每轮结束前的一句话结论（kind=conclusion）。长内容先用 md2img 渲染成图片，再把图片路径放进 attachments。',
+      '把话发给用户。这是唯一的发送出口：你自己输出的正文不会发给任何人。用它发阶段性跟进（kind=progress，让用户知道还在动）和每轮结束前的结论（kind=conclusion）。要发图片或文件就把本机绝对路径放进 attachments；成篇的内容也可以先用 md2img 渲染成一张图再发。',
     parameters: {
-      text: { type: 'string', description: '要说的话。一句话，结论不超过30字，不能换行。' },
+      text: { type: 'string', description: '要说的话。' },
       kind: {
         type: 'string',
         enum: ['progress', 'conclusion'],
@@ -118,7 +118,7 @@ export function replyTool(options: ReplyToolOptions) {
         ...(args.text === undefined ? {} : { text: args.text }),
         ...(args.attachments === undefined ? {} : { attachments: args.attachments.map(attachmentOf) }),
       })
-      if (!result.ok) return { ok: false, reason: result.rejection.kind, message: result.message }
+      if (!result.ok) return { ok: false, reason: result.reason, message: result.message }
       // A conclusion closes the conversation's debt; a progress line does not —
       // a person who got "还在查" has not been answered yet.
       options.onReplied?.(thread, kind)

@@ -68,21 +68,6 @@ export interface GroupPolicyView {
   readonly owners: readonly string[]
 }
 
-/** A candidate outbound message, before it is sent. */
-export interface PreviewInput {
-  readonly text?: string
-  /** `progress` is the mid-work card, `conclusion` the one-line result. */
-  readonly kind?: 'progress' | 'conclusion'
-  readonly attachments?: readonly string[]
-}
-
-/** What the router would do with a candidate message. */
-export interface PreviewView {
-  readonly ok: boolean
-  readonly kind: string
-  readonly message: string
-}
-
 /** One live source, as its health card draws it. */
 export interface SourceHealthView {
   readonly kind: string
@@ -174,7 +159,6 @@ export interface PanelService {
    * implement the routes they exercise.
    */
   reconnectSource?(kind: string, instance: string): Promise<void>
-  previewOutbound(input: PreviewInput): PreviewView
   /**
    * Forget the resident conversation and start a new one.
    *

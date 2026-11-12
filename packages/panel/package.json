@@ -1,7 +1,7 @@
 {
   "name": "@super110/panel",
   "version": "0.1.0",
-  "description": "Web panel for Super-110: the ticket board, group policy and outbound preview that no harness panel can show",
+  "description": "Web panel for Super-110: the ticket board and group policy that no harness panel can show",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",

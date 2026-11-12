@@ -115,9 +115,7 @@
         backgroundJobLimitMs: 1800000
         superTurnTimeoutMs: 900000
         maxToolRounds: 20
-        longDocMinChars: 200
         md2imgMaxMarkdownChars: 8000
-        replyMaxChars: 60
         maxOutputTokens: 32768
         # No provider/model here: the bot runs on the harness's own default model
         # row (agent-default-model), which 十一灵 → 设置 → 模型 edits. Only the

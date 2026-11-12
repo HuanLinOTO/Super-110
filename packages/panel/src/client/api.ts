@@ -115,13 +115,6 @@ export interface ChoiceOption {
 /** Choice lists keyed by the schema `role` that asks for one. */
 export type ChoiceTable = Readonly<Record<string, readonly ChoiceOption[]>>
 
-/** What an outbound preview renders to. */
-export interface PreviewView {
-  readonly ok: boolean
-  readonly kind: string
-  readonly message: string
-}
-
 /** Result of forgetting the conversation. */
 export interface ResetView {
   /** Id of the session that replaced it. */
@@ -320,24 +313,4 @@ export async function postTicketAction(
     body: JSON.stringify(body),
   })
   if (!response.ok) throw new Error('HTTP ' + response.status)
-}
-
-/**
- * Render one outbound message the way the router would, without sending it.
- *
- * @param text - what the model would say.
- * @param kind - which of the two message kinds to render.
- * @returns the router's verdict.
- */
-export async function previewOutbound(text: string, kind: 'progress' | 'conclusion'): Promise<PreviewView> {
-  const response = await fetch(BASE + '/api/preview', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, kind }),
-  })
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: unknown }
-    throw new Error(typeof body.error === 'string' ? body.error : 'HTTP ' + response.status)
-  }
-  return (await response.json()) as PreviewView
 }

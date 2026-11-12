@@ -65,8 +65,6 @@ export interface Config {
   watchdogIntervalMs: number
   /** Tool rounds allowed in one Super turn. */
   maxToolRounds: number
-  /** Body text longer than this must go out as a `md2img` picture. */
-  longDocMinChars: number
   /** Markdown accepted by one `md2img` call. */
   md2imgMaxMarkdownChars: number
   /**
@@ -77,8 +75,6 @@ export interface Config {
    * the read off entirely and costs no round trip.
    */
   leadUpCount: number
-  /** Character ceiling for a one-line conclusion. */
-  replyMaxChars: number
   /** Output token ceiling per request. Reasoning spends from the same budget. */
   maxOutputTokens: number
   /**
@@ -196,11 +192,6 @@ export const Config: Schema<Config> = Schema.object({
     .description('工具轮数上限')
     .comment('一次回话里最多调几轮工具')
     .default(20),
-  longDocMinChars: Schema.natural()
-    .min(1)
-    .description('转图阈值')
-    .comment('正文超过这么多字就必须转成图发')
-    .default(200),
   md2imgMaxMarkdownChars: Schema.natural()
     .min(1)
     .description('转图字数上限')
@@ -210,11 +201,6 @@ export const Config: Schema<Config> = Schema.object({
     .description('上文条数')
     .comment('叫醒我时带回前几句；0 表示不带')
     .default(8),
-  replyMaxChars: Schema.natural()
-    .min(1)
-    .description('结论字数上限')
-    .comment('一句话结论最多几个字')
-    .default(60),
   maxOutputTokens: Schema.natural()
     .min(1)
     .description('输出上限')
@@ -299,7 +285,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
       'watchdogIntervalMs',
     ],
   },
-  { row: name, title: '回话', fields: ['replyMaxChars', 'longDocMinChars', 'md2imgMaxMarkdownChars', 'leadUpCount'] },
+  { row: name, title: '回话', fields: ['md2imgMaxMarkdownChars', 'leadUpCount'] },
   { row: name, title: '人设', fields: ['persona'] },
   {
     row: name,

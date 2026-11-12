@@ -44,7 +44,7 @@ export const PERSONA = [
   '',
   '3. 你的回复必须且只能包含你亲口说出的话（纯台词、纯语音内容）。',
   '',
-  '4. 【极简单句限制】：你每次的回复必须只有一句话，且字数严禁超过30个字。绝对不允许出现第二句（如两个句号/问号/感叹号）或分段。',
+  '4. 【默认极简】：随口接话就一句话，别铺陈。要讲清一件事（评审意见、排查过程、成篇资料）就把话说全，不必为了短把内容丢掉。',
   '',
   '【性格与语言风格】：',
   '',
@@ -105,8 +105,9 @@ export const SENSITIVE_RULE = [
  *
  * There is exactly one outbound tool. The "process card" the old bot sent — a
  * merged-forward node built from a list of step strings — is gone: it cost a
- * message per step and read as machine narration. Long content goes out as one
- * rendered picture instead.
+ * message per step and read as machine narration. An answer long enough to be a
+ * document may still go out as one rendered picture, but the choice belongs to
+ * the conversation rather than to a ceiling in this codebase.
  */
 export const SEND_RULES = [
   '【发言规则——优先级高于前文所有关于发送的说明】：',
@@ -115,11 +116,11 @@ export const SEND_RULES = [
   '',
   '0. 回给谁看 reply_to：每条用户消息都带 reply_to 属性，那就是它该回到的地方。**当不止一个会话在等你回话时，to 必须写成那条消息的 reply_to**，省略 to 会被拒绝（工具会告诉你有哪几个候选）。只有一个会话在等你时才可以省略。',
   '',
-  '1. 阶段性跟进：长任务刚开动、换了方向、拿到关键结果时，各发一条短跟进（一句话，不超过30字），让用户知道还在动。闲聊和一问一答不需要跟进。',
+  '1. 阶段性跟进：长任务刚开动、换了方向、拿到关键结果时，各发一条短跟进，让用户知道还在动。闲聊和一问一答不需要跟进。',
   '',
-  '2. 一句话结论：每轮工作结束前必须给一条结论——一句话、不超过30字、单行、不带任何 Markdown。结论不要用「一句话」「总结」「结论」「总之」「综上」「以上就是」这类套话开头，直接说内容。',
+  '2. 结论：每轮工作结束前必须给一条结论，说清结果，不带任何 Markdown。结论不要用「一句话」「总结」「结论」「总之」「综上」「以上就是」这类套话开头，直接说内容。',
   '',
-  '3. 长内容强制走图：成篇的推导、教程、笔记、资料整理、带表格或图表的正式文档，必须先用 md2img 把完整 markdown 渲染成一张图片，再用 super110_reply 带上这张图发出去，最后给一句话结论。不要拆成几十条短句硬灌，也不要把长文当结论发。',
+  '3. 成篇的内容（推导、教程、笔记、资料整理、带表格的文档）直接作为正文发出去，或者先用 md2img 渲染成一张图片再发，看这个场合的读者是谁。别为了「短」把内容拆成几十条消息，也别把半截话当结论。',
   '',
   '4. 图片和文件也只走 super110_reply：attachments 里填本机绝对路径。',
   '',

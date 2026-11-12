@@ -12,8 +12,6 @@ const thread: ThreadRef = {
   channelName: 'sharepoint',
 }
 
-const policy = { replyMaxChars: 60, longDocMinChars: 200 }
-
 function wire(): {
   router: SourceRouter
   reply: ReplyOrchestrator
@@ -31,7 +29,7 @@ function wire(): {
   }
   const router = new SourceRouter()
   router.bind('onebot', 'default', host)
-  return { router, reply: new ReplyOrchestrator(router, policy), sent, delivered: () => sent.length }
+  return { router, reply: new ReplyOrchestrator(router), sent, delivered: () => sent.length }
 }
 
 describe('SourceRouter', () => {
@@ -93,39 +91,28 @@ describe('ReplyOrchestrator', () => {
     const result = await w.reply.send({ thread, kind: 'conclusion' })
     expect(result.ok).toBe(false)
     expect(w.delivered()).toBe(0)
-    if (!result.ok) expect(result.rejection.kind).toBe('empty')
+    if (!result.ok) expect(result.reason).toBe('empty')
   })
 
-  it('refuses a body over the ceiling and says how long it was', async () => {
+  // The ceiling that used to live here is gone: how much to say belongs to the
+  // conversation. A pull-request review is paragraphs, and refusing it because a
+  // chat window likes one-liners made a whole channel unreachable.
+  it('sends a long body as text, whatever the channel', async () => {
     const w = wire()
-    const result = await w.reply.send({ thread, kind: 'conclusion', text: '啊'.repeat(61) })
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.rejection.kind).toBe('too-long')
-      expect(result.message).toContain('61')
-    }
-    expect(w.delivered()).toBe(0)
+    const body = '这次改动把票据的出口补上了。'.repeat(20)
+    const result = await w.reply.send({ thread, kind: 'conclusion', text: body })
+    expect(result.ok).toBe(true)
+    expect(w.sent[0]?.message.text).toBe(body)
   })
 
-  it('refuses a wrapped body, because a conclusion is one line', async () => {
+  it('keeps the line breaks the writer put there', async () => {
     const w = wire()
     const result = await w.reply.send({ thread, kind: 'conclusion', text: '第一句\n第二句' })
-    expect(result.ok).toBe(false)
-    expect(w.delivered()).toBe(0)
+    expect(result.ok).toBe(true)
+    expect(w.sent[0]?.message.text).toBe('第一句\n第二句')
   })
 
-  it('demands a picture instead of a wall of text', async () => {
-    const w = wire()
-    const result = await w.reply.send({ thread, kind: 'conclusion', text: '字'.repeat(201) })
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.rejection.kind).toBe('needs-picture')
-      expect(result.message).toContain('md2img')
-    }
-    expect(w.delivered()).toBe(0)
-  })
-
-  it('accepts a long body once it arrives as an attachment', async () => {
+  it('accepts a long body that arrives as an attachment too', async () => {
     const w = wire()
     const result = await w.reply.send({ thread, kind: 'conclusion', text: '整理好了', attachments: ['/tmp/card.png'] })
     expect(result.ok).toBe(true)
@@ -139,21 +126,18 @@ describe('ReplyOrchestrator', () => {
     expect(w.sent[0]?.message.text).toBeUndefined()
   })
 
-  it('counts characters the way a reader does, not the way a byte array does', () => {
+  it('trims surrounding whitespace rather than sending it', async () => {
     const w = wire()
-    // 30 emoji are 30 characters but far more than 30 bytes.
-    expect(w.reply.inspect({ thread, kind: 'progress', text: '🐱'.repeat(30) })).toBeUndefined()
+    const result = await w.reply.send({ thread, kind: 'progress', text: '  在  ' })
+    expect(result.ok).toBe(true)
+    expect(w.sent[0]?.message.text).toBe('在')
   })
 
-  it('trims surrounding whitespace rather than counting it', () => {
-    const w = wire()
-    expect(w.reply.inspect({ thread, kind: 'progress', text: '  在  ' })).toBeUndefined()
-  })
-
-  it('truncates nothing: a refused reply is never silently shortened', async () => {
+  it('truncates nothing: what was said is what goes out', async () => {
     const w = wire()
     const long = '好'.repeat(80)
-    await w.reply.send({ thread, kind: 'conclusion', text: long })
-    expect(w.delivered()).toBe(0)
+    const result = await w.reply.send({ thread, kind: 'conclusion', text: long })
+    expect(result.ok).toBe(true)
+    expect(w.sent[0]?.message.text).toBe(long)
   })
 })

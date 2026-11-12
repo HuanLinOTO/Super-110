@@ -320,45 +320,6 @@ describe('ticket actions', () => {
   })
 })
 
-describe('POST /api/preview', () => {
-  it('hands the candidate message to the router and returns its verdict', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response, json } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/preview',
-      method: 'POST',
-      body: { text: '做好了', kind: 'conclusion' },
-    })
-    expect(response.status).toBe(200)
-    expect(json).toEqual({ ok: true, kind: 'conclusion', message: '→ 做好了' })
-    expect(service.previewed).toEqual([{ text: '做好了', kind: 'conclusion' }])
-  })
-
-  it('rejects a preview with nothing to send', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/preview',
-      method: 'POST',
-      body: { text: '   ' },
-    })
-    expect(response.status).toBe(400)
-    expect(service.previewed).toEqual([])
-  })
-
-  it('rejects a kind the router does not know', async () => {
-    const service = new FakeService()
-    const panel = panelOf(service)
-    const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/preview',
-      method: 'POST',
-      body: { text: 'x', kind: 'shout' },
-    })
-    expect(response.status).toBe(400)
-    expect(service.previewed).toEqual([])
-  })
-})
-
 describe('GET /api/events', () => {
   it('opens a stream whose first frame already carries the whole board', async () => {
     const service = new FakeService().add(ticket({ id: 'tk-1' }))

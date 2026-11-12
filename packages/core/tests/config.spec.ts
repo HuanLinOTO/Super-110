@@ -38,9 +38,7 @@ describe('Config', () => {
     expect(parsed.backgroundJobLimitMs).toBe(1_800_000)
     expect(parsed.superTurnTimeoutMs).toBe(900_000)
     expect(parsed.maxToolRounds).toBe(20)
-    expect(parsed.longDocMinChars).toBe(200)
     expect(parsed.md2imgMaxMarkdownChars).toBe(8_000)
-    expect(parsed.replyMaxChars).toBe(60)
     expect(parsed.maxOutputTokens).toBe(32_768)
     expect(parsed.workerAgentPreset).toBe('super110-worker')
     // The route lives in the harness's own default-model row, not here, so this

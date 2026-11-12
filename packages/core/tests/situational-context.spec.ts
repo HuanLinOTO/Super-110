@@ -17,6 +17,7 @@ function config(): Config {
     maxWorkers: 3,
     heartbeatTimeoutMs: 60_000,
     workerTurnTimeoutMs: 600_000,
+    workerStallTimeoutMs: 180_000,
     backgroundJobLimitMs: 1_800_000,
     superTurnTimeoutMs: 900_000,
     watchdogIntervalMs: 5000,

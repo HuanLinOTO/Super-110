@@ -105,6 +105,57 @@ export class SubagentSpawner implements WorkerSpawner {
     }
   }
 
+  /**
+   * Run one worker with no ticket behind it.
+   *
+   * A speculative run produces something that may be thrown away, so it must
+   * not take a slot and must not land on the board: a ticket would make it look
+   * like work somebody asked for, and a slot would let a guess starve a real
+   * request. It is the same worker, the same preset and the same directory —
+   * only the bookkeeping is missing.
+   *
+   * @param job - the task text and a label for the transcript.
+   * @returns the settled output, or why there is none.
+   */
+  async spawnDetached(job: {
+    label: string
+    task: string
+    signal?: AbortSignal
+  }): Promise<{ ok: boolean; output: string; reason?: string }> {
+    const parent = this.options.parent()
+    if (!parent) return { ok: false, output: '', reason: 'the resident session is not open' }
+    const cwd = this.options.cwd()
+    mkdirSync(cwd, { recursive: true })
+    const effort = (this.options.reasoningEffort?.() ?? '').trim()
+
+    const activation = await this.options.ctx.subagents.startActivation({
+      provider: 'spawn',
+      label: job.label.slice(0, 60),
+      request: {
+        cwd,
+        agentPreset: this.options.agentPreset,
+        prompt: [{ type: 'text', text: job.task }],
+        parent,
+        ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
+      },
+      // Required by the activation spec, not by this method: a run nobody asked
+      // for still needs a cancellation channel, and the caller may have one.
+      signal: job.signal ?? new AbortController().signal,
+      delivery: 'caller',
+    })
+
+    try {
+      const settled = await activation.result
+      return {
+        ok: settled.stopReason === 'completed',
+        output: flattenContent(settled.output as readonly { type: string; text?: string }[]),
+        ...(settled.diagnostic === undefined ? {} : { reason: settled.diagnostic }),
+      }
+    } finally {
+      await activation.dispose().catch(() => undefined)
+    }
+  }
+
   async send(sessionId: string, content: string, signal: AbortSignal): Promise<void> {
     const parent = this.options.parent()
     if (!parent) throw new Error('super110: the resident session is not open')

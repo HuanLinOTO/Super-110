@@ -19,6 +19,7 @@
     { "path": "./packages/tool-md2img" },
     { "path": "./packages/memory" },
     { "path": "./packages/dreaming" },
+    { "path": "./packages/speculative" },
     { "path": "./packages/panel" },
     { "path": "./packages/worker-prompt" }
   ]

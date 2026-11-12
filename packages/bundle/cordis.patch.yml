@@ -88,6 +88,17 @@
     - id: super110-panel
       name: '@super110/panel'
 
+    # Speculation: join conversations nobody addressed the bot in, spend one
+    # worker on the ones that look like they are about something, and say a word
+    # only when there is something to say.
+    #
+    # Off by default, and the only row here that is off for a reason other than
+    # missing credentials: it spends money on requests nobody made. A deployment
+    # turns it on after deciding it wants that.
+    - id: super110-speculative
+      name: '@super110/speculative'
+      disabled: true
+
     # Presenter: markdown -> one image. The single long-content outbound form
     # after the process card was dropped.
     #

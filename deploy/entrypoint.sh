@@ -20,5 +20,14 @@ if [ "${SUPER110_RESET_PROFILE:-0}" = "1" ] || [ ! -d "$TARGET" ]; then
   cp -a /opt/profile-seed "$TARGET"
 fi
 
+# 反代之后的浏览器送来的是公开域名，不是 127.0.0.1。dsh 的 /api 有一道 Host/Origin
+# 栅栏，只认监听器绑定的那个地址；多出来的 authority 必须显式声明。不声明的症状
+# 是页面照常打开、右下角一直「连接中断，正在重试」——看不出跟域名有关。
+APP_ARGS=""
+if [ -n "${SUPER110_PUBLIC_HOST:-}" ]; then
+  APP_ARGS="--trusted-host $SUPER110_PUBLIC_HOST --public-url https://$SUPER110_PUBLIC_HOST"
+fi
+
 echo "[super110] dsh $(dsh --version 2>/dev/null || echo '?') / DSH_HOME=$DSH_HOME / profile=$PROFILE"
-exec dsh --profile "$PROFILE" --no-open
+# shellcheck disable=SC2086
+exec dsh --profile "$PROFILE" --no-open $APP_ARGS

@@ -23,7 +23,7 @@
  * @module @super110/memory/store
  */
 
-import { appendFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseFrontmatter, type Frontmatter, type FrontmatterItem } from './frontmatter.ts'
 
@@ -75,6 +75,28 @@ export interface RecallHit {
   /** Present only when the query matched exactly one `active` topic (§8/8). */
   readonly body?: string
 }
+
+/** One topic as a writer hands it over. */
+export interface TopicDraft {
+  /** The topic name — the same string the index lists. */
+  readonly topic: string
+  /** The instruction itself. One line is normal; more is allowed. */
+  readonly body: string
+  /** `thread` | `platform` | `global`. */
+  readonly scope: string
+  /** The conversation this belongs to, when the scope is `thread`. */
+  readonly thread?: string
+  /** Ids of the events that support it. */
+  readonly evidence: readonly FrontmatterItem[]
+  /** Local date the supporting evidence ends at (`YYYY-MM-DD`). */
+  readonly lastSeen: string
+}
+
+/** What one write did, so a caller can report it instead of guessing. */
+export type WriteResult =
+  | { readonly ok: true; readonly path: string; readonly created: boolean }
+  /** `unnamed`: nothing to file it under. `tombstoned`: the owner asked to forget it. */
+  | { readonly ok: false; readonly reason: 'unnamed' | 'tombstoned' | 'missing' }
 
 export interface MemoryStoreOptions {
   /** Root of the tree: the directory that holds `MEMORY.md` and `topics/`. */
@@ -226,6 +248,117 @@ export class MemoryStore {
     appendFileSync(file, JSON.stringify({ at: at.toISOString(), text }) + '\n', 'utf8')
   }
 
+  /**
+   * Write one topic, creating its file or replacing what it said.
+   *
+   * "Superseded is not deleted" applies to the *old* file, not to this one: a
+   * topic that changed its mind is rewritten in place, because two files with
+   * the same name are two answers to one question. The previous text is not lost
+   * — the dream that rewrote it recorded why in its changelog.
+   *
+   * @param draft - the topic as the writer understands it.
+   * @returns where it landed, and whether it was new.
+   */
+  write(draft: TopicDraft): WriteResult {
+    const topic = draft.topic.trim()
+    if (topic === '') return { ok: false, reason: 'unnamed' }
+    // The owner's forget-list wins over anything a model decided overnight.
+    if (this.isTombstoned(topic)) return { ok: false, reason: 'tombstoned' }
+
+    const file = slug(topic) + '.md'
+    const path = join(this.root, 'topics', file)
+    const created = !existsSync(path)
+    const lines = [
+      '---',
+      'topic: ' + topic,
+      'status: active',
+      'scope: ' + (draft.scope.trim() === '' ? 'thread' : draft.scope.trim()),
+      ...(draft.thread === undefined || draft.thread.trim() === '' ? [] : ['thread: ' + draft.thread.trim()]),
+      'last_seen: ' + draft.lastSeen,
+      ...(draft.evidence.length === 0
+        ? []
+        : ['evidence:', ...draft.evidence.map((item) =>
+            '  - {' + 'id: ' + item.id + (item.role === undefined ? '' : ', role: ' + item.role) + '}',
+          )]),
+      '---',
+      '',
+      draft.body.trim(),
+      '',
+    ]
+    mkdirSync(join(this.root, 'topics'), { recursive: true })
+    writeFileSync(path, lines.join('\n'), 'utf8')
+    this.indexAdd(topic, file)
+    return { ok: true, path, created }
+  }
+
+  /**
+   * Retire a topic without deleting its file.
+   *
+   * §6: memory is never physically deleted. A retired topic keeps its text for
+   * the audit trail and drops out of every read, which is what makes "I told you
+   * to forget that" recoverable when the owner changes their mind.
+   *
+   * @param file - the topic's file name, as {@link recall} reports it.
+   * @param reason - one line saying why, written into the file.
+   * @returns whether a live topic was retired.
+   */
+  retire(file: string, reason: string): WriteResult {
+    const path = join(this.root, 'topics', file)
+    if (!existsSync(path)) return { ok: false, reason: 'missing' }
+    const raw = readFileSync(path, 'utf8')
+    const { meta, body } = parseFrontmatter(raw)
+    const topic = scalar(meta, 'topic') === '' ? file.replace(/\.md$/, '') : scalar(meta, 'topic')
+    const lines = [
+      '---',
+      'topic: ' + topic,
+      'status: superseded',
+      'superseded_reason: ' + reason.replace(/[\r\n]+/g, ' ').trim(),
+      ...(scalar(meta, 'scope') === '' ? [] : ['scope: ' + scalar(meta, 'scope')]),
+      ...(scalar(meta, 'thread') === '' ? [] : ['thread: ' + scalar(meta, 'thread')]),
+      ...(scalar(meta, 'last_seen') === '' ? [] : ['last_seen: ' + scalar(meta, 'last_seen')]),
+      ...(list(meta, 'evidence').length === 0
+        ? []
+        : ['evidence:', ...list(meta, 'evidence').map((item) =>
+            '  - {' + 'id: ' + item.id + (item.role === undefined ? '' : ', role: ' + item.role) + '}',
+          )]),
+      '---',
+      body.trimEnd(),
+      '',
+    ]
+    writeFileSync(path, lines.join('\n'), 'utf8')
+    this.indexRemove(topic)
+    return { ok: true, path, created: false }
+  }
+
+  /** The forget-list, as written by whoever may edit it. */
+  tombstones(): string {
+    try {
+      return readFileSync(join(this.root, 'tombstones.md'), 'utf8')
+    } catch {
+      return ''
+    }
+  }
+
+  /**
+   * Whether the forget-list names this topic.
+   *
+   * Matched on the whole name, not on words inside it: a tombstone reading
+   * 「回复格式」 must not block 「GitHub 的回复格式」, because they are different
+   * rules and only one of them was asked to be forgotten.
+   *
+   * @param topic - the topic name.
+   * @returns whether it is on the list.
+   */
+  isTombstoned(topic: string): boolean {
+    const wanted = topic.trim().toLowerCase()
+    if (wanted === '') return false
+    for (const line of this.tombstones().split('\n')) {
+      const entry = line.replace(/^\s*[-*]\s*/, '').trim().toLowerCase()
+      if (entry !== '' && entry === wanted) return true
+    }
+    return false
+  }
+
   /** Every topic file, sorted by path so a tie in score breaks the same way twice. */
   private topics(): Topic[] {
     let files: string[]
@@ -257,6 +390,34 @@ export class MemoryStore {
     return topics
   }
 
+  /**
+   * Add one line to the injected index.
+   *
+   * The index is what actually reaches the prompt, so a topic written without a
+   * line here is a memory the bot owns but never thinks to look at — written,
+   * and effectively forgotten.
+   */
+  private indexAdd(topic: string, file: string): void {
+    const path = join(this.root, 'MEMORY.md')
+    const existing = existsSync(path) ? readFileSync(path, 'utf8') : ''
+    if (existing.includes('topics/' + file)) return
+    const head = existing.trim() === '' ? INDEX_HEADER + '\n' : existing.replace(/\r\n/g, '\n').trimEnd() + '\n'
+    writeFileSync(path, head + '- ' + topic + ' → topics/' + file + '\n', 'utf8')
+  }
+
+  /** Take one topic out of the index, leaving the retired file on disk. */
+  private indexRemove(topic: string): void {
+    const path = join(this.root, 'MEMORY.md')
+    if (!existsSync(path)) return
+    const lines = readFileSync(path, 'utf8').replace(/\r\n/g, '\n').split('\n')
+    // `entryName` keeps the list marker (the index injection strips it at the
+    // call site), so it is stripped here before the comparison.
+    const kept = lines.filter(
+      (line) => !/^\s*[-*]\s+/.test(line) || entryName(line).replace(/^[-*]\s+/, '').trim() !== topic,
+    )
+    if (kept.length !== lines.length) writeFileSync(path, kept.join('\n'), 'utf8')
+  }
+
   private hit(topic: Topic, body: string | undefined): RecallHit {
     return {
       topic: topic.topic,
@@ -271,6 +432,16 @@ export class MemoryStore {
       ...(body === undefined ? {} : { body }),
     }
   }
+}
+
+/** A file name for a topic: readable, and legal on every platform. */
+function slug(topic: string): string {
+  const cleaned = topic
+    .trim()
+    .toLowerCase()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return cleaned === '' ? 'topic' : cleaned.slice(0, 60)
 }
 
 /** An index line is `- 主题 → topics/slug.md`; only the name is injected. */

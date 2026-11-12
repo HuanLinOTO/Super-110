@@ -194,6 +194,12 @@ export class Orchestrator {
     })
     this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket))
 
+    // Resolved once, because it is the same directory for the life of the
+    // process: workers share it, and a path that moved under them mid-ticket
+    // would split one job across two places.
+    const workerWorkspace =
+      config.workerWorkspace.trim() === '' ? join(options.stateDir, 'workspace') : config.workerWorkspace.trim()
+
     this.pool = new WorkerPool(config.maxWorkers)
     this.replies = new ReplyOrchestrator(this.router)
 
@@ -204,7 +210,7 @@ export class Orchestrator {
       parent: () => this.superSession.peek(),
       agentPreset: config.workerAgentPreset,
       reasoningEffort: () => config.workerReasoningEffort,
-      cwdFor: (ticketId) => join(options.stateDir, 'work', ticketId),
+      cwd: () => workerWorkspace,
     })
     this.dispatcher = new Dispatcher({
       board: this.board,

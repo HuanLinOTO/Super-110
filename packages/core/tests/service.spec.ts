@@ -16,6 +16,7 @@ function config(overrides: Partial<Config> = {}): Config {
     backgroundJobLimitMs: 1_800_000,
     superTurnTimeoutMs: 900_000,
     maxToolRounds: 20,
+    workerWorkspace: '',
     leadUpCount: 8,
     md2imgMaxMarkdownChars: 8_000,
     maxOutputTokens: 32_768,

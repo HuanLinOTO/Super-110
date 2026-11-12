@@ -33,7 +33,7 @@ function makeSpawner(options: { stateDir: string; parent?: boolean }) {
     ctx,
     parent: () => (options.parent === false ? undefined : ({ id: 'super' } as never)),
     agentPreset: 'super110-worker',
-    cwdFor: (ticketId) => join(options.stateDir, 'work', ticketId),
+    cwd: () => join(options.stateDir, 'workspace'),
   })
   return { instance, captured }
 }
@@ -53,12 +53,24 @@ describe('SubagentSpawner', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
     try {
       const h = makeSpawner({ stateDir })
-      const expected = join(stateDir, 'work', 'tk-1')
+      const expected = join(stateDir, 'workspace')
       // The bug this covers: the first dispatch of a deployment failed with
       // ENOENT on the work directory because nothing created it.
       await h.instance.spawn(job())
       expect(statSync(expected).isDirectory()).toBe(true)
       expect(h.captured[0]?.request?.cwd).toBe(expected)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives two tickets the same directory, so a repository is fetched once', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir })
+      await h.instance.spawn(job({ ticketId: 'tk-1' }))
+      await h.instance.spawn(job({ ticketId: 'tk-2' }))
+      expect(h.captured[1]?.request?.cwd).toBe(h.captured[0]?.request?.cwd)
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }

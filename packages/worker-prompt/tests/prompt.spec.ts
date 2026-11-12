@@ -70,9 +70,17 @@ describe('worker prompt', () => {
     expect(WORK_RULES).toContain('读者是另一个 AI 代理')
   })
 
+  it('names the shared workspace, because a worker opens in a place that is not the repository', () => {
+    // Without this the worker finds an empty directory and no clue that it is
+    // supposed to put something there: the first tickets did exactly nothing and
+    // reported success.
+    expect(WORK_RULES).toContain('共用的工作区')
+    expect(WORK_RULES).toContain('clone')
+  })
+
   it('stays short enough not to become the thing it forbids', () => {
     // A discipline that grew into a policy document makes its own point moot,
     // so the length is a real assertion and not a style note.
-    expect([...WORK_RULES].length).toBeLessThan(500)
+    expect([...WORK_RULES].length).toBeLessThan(560)
   })
 })

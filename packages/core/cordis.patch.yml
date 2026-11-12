@@ -115,6 +115,7 @@
         backgroundJobLimitMs: 1800000
         superTurnTimeoutMs: 900000
         maxToolRounds: 20
+        workerWorkspace: ''
         md2imgMaxMarkdownChars: 8000
         maxOutputTokens: 32768
         # No provider/model here: the bot runs on the harness's own default model

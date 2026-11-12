@@ -88,6 +88,12 @@ super110_dispatch
 
 **为什么必须 `provider:'spawn'`**：它是唯一接受独立 `agentPreset` 的后端。`fork` 会继承父的组装，worker 就得到和 Super 一样的工具集 —— 正好反了。worker preset 里有 bash/fs/web/jobs，**没有任何发送工具**。
 
+### worker 打开在哪个目录
+
+一个共用的工作区（`workerWorkspace`，留空是 `<stateDir>/workspace`），不是每票一个目录。理由是票不知道自己需要哪个仓库，而把「需要什么」写成配置只会让配置去猜；worker 到了那里自己 `git clone`，改完留在原地。共用也意味着两张票会撞在一起——这正是要的：撞了就能看见对方的改动，跟两个人撞在同一个分支上一样。
+
+Super 的客户区是 `<stateDir>/super`，两者都在仓库外面。默认不把宿主仓库挂进来，是因为群里任何一个人都能让这机器人派活，而它默认不该有权限动操作员的代码；要让它改某个仓库，就把那个仓库拉到工作区里，或者把 `workerWorkspace` 指过去。
+
 ## 调度
 
 - `maxWorkers` 个普通槽；
@@ -104,6 +110,8 @@ super110_dispatch
 存 stage 就等于有两份真相，重启还能复活一份过期的。
 
 每个 stage 都要能指出**谁把它推出去**。`person/review` 的出口是交付：worker 报了 `ready`，Super 把结果发给问的人，那一句结论落地时这张票就 `end`（`by: 'super'`）。票据的生死绑在「结果有没有送出去」上，而不是等人来按按钮——否则看板会一直说「有你要处理的事」，而实际上没有。
+
+交付之前那半步由 Watchdog 补：票还 open 而最新报告是 `ready`，就是「有结果没人交付」。命中且 Super 空闲时往它 inbox 投一条 notice，点名是哪几张票。放在 sweep 里而不是 settle 回调里，换来两个性质——忙着的 Super 不会被打断，三张票同时完成也只叫一次。
 
 ## Watchdog
 

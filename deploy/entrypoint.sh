@@ -3,9 +3,6 @@
 #
 # 只在 profile 目录不存在时复制。之后 profile 是卷里的东西，WebUI 设置页写回的
 # cordis.patch.yml、票据、会话都留在那儿，升级镜像不动它。
-#
-# 改了 deploy/profile/ 想让它生效，就带 SUPER110_RESET_PROFILE=1 起一次：
-# 那会删掉旧的 profile（会话与会话历史不在这里，在 $DSH_HOME/sessions）。
 
 set -eu
 
@@ -28,6 +25,18 @@ if [ -n "${SUPER110_PUBLIC_HOST:-}" ]; then
   APP_ARGS="--trusted-host $SUPER110_PUBLIC_HOST --public-url https://$SUPER110_PUBLIC_HOST"
 fi
 
+# 凭据不进仓库，也不进镜像：它们在 $DSH_HOME/local.patch.yml 里，作为额外一层
+# patch 叠在 profile 之上。放在 DSH_HOME 根下而不是 profiles/ 里，是为了让
+# SUPER110_RESET_PROFILE=1 重建 profile 时不把凭据一起冲掉。
+#
+# 这一层的规矩和 profile patch 一样：按 id 覆写会整块替换 config，要重述全部键。
+PATCH_ARGS=""
+LOCAL_PATCH="${SUPER110_LOCAL_PATCH:-$DSH_HOME/local.patch.yml}"
+if [ -f "$LOCAL_PATCH" ]; then
+  echo "[super110] local overlay: $LOCAL_PATCH"
+  PATCH_ARGS="--patch $LOCAL_PATCH"
+fi
+
 echo "[super110] dsh $(dsh --version 2>/dev/null || echo '?') / DSH_HOME=$DSH_HOME / profile=$PROFILE"
 # shellcheck disable=SC2086
-exec dsh --profile "$PROFILE" --no-open $APP_ARGS
+exec dsh --profile "$PROFILE" --no-open $APP_ARGS $PATCH_ARGS

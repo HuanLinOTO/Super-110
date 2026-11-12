@@ -3,8 +3,7 @@
 # 两段。builder 里把整个 monorepo 编出来，并把 profile 种子（含 node_modules）
 # 装好；runtime 里只留编译产物、profile 种子、全局 dsh 和 Playwright 的 Chromium。
 #
-# 镜像是自包含的：首次启动不联网。要联网的只有两处 pnpm install，它们都在
-# build 阶段。
+# 镜像是自包含的：首次启动不联网。要联网的只有三处下载，它们都在 build 阶段。
 #
 # 镜像里不放任何凭据。cordis.patch.yml 只写 apiKeyEnv 的名字，值由 compose 的
 # env_file 注入。
@@ -17,10 +16,14 @@ ARG NODE_IMAGE=node:24-bookworm-slim
 # 会在「装 ca-certificates 之前」就证书校验失败。腾讯云和华为云的 http 入口都会
 # 302 到 https，阿里云和中科大的不会 —— 所以默认这条。
 #
-# 三个都可以在 build 时覆盖：
+# 下面四个都可以在 build 时覆盖：
 #   docker compose build --build-arg NPM_REGISTRY=https://registry.npmjs.org
 ARG APT_MIRROR=mirrors.aliyun.com
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+# github.com 的 release 直连在这台机器上下载到 0 字节，走代理才拿得到。
+ARG GH_PROXY=https://ghfast.top
+# Playwright 的 Chromium 也是同一个道理。
+ARG PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
 
 # ---------------------------------------------------------------- builder ----
 FROM ${NODE_IMAGE} AS builder
@@ -52,19 +55,18 @@ RUN pnpm run build
 
 # profile 种子。
 #
-# package.json 里 @super110/* 写的是 link:，因为 dsh 要能从依赖清单里看到它们；
+# package.json 里 @super110/* 写的是 link:，因为 dsh 得从依赖清单里看到它们；
 # 但 pnpm 会把那个绝对路径规范化成**相对路径**存进 node_modules，profile 被复制
 # 进 DSH_HOME 之后相对关系就不存在了（符号链接指向一个空地址，dsh 报的是「包
 # 解析不到」，看不出跟复制有关）。
 #
-# 所以装完之后用 ln -sfn 把它们逐个替换成绝对符号链接——复制到哪都还指向
-# /opt/super-110。这一步不能省，也不能只靠 link:。
+# 所以装完之后用 ln -sfn 逐个换成绝对符号链接——复制到哪都还指向 /opt/super-110。
 COPY deploy/profile /opt/profile-seed
 RUN cd /opt/profile-seed \
  && pnpm install \
  && mkdir -p node_modules/@super110 \
  && for d in /opt/super-110/packages/*; do \
-      ln -sfn "$$d" "node_modules/@super110/$${d##*/}"; \
+      ln -sfn "$d" "node_modules/@super110/$(basename "$d")"; \
     done \
  && ls -l node_modules/@super110
 
@@ -75,6 +77,8 @@ ARG APT_MIRROR
 ARG NPM_REGISTRY
 ARG DSH_VERSION=0.2.2-rc.1
 ARG GH_VERSION=2.79.0
+ARG GH_PROXY
+ARG PLAYWRIGHT_DOWNLOAD_HOST
 
 ENV TZ=Asia/Shanghai \
     DSH_HOME=/srv/super110-dsh \
@@ -93,12 +97,12 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*
 
 # dsh 的 latest 就是 0.2.2-rc.1 这条线，但版本仍要钉死：dsh 的版本门禁会拒绝
-# 和它自己不一致的运行时。
+# 和它自己不一致的插件。
 RUN npm config set registry "${NPM_REGISTRY}" \
  && npm install -g @deepseek-ai/dsh@${DSH_VERSION} pnpm@12.5.1
 
 # gh：github 工具和 adaptor-github 的令牌回落都要它。官方 apt 源太重，取二进制。
-RUN curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+RUN curl -fsSL "${GH_PROXY}/https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
       | tar -xz -C /tmp \
  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
  && rm -rf /tmp/gh_*
@@ -107,7 +111,8 @@ COPY --from=builder /opt/super-110 /opt/super-110
 COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 # md2img 的渲染后端。--with-deps 自己会 apt-get update，所以上面不能留半份 lists。
-RUN cd /opt/super-110 && ./node_modules/.bin/playwright install --with-deps chromium
+RUN cd /opt/super-110 && PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" \
+      ./node_modules/.bin/playwright install --with-deps chromium
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint
 # 仓库在 Windows 上开发，工作副本可能是 CRLF；shell 脚本第一行带 \r 时报的是

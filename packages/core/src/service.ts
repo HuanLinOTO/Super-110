@@ -253,7 +253,9 @@ export class Orchestrator {
             addressable: () => this.addressable(),
             onReplied: (thread, kind) => {
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
-              if (kind === 'conclusion') this.awaitingReply.delete(threadKey(thread))
+              if (kind !== 'conclusion') return
+              this.awaitingReply.delete(threadKey(thread))
+              this.closeDelivered(thread)
             },
           }),
         )
@@ -916,6 +918,27 @@ export class Orchestrator {
     if (ticket === undefined) return undefined
     const ended = await this.dispatcher.cancel(id, reason)
     return this.view(ended)
+  }
+
+  /**
+   * End the ticket whose result a conclusion just delivered.
+   *
+   * A ticket is the work, not the record. Once its result has gone out to the
+   * people who asked, nothing waits on it: leaving it open is what made 等人
+   * mean "nobody will ever look at this", because the stage table had a row
+   * for a result awaiting a person and no action that answered it.
+   *
+   * Only the newest ready ticket of that thread closes. One conclusion
+   * delivers one piece of work; a second ready ticket is a second answer, and
+   * closing it here would claim something nobody said.
+   *
+   * @param thread - the conversation that just received a conclusion.
+   */
+  private closeDelivered(thread: ThreadRef): void {
+    const delivered = this.board.delivered(thread)
+    if (delivered === undefined) return
+    this.board.end(delivered.id, 'super', '结论已发出', Date.now())
+    this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }
 
   /**

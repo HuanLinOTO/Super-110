@@ -89,6 +89,24 @@ export class TicketBoard {
       .sort((a, b) => a.createdAt - b.createdAt)
   }
 
+  /**
+   * The newest open ticket of a thread whose last report is a result.
+   *
+   * This is the ticket a conclusion just delivered: work came back, the people
+   * who asked were told, and nothing waits on it any more. Newest only — one
+   * message delivers one piece of work, and closing a second ticket here would
+   * claim something nobody said.
+   *
+   * @param thread - the conversation that just received a conclusion.
+   */
+  delivered(thread: ThreadRef): Ticket | undefined {
+    const key = threadKey(thread)
+    return [...this.tickets.values()]
+      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) => entry.key === key))
+      .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  }
+
   /** Ids of open tickets following a thread, which is what fans a message out. */
   followers(thread: ThreadRef): string[] {
     const key = threadKey(thread)
@@ -136,8 +154,14 @@ export class TicketBoard {
     return this.update(id, (ticket) => ({ ...ticket, heartbeatAt: now }), undefined, now)
   }
 
-  /** End a ticket. Ending twice is a no-op rather than an error. */
-  end(id: string, by: 'person' | 'worker' | 'watchdog', reason: string, now = Date.now()): Ticket {
+  /**
+   * End a ticket. Ending twice is a no-op rather than an error.
+   *
+   * `by` is read off the stored shape rather than restated here: the two
+   * spellings had to be kept in step by hand, and the store's schema is the
+   * one that actually rejects an unknown value.
+   */
+  end(id: string, by: NonNullable<Ticket['ended']>['by'], reason: string, now = Date.now()): Ticket {
     const current = this.tickets.get(id)
     if (!current) throw new Error(`super110: ticket "${id}" does not exist`)
     if (current.status === 'ended') return current

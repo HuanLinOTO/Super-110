@@ -102,6 +102,31 @@ describe('TicketBoard', () => {
     expect(second.ended?.by).toBe('person')
   })
 
+  it('hands out the ticket a conclusion just delivered, so the board can close it', () => {
+    const board = new TicketBoard()
+    board.create(draft({ id: 'tk-1' }), NOW)
+    // Still working: a progress line is not a result, so nothing is delivered.
+    board.report('tk-1', { kind: 'progress', text: '在查了', at: NOW + 1 }, NOW + 1)
+    expect(board.delivered(draft().threads[0]!.thread)).toBeUndefined()
+    // The worker handed the result over. That is the ticket, and it stays the
+    // ticket until it is closed.
+    board.report('tk-1', { kind: 'ready', text: '根因是没挂载', at: NOW + 2 }, NOW + 2)
+    expect(board.delivered(draft().threads[0]!.thread)?.id).toBe('tk-1')
+  })
+
+  it('delivers the newest result only, because one message answers one piece of work', () => {
+    const board = new TicketBoard()
+    board.create(draft({ id: 'tk-1' }), NOW)
+    board.report('tk-1', { kind: 'ready', text: '旧的', at: NOW + 1 }, NOW + 1)
+    board.create(draft({ id: 'tk-2' }), NOW + 2)
+    board.report('tk-2', { kind: 'ready', text: '新的', at: NOW + 3 }, NOW + 3)
+    expect(board.delivered(draft().threads[0]!.thread)?.id).toBe('tk-2')
+    // Closing the delivered one promotes nothing: tk-1 is a second answer, and
+    // a subsequent conclusion will close it on its own turn.
+    board.end('tk-2', 'super', '结论已发出', NOW + 4)
+    expect(board.delivered(draft().threads[0]!.thread)?.id).toBe('tk-1')
+  })
+
   it('filters by status and by thread', () => {
     const board = new TicketBoard()
     board.create(draft({ id: 'tk-1' }), NOW)

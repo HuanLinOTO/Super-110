@@ -231,6 +231,18 @@
     sseIntervalMs: 2000
     endedLimit: 20
 
+# --------------------------------------------------------------- 图片 ------
+# 出图是 worker 的一项普通能力：有人要一张图，那是一件活，走派单。router 看不见它。
+#
+# 凭据是这个插件自己的事，走 NEARTOKEN_API_KEY 环境变量，不在这份文件里。
+- id: ui-neartoken-provider
+  name: dsh-neartoken
+  config:
+    imageGeneration:
+      enabled: true
+      models:
+        gpt-image-2.5-sunburst: "[低价][促销] GPT Image"
+
 # ------------------------------------------------------------ 投机执行 ------
 # 唯一一个会为没人要的请求花推理预算的包。要不要为「群里自发的讨论」付费是部署
 # 的决定，不是代码的决定，所以镜像里它默认关。要开就在这里写 disabled: false

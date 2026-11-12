@@ -1,6 +1,6 @@
 # The @super110/panel bundle patch.
 #
-# The IM-specific panel: ticket board, group policy, outbound preview. Everything
+# The IM-specific panel: ticket board and group policy. Everything
 # else a person watches (roster, jobs, unanswered questions, goals) is a harness
 # panel and is not redrawn here.
 #

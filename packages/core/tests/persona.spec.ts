@@ -21,9 +21,13 @@ describe('PERSONA', () => {
     expect(PERSONA).not.toContain('3509949348')
   })
 
-  it('states the single-sentence ceiling that keeps replies IM-shaped', () => {
-    expect(PERSONA).toContain('只有一句话')
-    expect(PERSONA).toContain('30个字')
+  it('asks for short replies without turning that into a ceiling', () => {
+    // Brevity is this character's way of speaking, not a limit the codebase
+    // enforces: the same session answers pull-request comments, and "30 个字"
+    // there was a rule against being useful.
+    expect(PERSONA).toContain('默认极简')
+    expect(PERSONA).not.toContain('30个字')
+    expect(PERSONA).not.toContain('严禁超过')
   })
 })
 

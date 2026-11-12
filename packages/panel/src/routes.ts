@@ -35,7 +35,7 @@ import {
   type SectionRegistry,
 } from './settings.ts'
 import { sectionsOf, type TicketSections } from './views.ts'
-import { accept, parseCancel, parsePreview, parseSettingsWrite, reject, type Validated } from './validate.ts'
+import { accept, parseCancel, parseSettingsWrite, reject, type Validated } from './validate.ts'
 
 /** A request body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -566,29 +566,6 @@ export function createPanel(options: PanelOptions): Panel {
           return
         }
         send(200, await describeChoices(agentPresets, permissionPresets))
-        return
-      }
-
-      if (rest === '/api/preview') {
-        if (method !== 'POST') {
-          methodNotAllowed('POST')
-          return
-        }
-        if (!originAllowed(req)) {
-          fail(403, 'cross-origin write refused')
-          return
-        }
-        const body = await readJson(req)
-        if (!body.ok) {
-          fail(body.status, body.error)
-          return
-        }
-        const input = parsePreview(body.value)
-        if (!input.ok) {
-          fail(input.status, input.error)
-          return
-        }
-        send(200, service.previewOutbound(input.value))
         return
       }
 

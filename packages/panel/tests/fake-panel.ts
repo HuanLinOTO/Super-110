@@ -13,8 +13,6 @@ import type {
   PanelRequest,
   PanelResponse,
   PanelService,
-  PreviewInput,
-  PreviewView,
   SourceHealthView,
   SourceKindView,
   TicketView,
@@ -43,7 +41,6 @@ export class FakeService implements PanelService {
   readonly stages = new Map<string, string>()
   readonly cancelled: { id: string; reason: string }[] = []
   readonly retried: string[] = []
-  readonly previewed: PreviewInput[] = []
   /** How many times the conversation was dropped. */
   resets = 0
   /** What the health card draws; a test fills this in. */
@@ -127,11 +124,6 @@ export class FakeService implements PanelService {
     if (this.reconnectError !== undefined) return Promise.reject(this.reconnectError)
     this.reconnected.push([kind, instance])
     return Promise.resolve()
-  }
-
-  previewOutbound(input: PreviewInput): PreviewView {
-    this.previewed.push(input)
-    return { ok: true, kind: input.kind ?? 'progress', message: '→ ' + (input.text ?? '') }
   }
 }
 

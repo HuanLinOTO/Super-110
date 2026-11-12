@@ -17,10 +17,8 @@ function config(overrides: Partial<Config> = {}): Config {
     superTurnTimeoutMs: 900_000,
     watchdogIntervalMs: 5000,
     maxToolRounds: 20,
-    longDocMinChars: 200,
     leadUpCount: 8,
     md2imgMaxMarkdownChars: 8_000,
-    replyMaxChars: 60,
     maxOutputTokens: 32_768,
     llmProvider: 'newapi',
     llmModel: 'GLM5.2N',
@@ -333,18 +331,6 @@ describe('admin-only groups', () => {
   it('lets a configured admin speak without a platform role', async () => {
     const h = harness({ config: { adminOnlyGroups: ['747348481'], admins: ['10001'] } })
     expect(await h.service.ingest('onebot', 'default', event())).toBe('woken')
-  })
-})
-
-describe('outbound preview', () => {
-  it('judges a reply against the conversation that just spoke', async () => {
-    const h = harness()
-    await h.service.ingest('onebot', 'default', event())
-    expect(h.service.previewOutbound({ text: '好' }).ok).toBe(true)
-  })
-
-  it('has nothing to preview before anyone speaks', () => {
-    expect(harness().service.previewOutbound({ text: '好' }).kind).toBe('no-thread')
   })
 })
 

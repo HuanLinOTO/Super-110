@@ -24,14 +24,12 @@ import {
   fetchSources,
   reconnectSource,
   postTicketAction,
-  previewOutbound,
   resetSession,
   runDream,
   type ChoiceTable,
   type DebugView,
   type DreamView,
   type ModelCatalog,
-  type PreviewView,
   type SettingsSnapshot,
   type SourceHealth,
   type SourceKind,
@@ -288,9 +286,6 @@ export function PanelPage(): ReactElement {
   const [sources, setSources] = useState<readonly SourceHealth[]>([])
   const [kinds, setKinds] = useState<readonly SourceKind[]>([])
   const [section, setSection] = useState<string | undefined>(undefined)
-  const [draft, setDraft] = useState('')
-  const [preview, setPreview] = useState<PreviewView | undefined>(undefined)
-  const [previewError, setPreviewError] = useState<string | undefined>(undefined)
   // Two steps, not a dialog: the first click arms, the second one deletes.
   const [confirmingDelete, setConfirmingDelete] = useState(false)
 
@@ -432,13 +427,6 @@ export function PanelPage(): ReactElement {
   const openSettings = (id: string): void => {
     setSection(id)
     setView('settings')
-  }
-
-  const runPreview = (): void => {
-    setPreviewError(undefined)
-    void previewOutbound(draft, 'conclusion')
-      .then((result) => setPreview(result))
-      .catch((cause: unknown) => setPreviewError(cause instanceof Error ? cause.message : String(cause)))
   }
 
   const core = entryValue(settings, CORE_NS)
@@ -635,30 +623,6 @@ export function PanelPage(): ReactElement {
                   <dd>{modelText(choice.effort, effort?.name)}</dd>
                 </dl>
               </button>
-
-              <section className="s110-card">
-                <header>
-                  <span>出站预览</span>
-                  <span className="s110-spacer" />
-                  <button className="s110-text" type="button" onClick={runPreview}>预览</button>
-                </header>
-                <textarea
-                  className="s110-input"
-                  rows={3}
-                  placeholder="等待输出…"
-                  value={draft}
-                  onChange={(event) => setDraft(event.currentTarget.value)}
-                />
-                {previewError === undefined ? null : <div className="s110-error">{previewError}</div>}
-                {preview === undefined ? null : (
-                  <div
-                    className={preview.ok ? 's110-report' : 's110-error'}
-                    title={preview.message}
-                  >
-                    {preview.kind} · {preview.message}
-                  </div>
-                )}
-              </section>
             </div>
           </div>
 

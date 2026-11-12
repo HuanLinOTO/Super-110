@@ -64,7 +64,7 @@ PASS: send_group_msg → {"message_id":1856942927}
 | 启动恢复 | `Orchestrator.recover()` + `Dispatcher.retry()`：按票据里保存的原任务文本重新派发（worker 是 activation，活不过进程） |
 | 票据持久化 | `BoardPersistence`（`super110_ticket` / `super110_group` 两个域，写链串行，失败只告警）；没有 storage domain 时退化为内存 |
 | 待答问题注入情境 | `situationalContext()` 有「卡在等人回答」段，但 `report.questioned` **至今没有写入点**（工人没有回报工具，见陷阱 57），所以这段永远不会触发 |
-| 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/previewOutbound/currentAttachments` |
+| 服务契约方法 | `listTickets/getTicket/cancelTicket/retryTicket/stageOf/groupPolicy/setGroupPolicy/currentAttachments` |
 | 契约测试套件 | `packages/core/src/testing/contract.ts` 导出 `describeSourceContract` / `describeToolContract`，并自证「会拒绝坏实现」 |
 | 打断 e2e 的 worker 半边 | `packages/core/tests/interrupt.spec.ts`：人插话 → turn 被 cancel、**worker 的 signal 仍未 abort**、worker 完成、结果进票据、`dispose` 次数为 0 |
 | panel 三块 + SSE | `packages/panel`：REST + 内容不变不重发的 SSE；界面只有一套（React，走 `dsh.client` 挂进 shell 侧栏），手写的那套 `page.ts` 已删——它长年停在「三栏平铺所有票」，没有二级票据页也没有删除控件，`GET /super110` 于是展示了一个更旧的产品 |

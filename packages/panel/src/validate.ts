@@ -9,7 +9,6 @@
  * @module @super110/panel/validate
  */
 
-import type { PreviewInput } from './contract.ts'
 
 /** A parsed value, or the status and message to answer with. */
 export type Validated<T> =
@@ -34,25 +33,6 @@ export function accept<T>(value: T): Validated<T> {
  */
 export function reject(error: string): Validated<never> {
   return { ok: false, status: 400, error }
-}
-
-/**
- * Read a list of strings: every entry non-empty, trimmed, order kept.
- *
- * @param field - field name, for the error message.
- * @param raw - the raw JSON value.
- * @returns the normalized ids.
- */
-function readIds(field: string, raw: unknown): Validated<string[]> {
-  if (!Array.isArray(raw)) return reject(field + ' must be an array of strings')
-  const ids: string[] = []
-  for (const entry of raw as unknown[]) {
-    if (typeof entry !== 'string') return reject(field + ' must be an array of strings')
-    const trimmed = entry.trim()
-    if (trimmed === '') return reject(field + ' must not contain an empty entry')
-    ids.push(trimmed)
-  }
-  return accept(ids)
 }
 
 /** A config patch plus the revision it was written against. */
@@ -113,38 +93,4 @@ export function parseCancel(body: unknown): Validated<{ reason: string }> {
   const reason = raw.trim()
   if (reason === '') return reject('reason must not be empty')
   return accept({ reason })
-}
-
-/**
- * Parse an outbound preview request.
- *
- * @param body - the decoded request body.
- * @returns text, kind and attachments, in the shape the router takes.
- */
-export function parsePreview(body: unknown): Validated<PreviewInput> {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    return reject('body must be a JSON object')
-  }
-  const record = body as Record<string, unknown>
-  const text = record['text']
-  if (text !== undefined && typeof text !== 'string') return reject('text must be a string')
-  const kind = record['kind']
-  if (kind !== undefined && kind !== 'progress' && kind !== 'conclusion') {
-    return reject("kind must be 'progress' or 'conclusion'")
-  }
-  const rawAttachments = record['attachments']
-  let attachments: string[] | undefined
-  if (rawAttachments !== undefined) {
-    const parsed = readIds('attachments', rawAttachments)
-    if (!parsed.ok) return parsed
-    attachments = parsed.value
-  }
-  const hasText = typeof text === 'string' && text.trim() !== ''
-  const hasFiles = attachments !== undefined && attachments.length > 0
-  if (!hasText && !hasFiles) return reject('text or attachments is required')
-  return accept({
-    ...(typeof text === 'string' ? { text } : {}),
-    ...(kind === undefined ? {} : { kind }),
-    ...(attachments === undefined ? {} : { attachments }),
-  })
 }

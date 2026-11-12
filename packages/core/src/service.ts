@@ -187,10 +187,7 @@ export class Orchestrator {
     this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket))
 
     this.pool = new WorkerPool(config.maxWorkers)
-    this.replies = new ReplyOrchestrator(this.router, {
-      replyMaxChars: config.replyMaxChars,
-      longDocMinChars: config.longDocMinChars,
-    })
+    this.replies = new ReplyOrchestrator(this.router)
 
     this.spawner = new SubagentSpawner({
       ctx,
@@ -987,30 +984,6 @@ export class Orchestrator {
     }))
   }
 
-  /**
-   * Judge a reply without sending it — what the panel's preview shows.
-   *
-   * @param input - text, kind and attachments as they would be sent.
-   * @returns whether it would go out, and why not when it would not.
-   */
-  previewOutbound(input: {
-    text?: string
-    kind?: 'progress' | 'conclusion'
-    attachments?: readonly string[]
-  }): { ok: boolean; kind: string; message: string } {
-    const thread = this.lastThread
-    if (thread === undefined) return { ok: false, kind: 'no-thread', message: '还没有任何会话，无从预览。' }
-    const kind = input.kind ?? 'conclusion'
-    const rejection = this.replies.inspect({
-      thread,
-      kind,
-      ...(input.text === undefined ? {} : { text: input.text }),
-      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
-    })
-    if (rejection !== undefined) return { ok: false, kind: rejection.kind, message: this.replies.explain(rejection) }
-    return { ok: true, kind, message: '可以发出。' }
-  }
-
   /** Local paths of the attachments on the message being answered. */
   currentAttachments(): string[] {
     return [...this.lastAttachments]
@@ -1241,15 +1214,6 @@ export class Super110 extends Service {
   /** Forget the conversation: its history, its tickets and its queued replies. */
   resetSession(): Promise<{ sessionId: string; tickets: number }> {
     return this.core.resetSession()
-  }
-
-  /** Judge a reply without sending it. */
-  previewOutbound(input: {
-    text?: string
-    kind?: 'progress' | 'conclusion'
-    attachments?: readonly string[]
-  }): { ok: boolean; kind: string; message: string } {
-    return this.core.previewOutbound(input)
   }
 
   /** Local paths attached to the message currently being answered. */

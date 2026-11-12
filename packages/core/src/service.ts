@@ -164,6 +164,14 @@ export class Orchestrator {
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
   private lastWakeAt: number | undefined
+  /**
+   * Global tools the router is denied, which is exactly what its workers have
+   * and it does not.
+   *
+   * Kept because the router has to be told: one that reasons from its own
+   * toolset concludes the deployment cannot do what it delegates perfectly well.
+   */
+  private forbiddenTools: readonly string[] = []
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
   /**
@@ -383,6 +391,10 @@ export class Orchestrator {
       this.hostLog('warn', 'could not list the global tools: ' + (error instanceof Error ? error.message : String(error)))
       return
     }
+
+    // Recorded even when nothing is denied, so the prompt describes this
+    // deployment rather than the last one.
+    this.forbiddenTools = forbidden
 
     if (forbidden.length === 0) {
       this.hostLog('info', 'super boundary: the global layer holds nothing beyond the whitelist')
@@ -861,8 +873,22 @@ export class Orchestrator {
   }
 
   situationalContext(): string {
+    // What the workers have and the router does not — first, because it is true
+    // whether or not anything is running, and because a router reasoning from
+    // its own toolset will deny the deployment a capability it delegates
+    // perfectly well. One told a worker "there is no text-to-image tool this
+    // time" and pushed it into drawing with System.Drawing.
+    const handover =
+      this.forbiddenTools.length === 0
+        ? []
+        : [
+            '【你的下属】',
+            '它们各有自己的会话，装的是另一套工具；全局工具里它们有而你没有的是：' + this.forbiddenTools.join('、') + '。',
+            '它们另外还有 shell、文件读写、检索和后台任务。要画图、要网页原文、要读写文件、要在某个目录里跑命令，就派活给它们，不要因为自己手上没有就说做不到。',
+          ]
+
     const open = this.board.list({ status: 'open' })
-    if (open.length === 0) return ''
+    if (open.length === 0) return handover.join('\n')
     const lines = open.slice(0, 8).map((ticket) => {
       const stage = this.dispatcher.stageOf(ticket.id) ?? 'unknown'
       const latest = ticket.reports.at(-1)
@@ -881,6 +907,7 @@ export class Orchestrator {
       .slice(0, 5)
       .map((ticket) => '- ' + ticket.id + ' 在等人回答：' + (ticket.reports.at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 60))
     return [
+      ...(handover.length === 0 ? [] : [...handover, '']),
       '【正在进行的活】',
       ...lines,
       ...(hidden > 0 ? ['（还有 ' + hidden + ' 件未列出）'] : []),

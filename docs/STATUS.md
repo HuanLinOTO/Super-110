@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-10 · `pnpm check` = **1145 tests passed / 2 skipped / 89 spec files**，typecheck 覆盖 **17 个包**（core + 十个 adaptor + tool-image-gen / tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-11 · `pnpm check` = **1194 tests passed / 2 skipped / 93 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -71,7 +71,6 @@ PASS: send_group_msg → {"message_id":1856942927}
 | 两个预设都是 PTC | `super110-router` 与 `super110-worker` 都挂 `dsh-tool-executor-ptc`；真机 GUI 会话头部显示 `Super-110 Router`，Super 在 PTC 下调 `super110_status` 拿到了真实票据；worker 在 PTC 下用 pwsh 查到 Node v26.8.1 |
 | client 半包 `sidebar.panellist` | `src/client/` → tsdown 打包成 `lib/client.js`（9.4 kB，CJS + `window.__ModuleLoader__` 封装）；真机 GUI 里侧边栏出现「十一灵」入口，点开是票据页（见下「真机证据」第 7 行） |
 | md2img 内联 marked / katex / mermaid | 生成 HTML 时就渲染公式；mermaid 按需内联 5.4 MB bundle，8 s 超时**降级成代码块**而不是整卡失败；真浏览器实测**零网络请求** |
-| image-gen 参考图四来源 | 路径 / http(s) / data URL / `"session"`（经 `configureImageGen` 由 core 提供当前消息附件） |
 | OneBot 反向 WS + 文件出站 + mock 断言 | `src/reverse.ts`（node:http 手写最小 RFC6455，Bearer 校验，无 `ws` 依赖）、file 段、`expectAction/waitForAction` |
 | 附件区分图片与文件 | `OutboundAttachment` + `attachmentOf(path)`：按扩展名判断，工具侧仍是路径字符串 |
 | 召回（`session_search` 等 5 个工具） | 装 `@deepseek-ai/dsh-session-query` + `-sqlite` + `tool-session-query`，并在 profile 里用 `- insert:` 新增行。真机工具面已出现 `session_search / session_event_search / session_trace / session_event_trace / session_event_read` |
@@ -122,7 +121,6 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 | `scripts/verify-gateway.mjs` | 网关四项能力（流式 usage / tool calling / json_schema / `off → reasoning_tokens=0`） | `SKIP` + exit 0 |
 | `scripts/verify-md2img.mjs` | 真实 Chromium 渲染一张卡片到 `tmp-md2img/`；`--smoke` 用 `scripts/fixtures/card-smoke.md` | — |
 | `scripts/verify-onebot-send.mjs` | 经真实 OneBot 发一条消息（`--group` / `--user` 必填，绝不猜目标） | 无 endpoint 或无目标时 `SKIP` + exit 0 |
-| `scripts/verify-image-gen.mjs` | 用一张参考图打真编辑接口，断言走的是 `edits` 而不是 `reference` 回退（回退时 exit 2） | 无 endpoint/key/image 时 `SKIP` + exit 0 |
 | `scripts/dev-run.mjs` | 用 `.dsh-dev` 的 `refs:` 注入环境变量后启动 dev 实例，密钥不进 shell 历史 | — |
 | `scripts/dev-link.mjs` | 把全部包链进一个 profile | — |
 
@@ -160,7 +158,7 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 30. **subagent 的 `cwd` 必须自己建**：`startActivation({ request: { cwd } })` 的目录由 session 边界校验为「存在的绝对目录」，不建就是 `working-directory: directory does not exist`，而且失败发生在 worker 启动之前——票据上只剩一条 failed，看不出是目录问题。**第一次真机派活就踩了这个**（工单 tk-1 / tk-2 各一次）。
 31. **preset 提供的工具在 `setup` 里查不到**：`installTools(agentCtx)` 跑的时候 preset 世界还在组装，`tools.definitions()` 只能看到全局层（瘦 profile 下就一个 `working_directory`）。同理 `tools.restrict` 只认**全局**工具名，preset 挂的 agent 级工具禁不掉——所以 PTC/预设化之后，**边界必须由预设内容决定**（`tool-fs` 的 `write:false`），restrict 只当全局兜底。
 32. **preset 里列插件就得给 required config**：`dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 没有默认值，漏了就 `invalid config`，worker 直接起不来（票据上只有一条 "worker failed to start"）。
-33. **从 bundles 里挪走一个包，必须留在 dependencies 里**：把 md2img / image-gen 改成「由预设挂载、不进 bundles」之后，若同时删掉 profile 的 dependency，preset 就解析不到包名。bundles 决定「谁是全局世界」，dependencies 决定「包在不在 node_modules」。
+33. **从 bundles 里挪走一个包，必须留在 dependencies 里**：把 md2img 改成「由预设挂载、不进 bundles」之后，若同时删掉 profile 的 dependency，preset 就解析不到包名。bundles 决定「谁是全局世界」，dependencies 决定「包在不在 node_modules」。
 34. **PTC 需要 `ctx.ptcRuntime`**：stock base bundle 提供；缺了不是降级，是**启动直接失败**。
 35. **`packages/*/src` 里会有编译脏产物，且它们会遮蔽源码**：一次没有 `outDir` 的 `tsc` 把 42 个 `.js`/`.d.ts` 吐在了源码旁边，之后 vitest 解析 `@super110/core` → `src/index.js`（旧产物）而不是 `src/index.ts`，**测试一直在跑旧代码**。症状是「源码明明改了、测试还是老行为」。修法：删掉它们，并在 `.gitignore` 里挡住。
 36. **心跳不能当 liveness**：worker 没有任何进度通道，`heartbeatAt` 只在它报告时更新，而正在干活的 worker 天生沉默。按「60 s 没报告」去 `interrupt`，**杀的是真在干活的活**：实测一个需要三分钟的研究任务在 60 秒被中断两次，报错是 `worker stopped with "aborted"`，看起来像 worker 崩了。现在沉默只记一条 note，杀 worker 只由墙钟（10 min）决定。
@@ -201,14 +199,16 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 55. **看板上「已结束」是真话但没有用**：stage 只说明票停了，不说明它停得好不好——七张结束的票肩并肩写着「已结束」，人还是得逐张读报告才知道哪张成了。状态胶囊在结束之后改用最后一次报告的 kind（`ready`/`failed`/`dropped` → 就绪/失败/放弃），只有进行中才说阶段。同一条经验的另外两面：**一票一卡**（挤在同一列表里，目标、来源、结果抢一行，结果永远输），**操作按钮 hover 才出现**（每张票养两个按钮，比它上面那行结论更响）——但键盘 `:focus-within` 和 `@media (hover: none)` 都要能把按钮拿回来，只认鼠标的隐藏交互等于删功能。
 58. **一套面板只能有一个渲染**：`packages/panel` 曾同时有 `page.ts`（手写 HTML + 内联 CSS + 原生 DOM）和 `client/PanelPage.tsx`（React，走 `dsh.client` 挂进 shell）。两边都活着：侧栏点开是 React 的，直接开 `GET /super110` 是手写的。改一边另一边的界面就旧一版，到最后一屏 16 张票铺开、没有计数、没有删除按钮，却还是「能用」的样子——比坏掉更难发现。删掉手写那套，`/super110` 只留一句话指向侧栏。判据：如果两个东西都能渲染同一份数据，其中一个迟早不再是你以为的那个。
 56. **看板放不下「所有东西」**：一票一卡解决了「结果被挤没」，但七张票一屏放不完，看板于是又变成一张长列表——而看板要回答的只是「现在有没有要我处理的事」。所以看板只留**一张**票：等人 → 正在 → 最近结束，列表本身就是这个顺序，因此「第一张」就是全部规则。整卡可点进二级列表；列表是单列全宽、不带右栏，报告挤在 300px 的上下文列里就不叫报告了。入口提示只有 `7 ›` 两个字符——数字说明还有几条，箭头说明能点——但它随 hover 变亮：一张会动的卡不等于一张看得出来能点的卡。
-59. **挂在 preset 里的工具，不能又在 bundle 顶层挂一份**：`tool-md2img` / `tool-image-gen` 两边各挂一次，于是有两份实例——preset 装配决定「谁看得见」，bundle 顶层那行决定「配置存在哪」。设置页编辑的是顶层那份（它有 schema、有 revision），router 实际执行的却是 preset 那份（跑 schema 默认值）。改宽度、换 endpoint，全都静默不生效。
+59. **挂在 preset 里的工具，不能又在 bundle 顶层挂一份**：`tool-md2img` 曾在预设和 bundle 顶层各挂一次，于是有两份实例——preset 装配决定「谁看得见」，bundle 顶层那行决定「配置存在哪」。设置页编辑的是顶层那份（它有 schema、有 revision），router 实际执行的却是 preset 那份（跑 schema 默认值）。改宽度、换 endpoint，全都静默不生效。
 
     更哑的是日志：`super cannot use: md2img` 看着像「router 用不了 md2img」，其实 `tools.restrict` 的 deny 只作用于**全局层**——`view()` 里本 scope 自己注册的工具无条件可见（`own.tools` 那一支根本不走 `admits`），router 一直用的是 preset 那份。**诊断和真 bug 完全是两件事**：日志说 A 坏了，A 没坏，坏的是 B（配置改不动），而 B 一声不响。
 
-    现在两个呈现工具都只在顶层挂一次，router 通过 `SUPERVISOR_ALLOW` 拿（呈现是回话的形态，不是派出去的活），worker 从全局层白捡。教训是通用的：**一个包如果有 settings 分区，它的行 id 就是它的配置地址，那个 id 只能有一个实例**。
+    现在两个呈现工具都不在预设里：md2img 是本仓的一个顶层行，`generate_image` 是图片插件自己的全局注册。router 通过 `SUPERVISOR_ALLOW` 拿（呈现是回话的形态，不是派出去的活），worker 从全局层白捡。教训是通用的：**一个包如果有 settings 分区，它的行 id 就是它的配置地址，那个 id 只能有一个实例**。
 
 57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `listenGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `172701496` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:747348481` 和 `private:3509949348` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `listen` 名单里写全了地址的条目，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发（前提是名单写的是完整地址，见第 60 条）。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。
 
 60. **一张名单胜过多张名单，代价是「猜」必须换成「写清楚」**：`listenGroups` / `listenPrivate` / `listenIssues` 曾按会话种类分三张表。三张表是同一个问题的三个副本——「这个会话是不是我的」——而这个问题跟种类无关。后果是每来一种新的会话形态就要加一个配置字段，`chat` 那一档干脆没有字段可进，永远进不了名单。合成一张 `listen` 之后条目本身就是会话地址 `source:instance:channel:channelId`，种类写在地址里，不必再靠「它在哪张表里」表达。
 
     代价落在 `addressable()`：裸 id 条目推不出会话地址（它既不说实例也不说种类），旧代码拿「上一个说话的来源」来补，那正是 QQ 群号变成 Telegram 私聊的路子。所以裸 id 只参与准入判断，不建可发送目标——没人写过话的会话必须写全地址才发得出去，见过话的本来就在表里。半截地址（两段、三段）一律丢弃而不是按最长前缀猜：读它就得猜省掉的是哪一段，而这个猜测决定机器人在哪些房间里说话。
+
+61. **同名工具只能有一个注册者，撞名要删掉而不是关掉**：`@super110/tool-image-gen` 和 `dsh-neartoken` 都注册 `generate_image`，于是各关一边——自建那行 `disabled: true`、neartoken 的 `imageGeneration.enabled: false`——整个部署一个画图工具都没有，而两边都「看起来配好了」。更隐蔽的是白名单：`SUPERVISOR_ALLOW` 里写的是 `image_gen`，真名是 `generate_image`，从不匹配，router 从来没有过这个工具，日志里也不会有一行。判据：**白名单写的是别人注册的名字时，去核对方的注册名，别凭记忆**；撞名也不要靠两个开关拼出一个「正好」的状态——关掉一个、删掉另一个是两件事，只做前一件就是把自己骗过去。

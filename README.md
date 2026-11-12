@@ -31,7 +31,6 @@ packages/
 ├── adaptor-github/    @super110/adaptor-github    GitHub issue / PR 评论（REST 轮询）
 ├── panel/             @super110/panel             WebUI 面板（票据 / 群策略 / 出站预览）
 ├── tool-md2img/       @super110/tool-md2img       markdown → 图片（Super 用它回长内容）
-├── tool-image-gen/    @super110/tool-image-gen    图片生成（edits 真编辑优先）
 └── bundle/            @super110/bundle            汇总 patch，一次挂载全部
 ```
 
@@ -194,7 +193,6 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 | 引用名 | 用途 |
 |---|---|
 | `SUPER110_LLM_API_KEY` | 对话模型（OpenAI 兼容 provider） |
-| `SUPER110_IMAGE_API_KEY` | 图片生成（与对话 key 是两把） |
 
 两个边界值得单独记住：
 

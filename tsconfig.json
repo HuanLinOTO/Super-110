@@ -16,7 +16,6 @@
     { "path": "./packages/adaptor-wecom" },
     { "path": "./packages/adaptor-qqbot" },
     { "path": "./packages/adaptor-github" },
-    { "path": "./packages/tool-image-gen" },
     { "path": "./packages/tool-md2img" },
     { "path": "./packages/memory" },
     { "path": "./packages/dreaming" },

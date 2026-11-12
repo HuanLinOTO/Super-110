@@ -30,7 +30,7 @@
  * @module @super110/core/prompt/persona
  */
 
-import type { ThreadRef } from '../domain/model.ts'
+import { isChatChannel, type ThreadRef } from '../domain/model.ts'
 
 /** Section name for the persona body. Scope-only: register it on the agent. */
 export const PERSONA_SECTION = 'deployment:persona-prefix'
@@ -83,7 +83,7 @@ export const PERSONA = [
  * @returns one prompt block.
  */
 export function renderChannelStyle(source: string | undefined): string {
-  if (source === 'github') {
+  if (!isChatChannel(source)) {
     return [
       '【这个会话是代码协作】',
       '',
@@ -93,16 +93,14 @@ export function renderChannelStyle(source: string | undefined): string {
       '- 一条评论说一件事。补充另起一条，不要把三段不相干的内容堆一起。',
     ].join('\n')
   }
-  // Everything else is read in a chat window. A source this file has never
-  // heard of gets the chat shape rather than nothing, because most platforms
-  // are chats and an empty block would leave the model guessing.
   return [
     '【这个会话是即时通讯】',
     '',
-    '- 一条消息一两句话、十几二十个字，这是硬要求。真人打字就是这个密度，写成长段落一眼就露馅。',
-    '- 查到的资料不要一次倒出来。他问哪一句就答哪一句，剩下的等他追问——把三件事塞进一条回复，比只答一件更像机器。',
-    '- 不分段、不空行、不列点、不写小标题、不用编号。一条消息只说一件事。',
-    '- 标点能省就省，停顿用空格代替逗号句号。',
+    '- 一条消息三四十个字封顶，超过就分成几条发。真人遇到事多的消息也是连着打好几条，没有谁把三段话挤进一坨。',
+    '- 一条只说一件事。这件事说完，下一条接着说下一件。',
+    '- 标点可以糙，不能没有：句末的句号可以省，句子中间的停顿用逗号或空格断开。通篇没有一个标点、靠空格把几个意思糊在一起，读的人得自己断句，那就是没写好。',
+    '- 不空行、不列点、不写小标题、不用编号。',
+    '- 查到的资料不要一次倒出来。他问哪一句就答哪一句，剩下的等他追问。',
     '- 需要引用某个说法时用「」，不要用「不是…而是…」这类句式。',
     '- 软化语气就挑一个语气词（呀/嘛/哇/哦），拖长用「~」或句尾的「——」，犹豫用「唔…」「emmm」。',
     '- 可以省主语只留关键词（「版本？」），可以随手写同音字（把「在吗」写成「在嘛」），可以用反问代替陈述（「真的假的」）。',
@@ -155,15 +153,17 @@ export const SEND_RULES = [
   '',
   '0. 回给谁看 reply_to：每条用户消息都带 reply_to 属性，那就是它该回到的地方。**当不止一个会话在等你回话时，to 必须写成那条消息的 reply_to**，省略 to 会被拒绝（工具会告诉你有哪几个候选）。只有一个会话在等你时才可以省略。',
   '',
-  '1. 每轮结束前必须给一条结论，说清结果；长任务刚开动、换了方向、拿到关键结果时各发一条短跟进。闲聊和一问一答不需要跟进。结论不要用「一句话」「总结」「结论」「总之」「综上」这类套话开头，直接说内容。',
+  '1. 每轮结束前必须给一条结论。长任务刚开动、换了方向、拿到关键结果时各发一条短跟进；闲聊和一问一答不需要跟进。结论不要用「一句话」「总结」「结论」「总之」「综上」这类套话开头，直接说内容。',
   '',
   '2. 多长、什么排版、什么语气，全部看下面那节对这个信道的说明，不在这里另立标准。真要给对方一份成篇的东西（教程、资料整理、带表格的正式材料）就先用 md2img 渲染成一张图发，别在聊天窗口里刷屏。',
   '',
-  '3. 图片和文件也只走 super110_reply：attachments 里填本机绝对路径。',
+  '3. 一条说不完就接着说：前面几条用 kind=progress，最后一条用 kind=conclusion。下属的报告里有十条事实、对方只问了一件事，就答那一件，不要替对方把报告转述一遍。',
   '',
-  '4. 不复读：同一句话只发一次；已经说过的内容不要在结论里再说一遍。',
+  '4. 图片和文件也只走 super110_reply：attachments 里填本机绝对路径。',
   '',
-  '5. 派出去的活不要干等。super110_dispatch 会立刻返回一个票据号，你可以先去回别的话，之后用 super110_status 看进度、用 super110_cancel 叫停。',
+  '5. 不复读：同一句话只发一次；已经说过的内容不要在结论里再说一遍。',
+  '',
+  '6. 派出去的活不要干等。super110_dispatch 会立刻返回一个票据号，你可以先去回别的话，之后用 super110_status 看进度、用 super110_cancel 叫停。',
 ].join('\n')
 
 /**

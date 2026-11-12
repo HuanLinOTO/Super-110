@@ -78,17 +78,27 @@ describe('renderChannelStyle', () => {
     // while still writing three paragraphs. The chat window needs a size, and
     // this block is the only part of the prompt that knows which window it is.
     const chat = renderChannelStyle('onebot')
-    expect(chat).toContain('一两句话')
-    expect(chat).toContain('十几二十个字')
+    expect(chat).toContain('三四十个字')
+    expect(chat).toContain('分成几条发')
     expect(chat).toContain('不要一次倒出来')
-    expect(chat).toContain('不分段')
+    expect(chat).toContain('不空行')
+  })
+
+  it('keeps punctuation from collapsing into one unbroken run', () => {
+    // The message that produced this rule went out as 「离职是真的 昨天董事会
+    // 公告加 8-K 他辞了 CEO 但原因不是跑路 是纽约时报先扒他密友 Alice Huang…」
+    // — breaking on spaces was right, dropping every mark was not. A reader had
+    // to punctuate it themselves before it meant anything.
+    const chat = renderChannelStyle('onebot')
+    expect(chat).toContain('不能没有')
+    expect(chat).toContain('自己断句')
   })
 
   it('leaves the code channel free to be long', () => {
     // The paragraph that fixed the group chat is exactly what a pull-request
     // review must not have: a reasoning chain cannot be done in twenty
     // characters, and a ceiling here would be a rule against being useful.
-    expect(renderChannelStyle('github')).not.toContain('一两句话')
+    expect(renderChannelStyle('github')).not.toContain('三四十个字')
     expect(renderChannelStyle('github')).not.toContain('不要一次倒出来')
   })
 })
@@ -157,6 +167,15 @@ describe('SEND_RULES', () => {
 
   it('says plainly that raw assistant text is not delivered', () => {
     expect(SEND_RULES).toContain('正文不会发给用户')
+  })
+
+  it('tells the model how to send several messages in a row', () => {
+    // Splitting an answer is now what the outbound layer does to a long one, so
+    // the prompt has to describe the same shape or the two disagree: several
+    // progress lines and one conclusion.
+    expect(SEND_RULES).toContain('kind=progress')
+    expect(SEND_RULES).toContain('kind=conclusion')
+    expect(SEND_RULES).toContain('就答那一件')
   })
 
   it('leaves length to the channel block instead of licensing it here', () => {

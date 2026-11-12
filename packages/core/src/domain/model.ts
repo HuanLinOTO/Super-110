@@ -66,6 +66,27 @@ export function threadLabel(thread: ThreadRef): string {
   return thread.source + ':' + thread.instance + ':' + thread.channel + ':' + thread.channelId
 }
 
+/**
+ * Whether this conversation is read in a chat window.
+ *
+ * The one place the judgement is made, because two things depend on it and they
+ * must not disagree: the prompt block that shapes how long an answer is, and
+ * the outbound path that decides whether that answer leaves as one message or
+ * several. A bot told to write short and delivering one wall of text is worse
+ * than either rule on its own.
+ *
+ * `github` is the only channel that is not a chat — an issue comment is read
+ * once, sitting down, and a reasoning chain does not fit in forty characters.
+ * A platform this project has never heard of is a chat, because most are, and
+ * guessing wrong in that direction costs a short answer rather than a wall.
+ *
+ * @param source - the source kind that owns the thread.
+ * @returns true when the window is a chat.
+ */
+export function isChatChannel(source: string | undefined): boolean {
+  return source !== 'github'
+}
+
 /** One piece of non-text content carried by an inbound message. */
 export const attachmentRefSchema = z.object({
   kind: z.enum(['image', 'file', 'audio', 'video']),

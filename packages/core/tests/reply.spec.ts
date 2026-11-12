@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ThreadRef } from '../src/domain/model.ts'
-import { ReplyOrchestrator } from '../src/outbound/reply.ts'
+import { CHAT_CHUNK_CHARS, ReplyOrchestrator, splitForChat } from '../src/outbound/reply.ts'
 import { SourceRouter } from '../src/outbound/router.ts'
 import type { DeliverReceipt, OutboundMessage, SourceHost } from '../src/source/contract.ts'
 
@@ -12,7 +12,7 @@ const thread: ThreadRef = {
   channelName: 'sharepoint',
 }
 
-function wire(): {
+function wire(source = 'onebot'): {
   router: SourceRouter
   reply: ReplyOrchestrator
   sent: { thread: ThreadRef; message: OutboundMessage }[]
@@ -28,7 +28,7 @@ function wire(): {
     log: () => {},
   }
   const router = new SourceRouter()
-  router.bind('onebot', 'default', host)
+  router.bind(source, 'default', host)
   return { router, reply: new ReplyOrchestrator(router), sent, delivered: () => sent.length }
 }
 
@@ -94,15 +94,16 @@ describe('ReplyOrchestrator', () => {
     if (!result.ok) expect(result.reason).toBe('empty')
   })
 
-  // The ceiling that used to live here is gone: how much to say belongs to the
-  // conversation. A pull-request review is paragraphs, and refusing it because a
-  // chat window likes one-liners made a whole channel unreachable.
+  // The ceiling that used to live here is gone: refusing a long answer made a
+  // whole channel unreachable. What happens to one now depends on the channel —
+  // a review keeps it whole, a chat delivers it as several messages — and no
+  // channel loses a word.
   it('sends a long body as text, whatever the channel', async () => {
     const w = wire()
     const body = '这次改动把票据的出口补上了。'.repeat(20)
     const result = await w.reply.send({ thread, kind: 'conclusion', text: body })
     expect(result.ok).toBe(true)
-    expect(w.sent[0]?.message.text).toBe(body)
+    expect(w.sent.map((sent) => sent.message.text).join('')).toBe(body)
   })
 
   it('keeps the line breaks the writer put there', async () => {
@@ -138,6 +139,72 @@ describe('ReplyOrchestrator', () => {
     const long = '好'.repeat(80)
     const result = await w.reply.send({ thread, kind: 'conclusion', text: long })
     expect(result.ok).toBe(true)
-    expect(w.sent[0]?.message.text).toBe(long)
+    expect(w.sent.length).toBeGreaterThan(1)
+    expect(w.sent.map((sent) => sent.message.text).join('')).toBe(long)
+  })
+
+  it('sends a long chat answer as several messages, in order', async () => {
+    const w = wire()
+    // 线上真发出去过的那一条：120 字，靠空格断句，通篇没有一个标点。
+    const long =
+      '离职是真的 昨天董事会公告加 8-K 他辞了 CEO 但原因不是跑路 是纽约时报先扒他密友 Alice Huang 被情报界认定中方人员 11号又爆他和下属的婚外情 董事会才逼他走 联合国施压是瞎编的 施压的是国会两党'
+    const result = await w.reply.send({ thread, kind: 'conclusion', text: long })
+    expect(result.ok).toBe(true)
+    expect(w.sent.length).toBeGreaterThan(1)
+    for (const sent of w.sent) {
+      expect([...(sent.message.text ?? '')].length).toBeLessThanOrEqual(CHAT_CHUNK_CHARS)
+    }
+    expect(w.sent.map((sent) => sent.message.text).join(' ').replace(/\s+/g, '')).toBe(long.replace(/\s+/g, ''))
+  })
+
+  it('does not split a code review, where the paragraphs are the point', async () => {
+    const w = wire('github')
+    const body = '这次改动把票据的出口补上了。'.repeat(20)
+    const review = { ...thread, source: 'github', channel: 'issue', channelId: 'HuanLinOTO/BotTest#1' }
+    const result = await w.reply.send({ thread: review, kind: 'conclusion', text: body })
+    expect(result.ok).toBe(true)
+    expect(w.sent.length).toBe(1)
+    expect(w.sent[0]?.message.text).toBe(body)
+  })
+
+  it('keeps attachments on the last message, after the words', async () => {
+    const w = wire()
+    await w.reply.send({ thread, kind: 'conclusion', text: '好'.repeat(80), attachments: ['/tmp/card.png'] })
+    expect(w.sent.at(-1)?.message.attachments).toEqual(['/tmp/card.png'])
+    expect(w.sent.slice(0, -1).every((sent) => sent.message.attachments === undefined)).toBe(true)
+  })
+})
+
+describe('splitForChat', () => {
+  const wall =
+    '离职是真的 昨天董事会公告加 8-K 他辞了 CEO 但原因不是跑路 是纽约时报先扒他密友 Alice Huang 被情报界认定中方人员 11号又爆他和下属的婚外情 董事会才逼他走 联合国施压是瞎编的 施压的是国会两党'
+
+  it('leaves a message that was already short exactly as it was', () => {
+    expect(splitForChat('在')).toEqual(['在'])
+  })
+
+  it('returns nothing for text that is only whitespace', () => {
+    expect(splitForChat('   ')).toEqual([])
+  })
+
+  it('breaks the unpunctuated wall into messages under the limit', () => {
+    const chunks = splitForChat(wall)
+    expect(chunks.length).toBeGreaterThan(2)
+    for (const chunk of chunks) expect([...chunk].length).toBeLessThanOrEqual(CHAT_CHUNK_CHARS)
+  })
+
+  it('moves the breaks without losing a word', () => {
+    const strip = (text: string): string => text.replace(/\s+/g, '')
+    expect(strip(splitForChat(wall).join(''))).toBe(strip(wall))
+  })
+
+  it('prefers a sentence-ending mark over cutting mid-clause', () => {
+    const chunks = splitForChat('第一句在这里结束了。第二句也在这里结束了。第三句补一点把它顶过去', 20)
+    expect(chunks[0]).toBe('第一句在这里结束了。')
+  })
+
+  it('cuts a run that has neither punctuation nor a space to break on', () => {
+    const chunks = splitForChat('好'.repeat(120), 50)
+    expect(chunks).toEqual(['好'.repeat(50), '好'.repeat(50), '好'.repeat(20)])
   })
 })

@@ -87,6 +87,23 @@ acme.sh --install-cert -d s110.example.com --ecc \
 改完 `docker compose restart`。启动日志里会出现 `[super110] local overlay: …`，
 没有这一行就是文件不在那个路径上。
 
+走 `.env` 的是**环境变量型**凭据（`SUPER110_LLM_API_KEY`、`NEARTOKEN_API_KEY`）：
+插件配置里只写变量名，值由 compose 的 `env_file` 注入容器。走
+`local.patch.yml` 的是**配置字段型**凭据（飞书的 `appId`/`appSecret`、GitHub 的
+`token`）：这些字段在各自 schema 里是普通字符串，没有 `apiKeyEnv` 那种间接。
+
+## 准入名单
+
+`listenMode` / `listen` / `owners` 只有一处，在 `deploy/profile/cordis.patch.yml`
+的 `super110-core` 行里。名单之外的入站消息在内核就被丢掉，不进模型也不进票据板，
+日志里是 `[super110] dropped not-listening from …`。
+
+平台前缀不能省——同一个数字在 QQ 和飞书上是两个地方。群号、私聊号、飞书
+`chat_id`（`oc_` 开头）、飞书 `open_id`（`ou_` 开头）混在一张表里，靠前缀区分。
+
+改这个要 `SUPER110_RESET_PROFILE=1` 重建 profile 才生效：它在种子模板里，不在
+`local.patch.yml` 里。
+
 ## 升级
 
 ```sh

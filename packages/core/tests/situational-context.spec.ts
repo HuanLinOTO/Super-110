@@ -94,8 +94,10 @@ describe('situational context', () => {
   it('is empty while nothing is running, so an idle prompt stays small', async () => {
     const { service, contexts } = orchestrator()
     await service.start()
-    // Identity and situation; both say nothing useful yet.
-    expect(contexts.map((entry) => entry.name)).toEqual(['super110:self', 'super110:situation'])
+    // Identity, channel and situation. The first two say nothing useful yet;
+    // the channel block still names the default shape, which is how the model
+    // knows a chat is not a review thread.
+    expect(contexts.map((entry) => entry.name)).toEqual(['super110:self', 'super110:channel', 'super110:situation'])
     expect(situation(contexts)).toBe('')
     // No source connected, so the bot has no account to name — and inventing
     // one would be worse than saying nothing.

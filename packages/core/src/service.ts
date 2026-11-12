@@ -220,6 +220,9 @@ export class Orchestrator {
           // Queued input survives: the turn is what is wedged, not the request.
           agent?.cancel({ kind: 'hook', reason }, { keepInbox: true })
         },
+        wakeSuper: (tickets) => {
+          this.nudgeSuper(tickets)
+        },
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
@@ -651,6 +654,35 @@ export class Orchestrator {
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
     return 'woken'
+  }
+
+  /**
+   * Tell the resident session that finished work is waiting to be delivered.
+   *
+   * A notice, not a person's words: there is nothing to answer, one thing to do.
+   * It names the tickets so the model does not have to read the whole board to
+   * find out what changed.
+   *
+   * @param tickets - open tickets whose newest report is a result.
+   */
+  private nudgeSuper(tickets: readonly Ticket[]): void {
+    const agent = this.superSession.peek()
+    if (agent === undefined) return
+    const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
+    agent.followup(
+      createUserMessage({
+        content: [
+          {
+            type: 'text',
+            text:
+              '<notice>下属已经干完，结果还没交给人：' + lines +
+              '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
+          },
+        ],
+        source: { kind: 'super110', form: 'notice', summary: boundContextSummary('下属完成'), sourceKind: 'super110' },
+      }),
+    )
+    this.hostLog('info', 'woke super for ' + tickets.map((ticket) => ticket.id).join(', '))
   }
 
   /**

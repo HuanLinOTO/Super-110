@@ -17,12 +17,12 @@ declare module '@deepseek-ai/dsh-llm' {
       /** A one-line account of what arrived. */
       readonly form: 'notice'
       readonly summary: string
-      /** Which source kind produced it (`onebot`). */
+      /** Which source kind produced it (`onebot`); `super110` for the kernel's own notices. */
       readonly sourceKind: string
       /** Source-level thread identity, when it came from a thread. */
-      readonly threadKey: string
-      /** Whether this was a wake (addressed to the bot) or ambient traffic. */
-      readonly addressed: boolean
+      readonly threadKey?: string
+      /** Whether a person was talking to the bot; absent on the kernel's own notices. */
+      readonly addressed?: boolean
     }
   }
 }

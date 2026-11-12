@@ -23,6 +23,7 @@ function harness(options: { superRunning?: boolean; superStartedAt?: number } = 
   const board = new TicketBoard()
   const interrupts: string[] = []
   const cancelled: string[] = []
+  const woke: string[][] = []
   let clock = T0
   const watchdog = new Watchdog(
     {
@@ -37,6 +38,9 @@ function harness(options: { superRunning?: boolean; superStartedAt?: number } = 
       cancelSuper: (reason) => {
         cancelled.push(reason)
       },
+      wakeSuper: (tickets) => {
+        woke.push(tickets.map((ticket) => ticket.id))
+      },
       now: () => clock,
     },
     policy,
@@ -46,12 +50,52 @@ function harness(options: { superRunning?: boolean; superStartedAt?: number } = 
     watchdog,
     interrupts,
     cancelled,
+    woke,
     advance(ms: number) {
       clock += ms
     },
     at: () => clock,
   }
 }
+
+describe('Watchdog nudges', () => {
+  // The gap this closes: a worker finishes, the result lands on the board, and
+  // nobody is told. On a quiet day the next person to speak can be hours away,
+  // and the answer was ready the whole time.
+  it('wakes the resident session when a result is waiting to be delivered', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.report('tk-1', { kind: 'ready', text: '白屏是缓存没失效', at: T0 }, T0)
+    h.watchdog.sweep()
+    expect(h.woke).toEqual([['tk-1']])
+  })
+
+  it('says it once, not once per sweep', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.report('tk-1', { kind: 'ready', text: '白屏是缓存没失效', at: T0 }, T0)
+    h.watchdog.sweep()
+    h.advance(5000)
+    h.watchdog.sweep()
+    expect(h.woke).toHaveLength(1)
+  })
+
+  it('leaves a busy session alone, because the next sweep will find it idle', () => {
+    const h = harness({ superRunning: true })
+    h.board.create(draft(), T0)
+    h.board.report('tk-1', { kind: 'ready', text: '查清楚了', at: T0 }, T0)
+    h.watchdog.sweep()
+    expect(h.woke).toEqual([])
+  })
+
+  it('stays quiet while a worker is still working', () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.report('tk-1', { kind: 'progress', text: '还在查', at: T0 }, T0)
+    h.watchdog.sweep()
+    expect(h.woke).toEqual([])
+  })
+})
 
 describe('Watchdog heartbeat', () => {
   it('reports a silent worker without killing it, because silence is not a wedge', () => {

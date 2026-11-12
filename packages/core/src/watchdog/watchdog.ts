@@ -35,6 +35,11 @@ export type WatchdogAction =
   | { readonly kind: 'fail-ticket'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'demote'; readonly ticketId: string; readonly to: 'review' | 'dropped'; readonly reason: string }
   | { readonly kind: 'cancel-super'; readonly reason: string }
+  /**
+   * Settled work is waiting to be told to somebody: a worker finished and nobody
+   * has delivered what it produced.
+   */
+  | { readonly kind: 'wake-super'; readonly ticketIds: readonly string[] }
 
 export interface WatchdogDeps {
   readonly board: TicketBoard
@@ -44,6 +49,15 @@ export interface WatchdogDeps {
   /** When the resident session's current turn started, epoch ms. */
   readonly superTurnStartedAt: () => number | undefined
   readonly cancelSuper: (reason: string) => void
+  /**
+   * Ask the resident session to look at results nobody has delivered.
+   *
+   * A finished worker is not an event the resident session can see: the ticket
+   * holds the outcome, and Super is the only one who can turn it into words. Left
+   * to a poll, the result sits on the board until the next person happens to
+   * speak — which on a quiet day is never.
+   */
+  readonly wakeSuper: (tickets: readonly Ticket[]) => void
   readonly now?: () => number
 }
 
@@ -52,6 +66,9 @@ export class Watchdog {
     private readonly deps: WatchdogDeps,
     private readonly policy: WatchdogPolicy,
   ) {}
+
+  /** Results already handed to the resident session, so one outcome wakes it once. */
+  private nudged = ''
 
   private get now(): number {
     return this.deps.now?.() ?? Date.now()
@@ -84,7 +101,40 @@ export class Watchdog {
       actions.push({ kind: 'cancel-super', reason })
     }
 
+    const nudged = this.nudge(actions)
+    if (nudged !== undefined) this.deps.wakeSuper(nudged)
+
     return actions
+  }
+
+  /**
+   * Wake the resident session about finished work nobody has delivered.
+   *
+   * Every other action in this sweep is about something going wrong. This one is
+   * about something having gone right: the worker is done, the result is on the
+   * board, and no person has seen it. Handling it here rather than in the settle
+   * callback keeps two properties — a busy Super is never interrupted mid-turn
+   * (the next sweep finds it idle), and three workers finishing together produce
+   * one wake-up instead of three.
+   *
+   * @param actions - the sweep's findings, appended to.
+   * @returns the tickets to announce, or undefined when there is nothing new.
+   */
+  private nudge(actions: WatchdogAction[]): readonly Ticket[] | undefined {
+    const waiting = this.deps.board
+      .list({ status: 'open' })
+      .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
+    if (waiting.length === 0) {
+      this.nudged = ''
+      return undefined
+    }
+    // Keyed by revision as well as id: a ticket that was restarted and produced a
+    // second result is news again, and the same one is not.
+    const signature = waiting.map((ticket) => ticket.id + ':' + String(ticket.revision)).join(',')
+    if (signature === this.nudged || this.deps.superRunning()) return undefined
+    this.nudged = signature
+    actions.push({ kind: 'wake-super', ticketIds: waiting.map((ticket) => ticket.id) })
+    return waiting
   }
 
   private inspectTicket(ticket: Ticket, now: number): WatchdogAction | undefined {

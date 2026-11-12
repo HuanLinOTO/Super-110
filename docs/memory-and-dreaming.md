@@ -68,6 +68,10 @@ A 路径把写路径和工作路径分开：任务进行中的模型判断耐久
 
 落盘：`MEMORY.md` 增改一行；只重写受影响的 topic；新条目 `provisional`，被真实任务用过才 `active`；整目录 git commit。
 
+**现在这条路是通的**：模型只写一份**变更集**（`action: add | update | delete` + topic + scope + evidence + 正文），落盘由 `@super110/dreaming/apply` 执行——解析、查墓碑、写文件、维护 `MEMORY.md` 索引，并把每一条的结果记进 `dreams/<日期>/applied.md`。删除是退休不是删：条目改成 `superseded`、退出索引，正文留在磁盘上（§6）。墓碑优先于任何模型判断。
+
+在这一步之前，整条流水线是断的：梦每晚想清楚、写好候选，然后没有人消费 `candidates.md`。
+
 ### 4.4 门槛
 
 | 条件 | `user_stated` | `inferred` |

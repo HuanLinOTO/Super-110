@@ -525,6 +525,9 @@ importers:
       '@super110/core':
         specifier: workspace:^
         version: link:../core
+      '@super110/memory':
+        specifier: workspace:^
+        version: link:../memory
 
   packages/memory:
     devDependencies:

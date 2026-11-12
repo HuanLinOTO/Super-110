@@ -15,9 +15,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { claimSettingsSection, defaultRoute, type SettingsGroupClaim } from '@super110/core'
+import type { MemoryStore } from '@super110/memory'
+import { applyChanges, parseChanges, renderChangelog, type AppliedChange } from './apply.ts'
 import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
 import { renderDreamPrompt } from './prompt.ts'
 
+export * from './apply.ts'
 export * from './collect.ts'
 export * from './prompt.ts'
 
@@ -127,6 +130,8 @@ export interface DreamResult {
   readonly ran: boolean
   readonly reason?: string
   readonly candidates: string
+  /** What the change set did, one line per change attempted. */
+  readonly applied?: readonly AppliedChange[]
   /**
    * Whether the file carries candidate entries.
    *
@@ -181,6 +186,14 @@ export interface DreamHost {
   logProblem?(): string | undefined
   tickets(since: number): readonly TicketFact[]
   runAgent(input: { prompt: string; maxTokens: number; model: string }): Promise<void>
+  /**
+   * The memory tree a dream writes into.
+   *
+   * Optional because the memory package is what publishes it: a profile that
+   * mounted dreaming without memory gets proposals on disk and nothing applied,
+   * which is exactly the old behaviour rather than a crash.
+   */
+  readonly memoryOf?: () => MemoryStore | undefined
 }
 
 function readText(path: string): string {
@@ -274,6 +287,28 @@ export class DreamEngine {
   }
 
   /**
+   * Carry out the change set a dream just wrote.
+   *
+   * A dream with no memory tree to write into leaves its proposals on disk and
+   * says so: that is the old behaviour, and it is better than pretending the
+   * night produced something durable.
+   *
+   * @param paths - this dream's files.
+   * @param text - the change set, as the dream wrote it.
+   * @returns one result per change; undefined when there is nothing to apply.
+   */
+  private applyChanges(paths: DreamPaths, text: string): AppliedChange[] | undefined {
+    const changes = parseChanges(text)
+    if (changes.length === 0) return undefined
+    const store = this.host.memoryOf?.()
+    if (store === undefined) return undefined
+    const date = localDate(this.now())
+    const applied = applyChanges(changes, { store, lastSeen: date })
+    writeFileSync(join(paths.output, '..', 'applied.md'), renderChangelog(date, applied), 'utf8')
+    return applied
+  }
+
+  /**
    * Run one dream.
    * @param force - skip the signal check (a person asked for it).
    * @returns what happened, including the candidate text for the caller to read.
@@ -323,6 +358,11 @@ export class DreamEngine {
     await this.host.runAgent({ prompt, maxTokens: this.config.maxTokens, model: this.config.model })
 
     const candidates = readText(paths.output)
+    // Applying is the second half of the judgement: the model decided what to
+    // believe, this decides where it goes. A dream that proposed nothing writes
+    // nothing; a dream whose proposals cannot be carried out leaves a changelog
+    // saying so rather than a file nobody reads.
+    const applied = this.applyChanges(paths, candidates)
     if (candidates.trim() !== '') {
       mkdirSync(join(paths.marker, '..'), { recursive: true })
       writeFileSync(paths.marker, String(now), 'utf8')
@@ -332,6 +372,7 @@ export class DreamEngine {
       candidates,
       wrote: hasCandidates(candidates),
       outputPath: paths.output,
+      ...(applied === undefined ? {} : { applied }),
       events: window.events.length,
       tickets: window.tickets.length,
     }
@@ -560,6 +601,9 @@ function mount(ctx: Context, config: Config): void {
   const engine = new DreamEngine(
     {
       stateDirOf: () => super110.stateDir,
+      // Read at use time: the memory package publishes this during its own
+      // `apply`, which may run after this one.
+      memoryOf: () => (super110 as { memory?: MemoryStore }).memory,
       sessionIdOf: () => super110.session.sessionId,
       ownersOf: () => super110.owners,
       logProblem: () => hostService<SessionQuery>(ctx, 'sessionQuery') === undefined
@@ -620,7 +664,7 @@ function mount(ctx: Context, config: Config): void {
       defineTool({
         name: 'super110_dream',
         description:
-          '做一次梦：把这段时间的会话和票据过一遍，提炼成下次能照着做的候选规则，写在 memory/dreams/<日期>/candidates.md 里。只产出候选，不改任何现有记忆。主人说「该想想了」「整理一下记忆」时用它。返回里 wrote 是这次到底有没有写出候选：false 且 events 大于 0 说明梦跑了但没有可固化的东西，不是失败。',
+          '做一次梦：把这段时间的会话和票据过一遍，提炼成下次能照着做的规则，并直接改进记忆（新增 / 改写 / 退休三个动作，退休只摘索引不删文件）。整轮的变更记在 memory/dreams/<日期>/applied.md 里。主人说「该想想了」「整理一下记忆」时用它。返回里 wrote 是这次到底有没有写出变更：false 且 events 大于 0 说明梦跑了但没有可固化的东西，不是失败。',
         parameters: {
           force: { type: 'boolean', description: '可选。true 表示跳过信号检查直接做一次。' },
         },

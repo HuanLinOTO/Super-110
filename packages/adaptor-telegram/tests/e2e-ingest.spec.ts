@@ -40,10 +40,9 @@ function config(): Config {
     permissionPreset: 'workspace-write',
     workerAgentPreset: 'super110-worker',
     owners: [String(OWNER)],
-    // Qualified on purpose: the same number on another platform must not open
-    // anything here, and this is the config form that says so.
-    listenGroups: ['telegram:' + String(GROUP)],
-    listenPrivate: ['telegram:' + String(OWNER)],
+    // Full addresses on purpose: the same number on another platform, or in
+    // another kind of chat on this one, must not open anything here.
+    listen: ['telegram:default:group:' + String(GROUP), 'telegram:default:private:' + String(OWNER)],
   }
 }
 

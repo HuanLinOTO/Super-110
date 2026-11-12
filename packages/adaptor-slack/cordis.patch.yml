@@ -7,10 +7,10 @@
 # 这里不要 selfId：Slack 自己会用 auth.test 回答「我是谁」，让运维再填一遍同一个
 # 事实就多了一个会和平台不一致的真相来源。
 #
-# 频道白名单不在这里，在 core 的 listenGroups / listenPrivate：准入由 core 对所有
-# 平台统一决定，第二个平台不能自己发明一套「谁能叫醒机器人」。写
-# `slack:C0123456` 或 `slack:D0123456`（频道 id 第一位说明是频道还是私聊），
-# 这样和别的平台的同名 id 不会互相打开。
+# 频道白名单不在这里，在 core 的 listen 名单：准入由 core 对所有平台统一决定，第二
+# 个平台不能自己发明一套「谁能叫醒机器人」。写 `slack:default:group:C0123456` 或
+# `slack:default:private:D0123456`（频道 id 第一位就说明是频道还是私聊），这样和别的
+# 平台的同名 id 不会互相打开。
 
 - insert:
     - id: super110-slack

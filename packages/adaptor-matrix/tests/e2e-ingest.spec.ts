@@ -25,10 +25,9 @@ function config(): Config {
   return coreConfigSchema({
     stateDir: '',
     owners: [OWNER],
-    // Qualified on purpose: a room id is only unique within a platform, and a
+    // Full addresses on purpose: a room id is only unique within a platform, and a
     // direct room is a room id here, not a user id.
-    listenGroups: ['matrix:' + ROOM],
-    listenPrivate: ['matrix:' + DM],
+    listen: ['matrix:default:group:' + ROOM, 'matrix:default:private:' + DM],
     // No lead-up reads: every test here is about admission, and a history read
     // would add a request per wake-up.
     leadUpCount: 0,

@@ -60,12 +60,11 @@ export interface TicketView {
 
 /** Who may talk to Super-110, and who is privileged. */
 export interface GroupPolicyView {
-  /** Whether the two lists admit or exclude. */
+  /** Whether {@link GroupPolicyView.listen} admits or excludes. */
   readonly listenMode: 'allowlist' | 'denylist'
-  readonly listenGroups: readonly string[]
+  /** Conversations the list names, at either length of address. */
+  readonly listen: readonly string[]
   readonly adminOnlyGroups: readonly string[]
-  readonly listenPrivate: readonly string[]
-  readonly listenIssues: readonly string[]
   readonly owners: readonly string[]
 }
 

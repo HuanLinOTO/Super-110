@@ -29,7 +29,7 @@ const ITEM_SCHEMA = {
   meta: { default: {} },
   dict: {
     token: { type: 'string', meta: { role: 'secret', default: '' } },
-    listenGroups: { type: 'array', inner: { type: 'string' } },
+    listen: { type: 'array', inner: { type: 'string' } },
     maxWorkers: { type: 'natural', meta: { default: 3 } },
   },
 }
@@ -160,10 +160,10 @@ describe('plainConfig', () => {
   it('merges objects and replaces arrays and scalars wholesale', () => {
     expect(
       plainConfig(
-        { maxWorkers: 3, listenGroups: ['a', 'b'], limits: { turns: 30, wall: 3600 } },
-        { listenGroups: ['c'], limits: { turns: 10 } },
+        { maxWorkers: 3, listen: ['a', 'b'], limits: { turns: 30, wall: 3600 } },
+        { listen: ['c'], limits: { turns: 10 } },
       ),
-    ).toEqual({ maxWorkers: 3, listenGroups: ['c'], limits: { turns: 10, wall: 3600 } })
+    ).toEqual({ maxWorkers: 3, listen: ['c'], limits: { turns: 10, wall: 3600 } })
   })
 
   it('answers the inherited layer when the profile says nothing', () => {
@@ -218,16 +218,16 @@ describe('section registry', () => {
 describe('readRow', () => {
   it('shows the value in effect: the inherited layer with the profile override merged in', () => {
     const editor = new FakeEditor().add('super110-core', {
-      inherited: { maxWorkers: 3, listenGroups: ['1001'] },
-      override: { listenGroups: ['2002'] },
+      inherited: { maxWorkers: 3, listen: ['1001'] },
+      override: { listen: ['2002'] },
     })
     const row = readRow(editor.configuration()[0]!)
-    expect(row?.value).toEqual({ maxWorkers: 3, listenGroups: ['2002'] })
+    expect(row?.value).toEqual({ maxWorkers: 3, listen: ['2002'] })
     // raw is the override alone: that is what the document holds.
-    expect(row?.raw).toEqual({ listenGroups: ['2002'] })
+    expect(row?.raw).toEqual({ listen: ['2002'] })
     // The revision tracks the value in effect, which is what `edit` compares
     // against — not the override the document happens to spell out.
-    expect(row?.revision).toBe(revisionOf({ maxWorkers: 3, listenGroups: ['2002'] }))
+    expect(row?.revision).toBe(revisionOf({ maxWorkers: 3, listen: ['2002'] }))
     expect(row?.title).toBe('@super110/super110-core')
   })
 
@@ -419,17 +419,17 @@ describe('POST /api/settings/:ns', () => {
 
   it('drops a mask that came back unchanged, so an untouched token survives the write', async () => {
     const editor = new FakeEditor().add('super110-onebot', {
-      override: { token: 'real-token', listenGroups: ['1001'] },
+      override: { token: 'real-token', listen: ['1001'] },
     })
     const { response } = await hit(panelOf({ configEditor: editor }), {
       url: BASE + '/api/settings/super110-onebot',
       method: 'POST',
-      body: { patch: { token: SECRET_MASK, listenGroups: ['2002'] } },
+      body: { patch: { token: SECRET_MASK, listen: ['2002'] } },
     })
 
     expect(response.status).toBe(200)
     // The mask must never become the token; the real one is what stays written.
-    expect(editor.rows[0]?.override).toEqual({ token: 'real-token', listenGroups: ['2002'] })
+    expect(editor.rows[0]?.override).toEqual({ token: 'real-token', listen: ['2002'] })
     expect(editor.written[0]).not.toMatchObject({ token: SECRET_MASK })
   })
 

@@ -29,9 +29,9 @@
 # structured mention list — the @ is literal text — so the display name is the
 # only way to tell "the bot was addressed" from "somebody said its name".
 #
-# listenGroups / listenPrivate stay in core's config: admission is decided once
-# for every source, so a second platform cannot invent its own answer to "who
-# may wake the bot". Write `wecom/<chatid>` there to keep a WeCom group from
+# The listening list stays in core's config: admission is decided once for every
+# source, so a second platform cannot invent its own answer to "who may wake the
+# bot". Write `wecom:default:group:<chatid>` there to keep a WeCom group from
 # sharing an id with a chat elsewhere.
 
 - insert:

@@ -70,9 +70,9 @@ GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器
 
 两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
 
-听力名单写成 `platform:id` 就是为多平台准备的：`telegram/-1001234567890` 和裸的 QQ 群号不会互相冒充，因为 Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字。裸 id 仍然匹配所有平台，单平台部署一个字都不用改。
+听力名单只有一张，两个长度。写全 `feishu:default:private:oc_000000000000` 就只开这一个会话；只写 id 就是每个平台、每种会话都算，单平台部署一个字都不用改。四个部分各自防一种冒充：平台（Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字）、实例、会话种类（群和私聊可以是同一个号码）、会话 id。
 
-GitHub 的会话有自己一张表 `listenIssues`，地址写成 `github:owner/repo#12`。分隔符是冒号：`owner/repo#12` 自带斜杠，裸写时它就是一整个 channel id，加了 `github:` 才能保证别的平台上恰好同名的仓库不会被一起打开。
+两段、三段的半截地址不算数——读它就得猜省掉的是哪一段，而这个猜测决定机器人在哪些房间里说话。会话 id 是第三个冒号之后的全部，所以 GitHub 的 `owner/repo#12`、Matrix 的 `!abc:server` 里自带的分隔符不会被拆开。
 
 每个平台能读到的东西不一样。读不到的内核会降级成一句人话，不会编：
 
@@ -200,7 +200,7 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 | 字段 | 管什么 | 空值含义 |
 |---|---|---|
-| `listenMode` + `listenGroups` / `listenPrivate` / `listenIssues` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
+| `listenMode` + `listen` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
 | `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
 
 听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。

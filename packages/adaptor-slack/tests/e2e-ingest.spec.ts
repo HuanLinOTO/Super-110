@@ -46,10 +46,9 @@ function config(): Config {
     adminOnlyGroups: [],
     persona: '',
     listenMode: 'allowlist',
-    // Qualified by platform on purpose: the same id on another platform is another
+    // Full addresses on purpose: the same id on another platform is another
     // conversation.
-    listenGroups: ['slack:' + GROUP],
-    listenPrivate: ['slack:' + DM],
+    listen: ['slack:default:group:' + GROUP, 'slack:default:private:' + DM],
   }
 }
 

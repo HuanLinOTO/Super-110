@@ -20,9 +20,9 @@
 # Feishu (open.feishu.cn) and Lark international (open.larksuite.com) differ
 # only in that host.
 #
-# listenGroups / listenPrivate stay in core's config: the core decides admission
-# for every source at once. Write `feishu:<chat_id>` there to keep one Feishu
-# chat from sharing a number with a QQ group.
+# The listening list stays in core's config: the core decides admission for every
+# source at once. Write `feishu:default:private:<chat_id>` there to keep one
+# Feishu chat from sharing an id with a QQ group.
 
 - insert:
     - id: super110-feishu

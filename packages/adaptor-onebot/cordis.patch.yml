@@ -4,9 +4,9 @@
 # loop against nothing. Fill in endpoint / token / selfId from your OneBot
 # implementation, then set disabled: false (or flip it in Settings -> Plugins).
 #
-# listenGroups / listenPrivate are the *listening* boundary and live in core's
-# config, not here: the core decides admission for every source at once, so a
-# second platform cannot invent its own idea of who may wake the bot.
+# The listening list is that boundary and lives in core's config, not here: the
+# core decides admission for every source at once, so a second platform cannot
+# invent its own idea of who may wake the bot.
 
 - insert:
     - id: super110-onebot

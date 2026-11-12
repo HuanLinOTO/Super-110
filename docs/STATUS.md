@@ -58,7 +58,7 @@ PASS: send_group_msg → {"message_id":1000000001}
 | 缺口 | 落点 |
 |---|---|
 | Super 侧能力边界 | `SUPERVISOR_ALLOW`（默认空）+ 在 `setup` 内一次 `ctx.tools.restrict({deny})`，集合来自当刻的全局层；不可用时只告警不阻拦启动 |
-| 发信目标 | `Orchestrator.addressable()`：见过的会话 ∪ `listenGroups` / `listenPrivate`。`findThread` 搜索它，拒绝提示也列它——一张表。`sendTargets` 已删除：两张平行表一配就错配，且它列出的目标当时根本解析不出来 |
+| 发信目标 | `Orchestrator.addressable()`：见过的会话 ∪ `listen` 名单里写全了地址的条目。`findThread` 搜索它，拒绝提示也列它——一张表。`sendTargets` 已删除：两张平行表一配就错配，且它列出的目标当时根本解析不出来 |
 | `adminOnlyGroups` | `gate.maySpeak()`：仅群 owner/admin 或配置里的 owner 能唤醒；与实际 store 覆盖合并 |
 | `persona` 可覆盖 | `SuperSession` 的 `persona` 选项，空则用内置十一灵 |
 | 启动恢复 | `Orchestrator.recover()` + `Dispatcher.retry()`：按票据里保存的原任务文本重新派发（worker 是 activation，活不过进程） |
@@ -207,4 +207,8 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 
     现在两个呈现工具都只在顶层挂一次，router 通过 `SUPERVISOR_ALLOW` 拿（呈现是回话的形态，不是派出去的活），worker 从全局层白捡。教训是通用的：**一个包如果有 settings 分区，它的行 id 就是它的配置地址，那个 id 只能有一个实例**。
 
-57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `listenGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `20002` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:20001` 和 `private:10001` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `listenGroups` / `listenPrivate`，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。
+57. **两条平行的白名单必然错配，而且错配时一声不响**：`sendTargets` 和 `listenGroups` 表达同一件事。dev 配置里前者 2 条、后者 2 个群，其中 `20002` 落了单——机器人听得见、回不了。更糟的是 `findThread` 只认「这个进程见过的会话」，所以 `sendTargets` 自己列出的 `group:20001` 和 `private:10001` **也解析不出来**（`unknown-target`），白名单等于不存在；模型被「可用的」（未答会话）和「允许的」（白名单）两张互不一致的清单来回打，试了 4 次后放弃，把话写进了助手正文——而正文从不发送。现在只有一张表：`Orchestrator.addressable()` = 见过的会话 ∪ `listen` 名单里写全了地址的条目，`findThread` 与拒绝提示共用它，配置里的私聊没聊过也能发（前提是名单写的是完整地址，见第 60 条）。附带两条：`explain()` 那句「换一个 to，或者只在这里说」是**谎言**（`tools/reply.ts` 的模块注释写着助手正文从不发送），已删；发送成功现在打一行 `sent conclusion to …`——之前成功是完全静默的，这才是「日志零报错」和「人一条没收到」能同时成立的原因。工人没有回报工具这条同样在这里记一笔：`questioned` 字段有定义、有读取、**没有写入点**。
+
+60. **一张名单胜过多张名单，代价是「猜」必须换成「写清楚」**：`listenGroups` / `listenPrivate` / `listenIssues` 曾按会话种类分三张表。三张表是同一个问题的三个副本——「这个会话是不是我的」——而这个问题跟种类无关。后果是每来一种新的会话形态就要加一个配置字段，`chat` 那一档干脆没有字段可进，永远进不了名单。合成一张 `listen` 之后条目本身就是会话地址 `source:instance:channel:channelId`，种类写在地址里，不必再靠「它在哪张表里」表达。
+
+    代价落在 `addressable()`：裸 id 条目推不出会话地址（它既不说实例也不说种类），旧代码拿「上一个说话的来源」来补，那正是 QQ 群号变成 Telegram 私聊的路子。所以裸 id 只参与准入判断，不建可发送目标——没人写过话的会话必须写全地址才发得出去，见过话的本来就在表里。半截地址（两段、三段）一律丢弃而不是按最长前缀猜：读它就得猜省掉的是哪一段，而这个猜测决定机器人在哪些房间里说话。

@@ -30,8 +30,9 @@ function config(): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    listenGroups: ['100', '200'],
-    listenPrivate: ['900'],
+    // Full addresses: the list is the one statement of where the bot belongs, and
+    // a bare id cannot say which instance or which kind of conversation it means.
+    listen: ['mem:default:group:100', 'mem:default:group:200', 'mem:default:private:900'],
   }
 }
 
@@ -212,7 +213,7 @@ describe('reply targets come from the listening lists, not from history', () => 
   })
 
   it('says the deployment can speak nowhere instead of naming a format', async () => {
-    const h = await readyWith({ listenGroups: [], listenPrivate: [] })
+    const h = await readyWith({ listen: [] })
     const result = await h.reply.execute({ text: '好' })
     expect(result['reason']).toBe('no-thread')
     expect(String(result['message'])).toContain('名单是空的')

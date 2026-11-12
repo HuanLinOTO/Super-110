@@ -116,12 +116,11 @@ const RESERVED_RUN_CODE = 'run_code'
 
 /** What a deployment allows, as the panel edits it. */
 export interface GroupPolicyView {
-  /** Whether the two lists admit or exclude. */
+  /** Whether {@link GroupPolicyView.listen} admits or excludes. */
   readonly listenMode: ListenMode
-  readonly listenGroups: readonly string[]
+  /** Conversations the list names, at either length of address. */
+  readonly listen: readonly string[]
   readonly adminOnlyGroups: readonly string[]
-  readonly listenPrivate: readonly string[]
-  readonly listenIssues: readonly string[]
   readonly owners: readonly string[]
 }
 
@@ -521,9 +520,7 @@ export class Orchestrator {
       trigger,
       policy: {
         listenMode: config.listenMode ?? 'allowlist',
-        listenGroups: config.listenGroups ?? [],
-        listenPrivate: config.listenPrivate ?? [],
-        listenIssues: config.listenIssues ?? [],
+        listen: config.listen ?? [],
         adminOnlyGroups: config.adminOnlyGroups ?? [],
         owners: config.owners,
         admins: config.admins ?? [],
@@ -943,10 +940,8 @@ export class Orchestrator {
     const config = this.options.config
     return {
       listenMode: config.listenMode ?? 'allowlist',
-      listenGroups: [...(config.listenGroups ?? [])],
+      listen: [...(config.listen ?? [])],
       adminOnlyGroups: [...(config.adminOnlyGroups ?? [])],
-      listenPrivate: [...(config.listenPrivate ?? [])],
-      listenIssues: [...(config.listenIssues ?? [])],
       owners: [...(config.owners ?? [])],
     }
   }
@@ -1057,11 +1052,17 @@ export class Orchestrator {
    * Every conversation this deployment may address.
    *
    * Two sources and no third: the threads this process has actually heard from,
-   * and the listening lists in the config. The listening lists are the
-   * deployment's own statement of where the bot belongs, so a conversation on
-   * them is addressable before anyone has spoken there — without that fallback
-   * "tell the owner" is impossible on a fresh boot, because nobody has messaged
-   * this process yet, and a model told "unknown target" has no way to fix it.
+   * and the listening list in the config. The listening list is the deployment's
+   * own statement of where the bot belongs, so a conversation on it is
+   * addressable before anyone has spoken there — without that fallback "tell the
+   * owner" is impossible on a fresh boot, because nobody has messaged this
+   * process yet, and a model told "unknown target" has no way to fix it.
+   *
+   * A bare id in the list contributes nothing here: it does not say which
+   * instance or which kind of conversation, and the guess that used to fill those
+   * in ("whatever spoke last") is how a QQ group number became a Telegram chat.
+   * A conversation someone has written in is already in the map above; one that
+   * nobody has written in has to be named in full to be addressable.
    *
    * One list feeds both the resolver and the refusal message, so the model is
    * never told "not allowed" and "available" about the same id.
@@ -1071,59 +1072,22 @@ export class Orchestrator {
   private addressable(): ThreadRef[] {
     const out = new Map<string, ThreadRef>()
     for (const thread of this.threads.values()) out.set(threadKey(thread), thread)
-    const origin = this.sourceFor()
-    if (origin === undefined) return [...out.values()]
     // A denylist names conversations the bot must stay out of, so folding it into
     // the addressable set would hand the model a target it may not speak in.
     if ((this.options.config.listenMode ?? 'allowlist') === 'denylist') return [...out.values()]
-    const lists: readonly (readonly [string, readonly string[]])[] = [
-      ['group', this.options.config.listenGroups ?? []],
-      ['private', this.options.config.listenPrivate ?? []],
-      ['issue', this.options.config.listenIssues ?? []],
-    ]
-    for (const [channel, specs] of lists) {
-      for (const raw of specs) {
-        const parsed = parseListSpec(raw)
-        if (parsed === undefined) continue
-        // A qualified entry names its own platform; an unqualified one is the
-        // deployment's usual single platform, which is whatever spoke last.
-        const owner = parsed.kind === undefined ? origin : this.sourceFor(parsed.kind)
-        if (owner === undefined) continue
-        const thread: ThreadRef = { ...owner, channel, channelId: parsed.channelId }
-        const key = threadKey(thread)
-        if (!out.has(key)) out.set(key, thread)
+    for (const raw of this.options.config.listen ?? []) {
+      const parsed = parseListSpec(raw)
+      if (parsed?.source === undefined || parsed.instance === undefined || parsed.channel === undefined) continue
+      const thread: ThreadRef = {
+        source: parsed.source,
+        instance: parsed.instance,
+        channel: parsed.channel,
+        channelId: parsed.channelId,
       }
+      const key = threadKey(thread)
+      if (!out.has(key)) out.set(key, thread)
     }
     return [...out.values()]
-  }
-
-  /**
-   * Which source instance owns a thread the config names but this process has
-   * not seen.
-   *
-   * Unqualified, the last thread is the truthful answer in every real deployment
-   * (one bot, one platform), and the bound-source list is the fallback for a
-   * config-driven send from a process that has not received a single message yet.
-   *
-   * @param kind - platform to resolve, for a config entry that names one.
-   * @returns the source identity, or undefined when nothing answers to that name.
-   */
-  private sourceFor(kind?: string): { source: string; instance: string } | undefined {
-    if (kind !== undefined) {
-      // Only a bound kind can be addressed: naming a platform that is not
-      // running would hand the model a target whose delivery is certain to fail.
-      const bound = this.router.list().find((key) => key.startsWith(kind + '/'))
-      if (bound === undefined) return undefined
-      return { source: kind, instance: bound.slice(kind.length + 1) }
-    }
-    if (this.lastThread !== undefined) {
-      return { source: this.lastThread.source, instance: this.lastThread.instance }
-    }
-    const [first] = this.router.list()
-    if (first === undefined) return undefined
-    const cut = first.indexOf('/')
-    if (cut <= 0) return undefined
-    return { source: first.slice(0, cut), instance: first.slice(cut + 1) }
   }
 
   /** Resolve a model-supplied hint: the full key, `channel:id`, or a bare id. */

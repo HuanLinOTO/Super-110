@@ -62,10 +62,8 @@ export class FakeService implements PanelService {
   session: { sessionId: string } | undefined = undefined
   policy: GroupPolicyView = {
     listenMode: 'allowlist',
-    listenGroups: ['1001'],
+    listen: ['onebot:default:group:1001', 'onebot:default:private:3003', 'github:default:issue:acme/widgets#1'],
     adminOnlyGroups: ['2002'],
-    listenPrivate: ['3003'],
-    listenIssues: ['github:acme/widgets#1'],
     owners: ['4004'],
   }
 

@@ -8,7 +8,7 @@ const privateChat: ThreadRef = { source: 'onebot', instance: 'default', channel:
 const otherGroup: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '999' }
 const issue: ThreadRef = { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' }
 
-const policy: IngestPolicy = { listenGroups: ['20001'], listenPrivate: ['10001'] }
+const policy: IngestPolicy = { listen: ['20001', '10001'] }
 
 function trigger(overrides: Partial<Trigger> = {}): Trigger {
   return {
@@ -25,31 +25,45 @@ function trigger(overrides: Partial<Trigger> = {}): Trigger {
 }
 
 describe('isListenedThread', () => {
-  it('admits only configured groups and private chats', () => {
+  it('admits a group and a private chat the list names by id', () => {
     expect(isListenedThread(group, policy)).toBe(true)
     expect(isListenedThread(privateChat, policy)).toBe(true)
     expect(isListenedThread(otherGroup, policy)).toBe(false)
   })
 
-  it('admits nothing when the lists are empty — a bot must not answer by accident', () => {
-    expect(isListenedThread(group, { listenGroups: [], listenPrivate: [] })).toBe(false)
+  it('admits nothing when the list is empty — a bot must not answer by accident', () => {
+    expect(isListenedThread(group, { listen: [] })).toBe(false)
   })
 
-  it('refuses a channel kind it has no rule for', () => {
-    expect(isListenedThread({ ...group, channel: 'discussion' }, policy)).toBe(false)
-  })
-
-  it('reads issue threads against their own list, because an issue is not a group', () => {
-    expect(isListenedThread(issue, { ...policy, listenIssues: ['github:acme/widgets#12'] })).toBe(true)
+  it('reads an issue like any other conversation, so it needs no list of its own', () => {
+    // Neither list names it: 20001 and 10001 are other conversations.
     expect(isListenedThread(issue, policy)).toBe(false)
-    // A bare entry is the whole channel id, and a GitHub id already names its
-    // repository, so the unqualified form is unambiguous here. The `github:`
-    // prefix is for the platforms whose ids are bare numbers.
-    expect(isListenedThread(issue, { ...policy, listenIssues: ['acme/widgets#12'] })).toBe(true)
-    expect(isListenedThread(issue, { ...policy, listenIssues: ['onebot:acme/widgets#12'] })).toBe(false)
+    expect(isListenedThread(issue, { listen: ['acme/widgets#12'] })).toBe(true)
+    expect(isListenedThread(issue, { listen: ['github:default:issue:acme/widgets#12'] })).toBe(true)
   })
 
-  it('reads the same lists as exclusions under a denylist', () => {
+  it('matches only the kind of conversation a full address names', () => {
+    // The same number is a group and a person on QQ, and they are two rooms.
+    const privateWithGroupNumber: ThreadRef = { ...group, channel: 'private' }
+    const groupOnly: IngestPolicy = { listen: ['onebot:default:group:20001'] }
+    expect(isListenedThread(group, groupOnly)).toBe(true)
+    expect(isListenedThread(privateWithGroupNumber, groupOnly)).toBe(false)
+  })
+
+  it('matches only the instance a full address names', () => {
+    const otherInstance: ThreadRef = { ...group, instance: 'work' }
+    const mainOnly: IngestPolicy = { listen: ['onebot:default:group:20001'] }
+    expect(isListenedThread(group, mainOnly)).toBe(true)
+    expect(isListenedThread(otherInstance, mainOnly)).toBe(false)
+  })
+
+  it('reads a bare id as covering every kind of conversation, which is what makes it short', () => {
+    const bare: IngestPolicy = { listen: ['20001'] }
+    expect(isListenedThread(group, bare)).toBe(true)
+    expect(isListenedThread({ ...group, channel: 'private' }, bare)).toBe(true)
+  })
+
+  it('reads the same list as exclusions under a denylist', () => {
     const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
     expect(isListenedThread(group, deny)).toBe(false)
     expect(isListenedThread(privateChat, deny)).toBe(false)
@@ -57,31 +71,26 @@ describe('isListenedThread', () => {
   })
 
   it('admits everything under an empty denylist, which is what makes it a denylist', () => {
-    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: [] }
+    const deny: IngestPolicy = { listenMode: 'denylist', listen: [] }
     expect(isListenedThread(group, deny)).toBe(true)
     expect(isListenedThread(otherGroup, deny)).toBe(true)
   })
 
-  it('still refuses a channel kind it has no rule for, either way', () => {
-    const deny: IngestPolicy = { ...policy, listenMode: 'denylist' }
-    expect(isListenedThread({ ...group, channel: 'discussion' }, deny)).toBe(false)
-  })
-
   it('admits an issue under an empty denylist, so a fresh deployment is not silent', () => {
-    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: [] }
+    const deny: IngestPolicy = { listenMode: 'denylist', listen: [] }
     expect(isListenedThread(issue, deny)).toBe(true)
   })
 
-  it('keeps a platform-qualified entry from opening the same id on another platform', () => {
+  it('keeps a full address from opening the same id on another platform', () => {
     const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
-    const scoped: IngestPolicy = { listenGroups: [], listenPrivate: ['telegram:10001'] }
+    const scoped: IngestPolicy = { listen: ['telegram:default:private:10001'] }
     expect(isListenedThread(telegram, scoped)).toBe(true)
     expect(isListenedThread(privateChat, scoped)).toBe(false)
   })
 
   it('excludes only the named platform under a denylist, leaving the same id elsewhere alone', () => {
     const telegram: ThreadRef = { source: 'telegram', instance: 'default', channel: 'private', channelId: '10001' }
-    const deny: IngestPolicy = { listenMode: 'denylist', listenGroups: [], listenPrivate: ['telegram:10001'] }
+    const deny: IngestPolicy = { listenMode: 'denylist', listen: ['telegram:default:private:10001'] }
     expect(isListenedThread(telegram, deny)).toBe(false)
     expect(isListenedThread(privateChat, deny)).toBe(true)
   })

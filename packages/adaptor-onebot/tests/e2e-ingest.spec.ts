@@ -40,8 +40,7 @@ function config(): Config {
     permissionPreset: 'workspace-write',
     workerAgentPreset: 'super110-worker',
     owners: [String(OWNER)],
-    listenGroups: [String(GROUP)],
-    listenPrivate: [String(OWNER)],
+    listen: [String(GROUP), String(OWNER)],
   }
 }
 

@@ -8,9 +8,9 @@
 # the bot is; Telegram answers that question itself, so asking for it twice would
 # be a second source of truth for the same fact.
 #
-# listenGroups / listenPrivate stay in core's config: the core decides admission
-# for every source at once, so a second platform cannot invent its own idea of
-# who may wake the bot. Write `telegram:<id>` there to keep one telegram chat
+# The listening list stays in core's config: the core decides admission for every
+# source at once, so a second platform cannot invent its own idea of who may wake
+# the bot. Write `telegram:default:group:<id>` there to keep one Telegram chat
 # from sharing a number with a QQ group.
 
 - insert:

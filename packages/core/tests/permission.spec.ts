@@ -173,11 +173,13 @@ describe('adminOnlyGroups', () => {
     expect(check('chat.wake', subjectOf('owner'), restricted, group).allowed).toBe(true)
   })
 
-  it('keys the restriction to the platform when the entry names one', () => {
-    const scoped: FencePolicy = { ...policy, adminOnlyGroups: ['onebot:20001'] }
-    const telegram: FenceThread = { channel: 'group', channelId: '20001', source: 'telegram' }
-    expect(check('chat.wake', subjectOf('member'), scoped, { ...group, source: 'onebot' }).required).toBe('admin')
+  it('keys the restriction to the platform and instance a full address names', () => {
+    const scoped: FencePolicy = { ...policy, adminOnlyGroups: ['onebot:default:group:20001'] }
+    const here: FenceThread = { channel: 'group', channelId: '20001', source: 'onebot', instance: 'default' }
+    const telegram: FenceThread = { ...here, source: 'telegram' }
+    expect(check('chat.wake', subjectOf('member'), scoped, here).required).toBe('admin')
     expect(check('chat.wake', subjectOf('member'), scoped, telegram).required).toBe('member')
+    expect(check('chat.wake', subjectOf('member'), scoped, { ...here, instance: 'work' }).required).toBe('member')
   })
 
   it('raises the bar only for chat.wake, not for the other capabilities', () => {

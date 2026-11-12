@@ -108,11 +108,15 @@ RUN curl -fsSL "${GH_PROXY}/https://github.com/cli/cli/releases/download/v${GH_V
  && rm -rf /tmp/gh_*
 
 COPY --from=builder /opt/super-110 /opt/super-110
-COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 # md2img 的渲染后端。--with-deps 自己会 apt-get update，所以上面不能留半份 lists。
+#
+# 放在 profile 种子之前是刻意的：这一步只依赖 /opt/super-110，却要装三分钟。
+# 种子在它后面，改一个配置字段就只重跑最后两层的 COPY。
 RUN cd /opt/super-110 && PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" \
       ./node_modules/.bin/playwright install --with-deps chromium
+
+COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint
 # 仓库在 Windows 上开发，工作副本可能是 CRLF；shell 脚本第一行带 \r 时报的是

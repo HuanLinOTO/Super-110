@@ -1,0 +1,32 @@
+# Super-110 单容器部署。
+#
+# host 网络不是图省事：OneBot 实现在宿主机 127.0.0.1:23001，反代也在宿主机
+# 127.0.0.1:3080——容器用桥接网络时这两个 127.0.0.1 都指向容器自己，要么加
+# host-gateway 别名，要么把端口映射出去。host 网络让两边都是「这台机器」。
+#
+# 代价是 DSH 的 web 监听必须留在回环上（deploy/profile/cordis.patch.yml 里的
+# webserver.host），否则它会同时开到公网 IP。
+
+services:
+  super110:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: super110:0.1.0
+    container_name: super110
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      DSH_HOME: /srv/super110-dsh
+      TZ: Asia/Shanghai
+    volumes:
+      # 会话、票据、记忆、凭据、profile 全在这里。换镜像不动它。
+      - /root/super110/dsh:/srv/super110-dsh
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'

@@ -1,0 +1,234 @@
+# Super-110 生产 profile（容器部署）。
+#
+# 这一层盖在所有 bundle 之上。**按 id 覆写会整块替换 config**，所以下面每个
+# 行都把它要保留的键全部重述一遍。
+#
+# 凭据只出现在环境变量名里：newapi 那条写 apiKeyEnv: SUPER110_LLM_API_KEY，
+# 值由 compose 的 env 注入。这个文件可以进仓库。
+
+# --------------------------------------------------------------- 对话模型 ----
+- id: llm-pi-ai
+  config:
+    providers:
+      newapi:
+        displayName: New API
+        api: openai-completions
+        baseURL: https://newapi.pko.svcfusion.com/v1
+        apiKeyEnv: SUPER110_LLM_API_KEY
+        compat:
+          thinkingFormat: deepseek
+          supportsReasoningEffort: true
+          supportsUsageInStreaming: true
+          maxTokensField: max_tokens
+        defaultContextWindow: 1000000
+        defaultMaxTokens: 32768
+        models:
+          - id: GLM5.2N
+            name: GLM5.2N
+            contextWindow: 1000000
+            maxTokens: 32768
+            input: [ text, image ]
+            reasoningEfforts:
+              off: none
+              low: low
+              high: high
+
+- id: agent-default-model
+  config:
+    provider: newapi
+    model: GLM5.2N
+
+# ------------------------------------------------------------------- Web ----
+# 只监听回环：容器用 host 网络，反代（同在网络命名空间里）走 127.0.0.1。
+# 监听 0.0.0.0 会把它同时开到公网 IP 上。
+- id: webserver
+  config:
+    host: 127.0.0.1
+    port: 3080
+
+# ------------------------------------------------------------------ 内核 ----
+- id: super110-core
+  config:
+    # 空 = 落在 DSH_HOME 下（卷里）。写给绝对路径也没有第二个地方读它。
+    stateDir: ""
+    workerWorkspace: ""
+    maxWorkers: 3
+    heartbeatTimeoutMs: 60000
+    workerTurnTimeoutMs: 600000
+    workerStallTimeoutMs: 180000
+    backgroundJobLimitMs: 1800000
+    superTurnTimeoutMs: 900000
+    maxToolRounds: 20
+    md2imgMaxMarkdownChars: 8000
+    maxOutputTokens: 32768
+    # 两个预设都由 @super110/core 的 bundle patch 定义，都是 PTC 形状。
+    workerAgentPreset: super110-worker
+    superAgentPreset: super110-router
+    workerReasoningEffort: high
+    # 容器本身是隔离边界；这层是给 worker 的工作目录划界，不是给宿主划界。
+    permissionPreset: workspace-write
+    owners:
+      - onebot:3509949348
+      - github:94176676
+    adminOnlyGroups: []
+    persona: ""
+    # allowlist：只回应下面列出的会话。
+    listenMode: allowlist
+    # 先只开与 owner 的私聊。
+    #
+    # 开群之前先读一遍：这台机器上 koishi 的 adapter-onebot 连的是同一个 OneBot
+    # 实现、同一个账号（262444672）。两个机器人都听同一个群就是各回一次，所以
+    # 加群这一步是两边的名单都要改——这里是 listen，那边是 chat110 的群名单。
+    # 写法：'onebot:default:group:<群号>'
+    listen:
+      - "onebot:default:private:3509949348"
+
+# ---------------------------------------------------------------- OneBot ----
+# 与 ~/koishi-app/koishi.yml 里 adapter-onebot 的 endpoint 一致：napcat 把
+# 容器内的 3001 映射到宿主机 23001，容器是 host 网络，所以 127.0.0.1 就是它。
+# 同一个 OneBot 实现可以同时被两个客户端连，所以 koishi 那边不用断。
+- id: super110-onebot
+  disabled: false
+  config:
+    mode: forward
+    endpoint: ws://127.0.0.1:23001
+    token: ""
+    selfId: "262444672"
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 800
+    reverse:
+      host: 127.0.0.1
+      port: 3002
+      path: /onebot
+
+# --------------------------------------------------------- 其余适配器 ------
+# 全部 disabled: false 但凭据留空。这样它们的设置分区在 WebUI 里存在、可以填，
+# 而空的凭据让每个适配器只 warn 一次然后什么都不启动 —— 一上来就拿着被拒绝的
+# 凭据重连，比不连更吵。
+#
+# 所以填完凭据它就会自己连，不用再改 disabled。
+
+- id: super110-feishu
+  disabled: false
+  config:
+    mode: websocket
+    appId: ""
+    appSecret: ""
+    apiBaseUrl: https://open.feishu.cn
+    listenHost: 127.0.0.1
+    listenPort: 8787
+    callbackPath: /feishu/events
+    verificationToken: ""
+    encryptKey: ""
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 0
+
+- id: super110-telegram
+  disabled: false
+  config:
+    token: ""
+    apiBaseUrl: https://api.telegram.org
+    pollTimeoutSec: 30
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 1000
+
+- id: super110-matrix
+  disabled: false
+  config:
+    homeserverUrl: ""
+    accessToken: ""
+    userId: ""
+    password: ""
+    pollTimeoutMs: 20000
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 500
+
+- id: super110-slack
+  disabled: false
+  config:
+    botToken: ""
+    appToken: ""
+    apiBaseUrl: https://slack.com/api
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 1000
+
+- id: super110-discord
+  disabled: false
+  config:
+    token: ""
+    apiBaseUrl: https://discord.com/api/v10
+    gatewayUrl: "wss://gateway.discord.gg/?v=10&encoding=json"
+    # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT。
+    # 最后一个要在开发者后台的 Bot 页手动打开，否则正文是空的。
+    intents: 37377
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 1000
+
+- id: super110-dingtalk
+  disabled: false
+  config:
+    clientId: ""
+    clientSecret: ""
+    robotCode: ""
+    apiBaseUrl: https://api.dingtalk.com
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 1000
+
+- id: super110-wecom
+  disabled: false
+  config:
+    botId: ""
+    botSecret: ""
+    # 群里 @ 是纯文本，没有这个名字群消息永远不算叫它。填成机器人在群里的显示名。
+    botName: 十一灵
+    wsEndpoint: wss://openws.work.weixin.qq.com
+    reconnectDelayMs: 5000
+    pingIntervalMs: 30000
+    ackTimeoutMs: 5000
+    minSendIntervalMs: 1000
+
+- id: super110-qqbot
+  disabled: false
+  config:
+    appId: ""
+    clientSecret: ""
+    apiBaseUrl: https://api.sgroup.qq.com
+    gatewayUrl: wss://api.sgroup.qq.com/websocket/
+    # GROUP_AND_C2C_EVENT | PUBLIC_GUILD_MESSAGES。
+    intents: 1107296256
+    reconnectDelayMs: 5000
+    requestTimeoutMs: 15000
+    minSendIntervalMs: 1000
+
+- id: super110-github
+  disabled: false
+  config:
+    # 留空就借容器里 gh 的凭据；要自己填就填 classic PAT（fine-grained 没有
+    # /notifications）。至少要 notifications + repo。
+    token: ""
+    apiBaseUrl: https://api.github.com
+    repos: []
+    mention: ""
+    pollIntervalMs: 60000
+    reconnectDelayMs: 15000
+    requestTimeoutMs: 15000
+
+# ------------------------------------------------------------------ 面板 ----
+- id: super110-panel
+  config:
+    path: /super110
+    sseIntervalMs: 2000
+    endedLimit: 20
+
+# ------------------------------------------------------------ 投机执行 ------
+# 唯一一个会为没人要的请求花推理预算的包。要不要为「群里自发的讨论」付费是部署
+# 的决定，不是代码的决定，所以镜像里它默认关。要开就在这里写 disabled: false
+# 并把预算压到你能接受的值。
+- id: super110-speculative
+  disabled: true

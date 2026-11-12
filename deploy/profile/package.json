@@ -1,0 +1,52 @@
+{
+  "name": "dsh-profile-prod",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh-session-query": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-session-query-sqlite": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tool-session-query": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-web-app": "0.2.2-rc.1",
+    "@super110/core": "link:/opt/super-110/packages/core",
+    "@super110/memory": "link:/opt/super-110/packages/memory",
+    "@super110/dreaming": "link:/opt/super-110/packages/dreaming",
+    "@super110/speculative": "link:/opt/super-110/packages/speculative",
+    "@super110/preset": "link:/opt/super-110/packages/preset",
+    "@super110/worker-prompt": "link:/opt/super-110/packages/worker-prompt",
+    "@super110/panel": "link:/opt/super-110/packages/panel",
+    "@super110/tool-md2img": "link:/opt/super-110/packages/tool-md2img",
+    "@super110/adaptor-onebot": "link:/opt/super-110/packages/adaptor-onebot",
+    "@super110/adaptor-telegram": "link:/opt/super-110/packages/adaptor-telegram",
+    "@super110/adaptor-matrix": "link:/opt/super-110/packages/adaptor-matrix",
+    "@super110/adaptor-slack": "link:/opt/super-110/packages/adaptor-slack",
+    "@super110/adaptor-discord": "link:/opt/super-110/packages/adaptor-discord",
+    "@super110/adaptor-feishu": "link:/opt/super-110/packages/adaptor-feishu",
+    "@super110/adaptor-dingtalk": "link:/opt/super-110/packages/adaptor-dingtalk",
+    "@super110/adaptor-wecom": "link:/opt/super-110/packages/adaptor-wecom",
+    "@super110/adaptor-qqbot": "link:/opt/super-110/packages/adaptor-qqbot",
+    "@super110/adaptor-github": "link:/opt/super-110/packages/adaptor-github"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@super110/core",
+        "@super110/memory",
+        "@super110/dreaming",
+        "@super110/speculative",
+        "@super110/adaptor-onebot",
+        "@super110/panel",
+        "@deepseek-ai/dsh-web-app",
+        "@super110/tool-md2img",
+        "@super110/adaptor-feishu",
+        "@super110/adaptor-telegram",
+        "@super110/adaptor-matrix",
+        "@super110/adaptor-slack",
+        "@super110/adaptor-discord",
+        "@super110/adaptor-wecom",
+        "@super110/adaptor-qqbot",
+        "@super110/adaptor-dingtalk",
+        "@super110/adaptor-github"
+      ]
+    }
+  }
+}

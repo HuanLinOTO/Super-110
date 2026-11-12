@@ -1,0 +1,12 @@
+# 构建上下文是仓库根。只要源码和 lockfile：dev 实例、依赖、构建产物都在别处，
+# 或者由镜像自己产出。
+.dsh-dev/
+**/node_modules/
+**/lib/
+**/*.tsbuildinfo
+.git/
+coverage/
+tmp-md2img/
+.env
+.env.*
+!**/.env.example

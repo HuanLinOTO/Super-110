@@ -37,7 +37,9 @@ function config(): Config {
   }
 }
 
-function orchestrator(): { service: Orchestrator; contexts: { name: string; text: () => string }[] } {
+function orchestrator(
+  toolNames?: readonly string[],
+): { service: Orchestrator; contexts: { name: string; text: () => string }[] } {
   const contexts: { name: string; text: () => string }[] = []
   const agent = { status: 'idle' as const, session: { header: { createdAt: 0 } }, followup: () => {}, cancel: () => {} }
   const ctx = {
@@ -65,7 +67,17 @@ function orchestrator(): { service: Orchestrator; contexts: { name: string; text
         return () => {}
       },
     },
-    tools: { register: () => () => {} },
+    tools: {
+      register: () => () => {},
+      // Only present when a test names the global layer: a fake without it takes
+      // the same "cannot list tools" path a thin deployment does.
+      ...(toolNames === undefined
+        ? {}
+        : {
+            definitions: () => toolNames.map((name) => ({ name })),
+            restrict: () => () => {},
+          }),
+    },
     subagents: {},
   } as unknown as Context
 
@@ -87,6 +99,20 @@ describe('situational context', () => {
     // No source connected, so the bot has no account to name — and inventing
     // one would be worse than saying nothing.
     expect(contexts[0]?.text()).toBe('')
+  })
+
+  // The failure this closes: Super reasoned from its own toolset, decided the
+  // deployment had no image tool, and wrote that into a task — sending the
+  // worker off to draw with System.Drawing while generate_image sat right there
+  // in the layer it was denied.
+  it('tells Super what its workers have and it does not', async () => {
+    const { service, contexts } = orchestrator(['bash', 'md2img', 'generate_image'])
+    await service.start()
+    const text = situation(contexts)
+    expect(text).toContain('【你的下属】')
+    expect(text).toContain('generate_image')
+    // The presenter is on the whitelist: it is how Super speaks, not work it hands out.
+    expect(text).not.toContain('md2img')
   })
 
   it('lists what is running, with stage and the latest word from the worker', async () => {

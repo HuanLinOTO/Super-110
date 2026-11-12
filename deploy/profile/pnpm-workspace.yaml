@@ -1,0 +1,8 @@
+# 不是 workspace，只是 pnpm 读配置的地方（pnpm 10 之后 allowBuilds 挪到了这里）。
+#
+# pnpm 默认不跑依赖的 build script，而 @deepseek-ai/dsh-session-query-sqlite 底下
+# 的 koffi 要装它自己的原生二进制。不写这一条，pnpm install 直接以
+# ERR_PNPM_IGNORED_BUILDS 失败——报的是「有一个包被跳过了」，不是「构建出错」，
+# 在日志里很容易被当成无关的警告。
+allowBuilds:
+  koffi: true

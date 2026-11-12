@@ -43,6 +43,8 @@ interface Harness {
     restricts: { deny?: string[] }[]
     activations: number
     status: 'idle' | 'running'
+    /** Messages handed to a running worker, in order. */
+    fanouts: { sessionId: string; text: string }[]
   }
   readonly stored: Map<string, Ticket>
 }
@@ -55,6 +57,8 @@ interface HarnessOptions {
   readonly toolNames?: string[]
   readonly withStorage?: boolean
   readonly withRestrict?: boolean
+  /** Keep the worker running forever, so a test can talk to a live one. */
+  readonly workerPending?: boolean
 }
 
 function ticket(overrides: Partial<Ticket> = {}): Ticket {
@@ -77,7 +81,14 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
 }
 
 function harness(options: HarnessOptions = {}): Harness {
-  const record: Harness['record'] = { followups: [], tools: [], restricts: [], activations: 0, status: 'idle' }
+  const record: Harness['record'] = {
+    followups: [],
+    tools: [],
+    restricts: [],
+    activations: 0,
+    status: 'idle',
+    fanouts: [],
+  }
   const stored = new Map<string, Ticket>((options.tickets ?? []).map((entry) => [entry.id, entry]))
   const known = new Set(options.toolNames ?? ['bash', 'write', 'read', 'glob', 'pwsh'])
   const agent = {
@@ -201,11 +212,15 @@ function harness(options: HarnessOptions = {}): Harness {
         record.activations += 1
         return {
           childId: 'worker-' + record.activations,
-          result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '查清楚了' }] }),
+          result: options.workerPending === true
+            ? new Promise(() => {})
+            : Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '查清楚了' }] }),
           dispose: async () => {},
         }
       },
-      sendMessage: async () => {},
+      sendMessage: async (_parent: unknown, sessionId: string, content: { type: string; text?: string }[]) => {
+        record.fanouts.push({ sessionId, text: content.map((block) => block.text ?? '').join('') })
+      },
       interrupt: () => {},
     },
     get: (name: string) =>
@@ -253,6 +268,54 @@ describe('conversation memory', () => {
     }))
     await h.service.dispose()
     expect([...h.remembered.values()]).toEqual([])
+  })
+})
+
+describe('subscription', () => {
+  // The gap: a worker following a group asked for that conversation, and the
+  // next message in it went nowhere — the gate called it ambient before the
+  // fan-out could see it, so the worker waited for an answer it never received.
+  /** A service with one dispatched ticket whose worker is still running. */
+  async function working() {
+    const h = harness({ workerPending: true })
+    await h.service.start()
+    await h.service['dispatcher'].dispatch({
+      goal: '查清楚白屏原因',
+      threads: [{ key: 'onebot/default/group:20001', thread: group }],
+      originTriggerId: 'super110/tool',
+    })
+    return h
+  }
+
+  it('hands a follow-up nobody addressed to the bot to the worker following it', async () => {
+    const h = await working()
+    const outcome = await h.service.ingest('onebot', 'default', event({ addressed: false }))
+    expect(outcome).toBe('fanned-out')
+    expect(h.record.fanouts).toHaveLength(1)
+    expect(h.record.fanouts[0]?.sessionId).toBe('worker-1')
+    expect(h.record.fanouts[0]?.text).toContain('这个页面白屏了')
+  })
+
+  it('does not wake Super for it, because nobody called the bot', async () => {
+    const h = await working()
+    await h.service.ingest('onebot', 'default', event({ addressed: false }))
+    expect(h.record.followups).toHaveLength(0)
+  })
+
+  it('lets Super answer too when the follow-up does address it', async () => {
+    const h = await working()
+    const outcome = await h.service.ingest('onebot', 'default', event({ addressed: true }))
+    // The worker gets it as context and the person still gets an answer.
+    expect(outcome).toBe('woken')
+    expect(h.record.fanouts).toHaveLength(1)
+    expect(h.record.followups).toHaveLength(1)
+  })
+
+  it('leaves an ambient message alone when no worker is following the thread', async () => {
+    const h = harness()
+    const outcome = await h.service.ingest('onebot', 'default', event({ addressed: false }))
+    expect(outcome).toBe('dropped-ambient')
+    expect(h.record.fanouts).toHaveLength(0)
   })
 })
 

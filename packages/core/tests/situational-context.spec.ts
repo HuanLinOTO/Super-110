@@ -35,8 +35,7 @@ function config(): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    listenGroups: ['747348481'],
-    listenPrivate: [],
+    listen: ['747348481'],
   }
 }
 

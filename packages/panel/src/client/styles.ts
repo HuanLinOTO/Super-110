@@ -90,7 +90,12 @@ export const STYLES = [
   '.s110-pair { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; }',
   '.s110-policy { display: grid; gap: 14px; padding-top: 2px; }',
   '.s110-policy h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .04em; opacity: .45; }',
+  // "无" is a word, not an address: it keeps the single-line pill. Addresses get
+  // one row each, in monospace, wrapping rather than truncating — the tail of a
+  // channel id is the only part that identifies the conversation.
   '.s110-policy p { margin: 0; padding: 9px 11px; border-radius: 9px; font-size: 12px; background: color-mix(in srgb, currentColor 6%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-policy ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 168px; overflow: auto; }',
+  '.s110-policy li { padding: 7px 11px; border-radius: 9px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, currentColor 6%, transparent); overflow-wrap: anywhere; }',
   '.s110-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; font-size: 12px; }',
   '.s110-kv dt { opacity: .6; }',
   // Right-aligned: a value column that starts at a different x on every row is

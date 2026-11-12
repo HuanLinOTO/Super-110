@@ -129,5 +129,4 @@
         admins: []
         permissionPolicy: {}
         listenMode: allowlist
-        listenGroups: []
-        listenPrivate: []
+        listen: []

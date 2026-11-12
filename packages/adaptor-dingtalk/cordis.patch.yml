@@ -7,10 +7,10 @@
 # callback (chatbotUserId), so asking the operator to also type it would be a
 # second source of truth for the same fact — and the wrong place to learn it.
 #
-# listenGroups / listenPrivate stay in core's config: admission is decided once
-# for every source, so a second platform cannot invent its own answer to "who
-# may wake the bot". Write `dingtalk/<conversationId>` there to keep a DingTalk
-# group from sharing a number with a QQ group.
+# The listening list stays in core's config: admission is decided once for every
+# source, so a second platform cannot invent its own answer to "who may wake the
+# bot". Write `dingtalk:default:group:<conversationId>` there to keep a DingTalk
+# group from sharing an id with a QQ group.
 
 - insert:
     - id: super110-dingtalk

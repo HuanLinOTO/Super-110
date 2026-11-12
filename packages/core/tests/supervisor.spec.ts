@@ -31,8 +31,7 @@ function config(overrides: Partial<Config> = {}): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    listenGroups: ['747348481'],
-    listenPrivate: ['3509949348'],
+    listen: ['747348481', '3509949348'],
     ...overrides,
   }
 }
@@ -379,7 +378,7 @@ describe('service surface', () => {
 
   it('shows the policy it is running with', () => {
     const policy = harness().service.groupPolicy()
-    expect(policy.listenGroups).toEqual(['747348481'])
+    expect(policy.listen).toEqual(['747348481', '3509949348'])
     expect(policy.adminOnlyGroups).toEqual([])
     expect(policy.owners).toEqual([])
   })

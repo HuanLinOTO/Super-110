@@ -141,10 +141,8 @@ describe('group policy', () => {
     expect(response.status).toBe(200)
     expect(json).toEqual({
       listenMode: 'allowlist',
-      listenGroups: ['1001'],
+      listen: ['onebot:default:group:1001', 'onebot:default:private:3003', 'github:default:issue:acme/widgets#1'],
       adminOnlyGroups: ['2002'],
-      listenPrivate: ['3003'],
-      listenIssues: ['github:acme/widgets#1'],
       owners: ['4004'],
     })
   })
@@ -155,11 +153,15 @@ describe('group policy', () => {
     const { response } = await call((req, res) => panel.handler(req, res), {
       url: BASE + '/api/group-policy',
       method: 'PUT',
-      body: { listenGroups: [] },
+      body: { listen: [] },
     })
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
-    expect(service.policy.listenGroups).toEqual(['1001'])
+    expect(service.policy.listen).toEqual([
+      'onebot:default:group:1001',
+      'onebot:default:private:3003',
+      'github:default:issue:acme/widgets#1',
+    ])
   })
 })
 

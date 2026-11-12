@@ -9,7 +9,7 @@ const byPath = new Map(rows.map((row) => [row.path, row]))
 
 /** A value shaped like the live document, with every control kind represented. */
 const stored = {
-  listenGroups: ['111', '222'],
+  listen: ['feishu:default:private:oc_1', 'feishu:default:group:oc_2'],
   permissionPolicy: { chat: 'member' },
   maxWorkers: 3,
   workerReasoningEffort: 'low',
@@ -18,8 +18,7 @@ const base = initialValues(rows, stored)
 
 describe('schema rows', () => {
   it('derives a control for every kind the core config actually uses', () => {
-    expect(byPath.get('listenGroups')?.kind).toBe('stringList')
-    expect(byPath.get('listenPrivate')?.kind).toBe('stringList')
+    expect(byPath.get('listen')?.kind).toBe('stringList')
     expect(byPath.get('permissionPolicy')?.kind).toBe('stringMap')
     expect(byPath.get('workerReasoningEffort')?.kind).toBe('select')
     expect(byPath.get('maxWorkers')?.kind).toBe('number')
@@ -45,8 +44,8 @@ describe('schema rows', () => {
     // field writes ''. The sentence stays under the name.
     expect(byPath.get('stateDir')?.placeholder).toBeUndefined()
     expect(byPath.get('stateDir')?.hint).toBe('留空用 DSH_HOME/super110')
-    expect(byPath.get('listenGroups')?.placeholder).toBeUndefined()
-    expect(byPath.get('listenGroups')?.hint).toBe('QQ 群号，一行一个')
+    expect(byPath.get('listen')?.placeholder).toBeUndefined()
+    expect(byPath.get('listen')?.hint).toBe('一行一个，群和私聊都写在这里；只写 id 就是每个平台都算')
     // A choice list has nothing to write into: its sentence is under the name.
     expect(byPath.get('workerReasoningEffort')?.placeholder).toBeUndefined()
     expect(byPath.get('workerReasoningEffort')?.hint).toBe('空表示跟随上级这一轮')
@@ -136,7 +135,7 @@ describe('form blocks', () => {
     // the failure that has to be ruled out is a field falling between blocks.
     const seen = blocks.flatMap((block) => block.fields.map((field) => field.path))
     expect([...seen].sort()).toEqual(rows.map((row) => row.path).sort())
-    expect(blocks[blocks.length - 1]?.fields.map((field) => field.path)).toContain('listenGroups')
+    expect(blocks[blocks.length - 1]?.fields.map((field) => field.path)).toContain('listen')
   })
 
   it('draws one flat column for a row nobody grouped', () => {
@@ -155,7 +154,7 @@ describe('form blocks', () => {
 
 describe('form values', () => {
   it('starts from the stored value, not from the schema defaults', () => {
-    expect(base['listenGroups']).toBe('111\n222')
+    expect(base['listen']).toBe('feishu:default:private:oc_1\nfeishu:default:group:oc_2')
     expect(base['permissionPolicy']).toBe('chat=member')
     expect(base['maxWorkers']).toBe('3')
   })
@@ -172,8 +171,8 @@ describe('patch building', () => {
   })
 
   it('splits a one-per-line control back into a list, dropping empty lines', () => {
-    const patch = buildPatch(rows, { ...base, listenGroups: ' 111 \n\n 222 ' }, new Set(['listenGroups']))
-    expect(patch).toEqual({ listenGroups: ['111', '222'] })
+    const patch = buildPatch(rows, { ...base, listen: ' 111 \n\n 222 ' }, new Set(['listen']))
+    expect(patch).toEqual({ listen: ['111', '222'] })
   })
 
   it('reads a map control as key=value lines and skips lines without a key', () => {

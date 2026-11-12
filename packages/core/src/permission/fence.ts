@@ -62,6 +62,8 @@ export interface FenceThread {
    * an entry for every platform's group with the same number.
    */
   readonly source?: string
+  /** Which configured instance of that platform, for an entry that names one. */
+  readonly instance?: string
 }
 
 /** What the fence decided, in full — so a caller can log why, not just yes or no. */

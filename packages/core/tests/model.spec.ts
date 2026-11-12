@@ -36,39 +36,65 @@ function ticket(overrides: Record<string, unknown> = {}) {
 }
 
 describe('parseListSpec', () => {
-  it('reads a bare id as an entry for every platform', () => {
+  it('reads a bare id as an entry for every platform and every kind of conversation', () => {
     expect(parseListSpec(' 747348481 ')).toEqual({ channelId: '747348481' })
-    expect(parseListSpec('747348481')?.kind).toBeUndefined()
   })
 
-  it('reads platform:id as an entry for one platform', () => {
-    expect(parseListSpec('telegram:-1001234567890')).toEqual({ kind: 'telegram', channelId: '-1001234567890' })
+  it('reads the full address into the four parts that identify one conversation', () => {
+    expect(parseListSpec('feishu:default:private:oc_d32e6840')).toEqual({
+      source: 'feishu',
+      instance: 'default',
+      channel: 'private',
+      channelId: 'oc_d32e6840',
+    })
   })
 
-  it('drops an empty or half-written entry rather than widening it', () => {
+  it('keeps the colons that belong to the channel id, which is everything after the third one', () => {
+    expect(parseListSpec('matrix:default:group:!abc:matrix.org')).toEqual({
+      source: 'matrix',
+      instance: 'default',
+      channel: 'group',
+      channelId: '!abc:matrix.org',
+    })
+  })
+
+  it('drops a half-written address rather than guessing which part was left out', () => {
     expect(parseListSpec('')).toBeUndefined()
     expect(parseListSpec('   ')).toBeUndefined()
     expect(parseListSpec('telegram:')).toBeUndefined()
     expect(parseListSpec(':123456')).toBeUndefined()
+    // Two and three parts are one guess away from meaning something, and that
+    // guess would decide which rooms the bot talks in. They mean nothing.
+    expect(parseListSpec('telegram:-1001234567890')).toBeUndefined()
+    expect(parseListSpec('default:private:900')).toBeUndefined()
+    expect(parseListSpec('feishu::private:oc_x')).toBeUndefined()
+    expect(parseListSpec('feishu:default:private:')).toBeUndefined()
   })
 })
 
 describe('specNamesThread', () => {
-  const telegramPrivate = { source: 'telegram', channelId: '3509949348' }
-  const onebotPrivate = { source: 'onebot', channelId: '3509949348' }
+  const telegramPrivate = { source: 'telegram', instance: 'default', channel: 'private', channelId: '3509949348' }
+  const onebotPrivate = { source: 'onebot', instance: 'default', channel: 'private', channelId: '3509949348' }
+  const address = 'telegram:default:private:3509949348'
 
   it('matches a bare id on any platform, which is what a single-platform list means', () => {
     expect(specNamesThread('3509949348', telegramPrivate)).toBe(true)
     expect(specNamesThread('3509949348', onebotPrivate)).toBe(true)
   })
 
-  it('keeps a qualified entry off the other platform that happens to share the number', () => {
-    expect(specNamesThread('telegram:3509949348', telegramPrivate)).toBe(true)
-    expect(specNamesThread('telegram:3509949348', onebotPrivate)).toBe(false)
+  it('keeps a full address off the other platform that happens to share the number', () => {
+    expect(specNamesThread(address, telegramPrivate)).toBe(true)
+    expect(specNamesThread(address, onebotPrivate)).toBe(false)
   })
 
-  it('never matches a qualified entry where no platform is named, so the fence fails closed', () => {
-    expect(specNamesThread('telegram:3509949348', { channelId: '3509949348' })).toBe(false)
+  it('keeps a full address off a group that reuses the number, and off another instance', () => {
+    expect(specNamesThread(address, { ...telegramPrivate, channel: 'group' })).toBe(false)
+    expect(specNamesThread(address, { ...telegramPrivate, instance: 'work' })).toBe(false)
+  })
+
+  it('never matches a full address where the caller cannot say which part it names', () => {
+    expect(specNamesThread(address, { channelId: '3509949348' })).toBe(false)
+    expect(specNamesThread(address, { source: 'telegram', channelId: '3509949348' })).toBe(false)
   })
 
   it('matches nothing for an entry that says nothing', () => {

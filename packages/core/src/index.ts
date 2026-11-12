@@ -129,19 +129,24 @@ export interface Config {
   /** Replaces the built-in persona when non-empty. */
   persona: string
   /**
-   * Which way the two lists below are read.
+   * Which way {@link Config.listen} is read.
    *
    * An allowlist says which conversations exist for the bot; a denylist says
    * which ones do not. Both are the same field because they answer the same
    * question — "is this thread mine" — and a deployment picks one answer.
    */
   listenMode: 'allowlist' | 'denylist'
-  /** Group ids the list names: the only groups it answers, or the only ones it does not. */
-  listenGroups: string[]
-  /** Private uids the list names, read the way {@link Config.listenMode} says. */
-  listenPrivate: string[]
-  /** Issue threads, spelled `source/owner/repo#12`, read the same way. */
-  listenIssues: string[]
+  /**
+   * The conversations the bot belongs in, read the way {@link Config.listenMode}
+   * says.
+   *
+   * An entry is a bare channel id, which covers that id on every platform and in
+   * every kind of conversation, or the full
+   * `source:instance:channel:channelId` address, which covers one conversation.
+   * The panel and the tickets print the full address, so it can be copied from
+   * there.
+   */
+  listen: string[]
 }
 
 // Every field carries two strings, and they are not interchangeable: the
@@ -263,17 +268,9 @@ export const Config: Schema<Config> = Schema.object({
     .description('名单模式')
     .comment('白名单：只回应名单里的会话；黑名单：名单之外都回应')
     .default('allowlist'),
-  listenGroups: Schema.array(Schema.string())
-    .description('群名单')
-    .comment('QQ 群号，一行一个')
-    .default([]),
-  listenPrivate: Schema.array(Schema.string())
-    .description('私聊名单')
-    .comment('QQ 号，一行一个')
-    .default([]),
-  listenIssues: Schema.array(Schema.string())
-    .description('工单名单')
-    .comment('GitHub 的会话，写成 github:owner/repo#12')
+  listen: Schema.array(Schema.string())
+    .description('会话名单')
+    .comment('一行一个，群和私聊都写在这里；只写 id 就是每个平台都算')
     .default([]),
 })
 
@@ -281,7 +278,7 @@ export const Config: Schema<Config> = Schema.object({
  * How this row's fields are grouped on the settings page.
  *
  * Named here, next to the schema it describes, because it is a statement about
- * *these* fields: fourteen of them are one flat column of numbers otherwise.
+ * *these* fields: all of them are one flat column of numbers otherwise.
  * The names are the schema's own top-level keys — a field left out still shows,
  * in a trailing block, so this list cannot hide one by omission.
  *
@@ -307,7 +304,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   {
     row: name,
     title: '谁能用',
-    fields: ['listenMode', 'listenGroups', 'listenPrivate', 'listenIssues', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
+    fields: ['listenMode', 'listen', 'adminOnlyGroups', 'owners', 'admins', 'permissionPolicy'],
   },
   {
     row: name,

@@ -20,18 +20,21 @@ export type ListenMode = 'allowlist' | 'denylist'
 
 /** Which conversations the deployment opened to the bot, and who may speak in them. */
 export interface IngestPolicy {
-  /** Whether the two lists admit what they name, or exclude it. Absent reads as {@link ListenMode} allowlist. */
+  /** Whether {@link IngestPolicy.listen} admits what it names, or excludes it. Absent reads as {@link ListenMode} allowlist. */
   readonly listenMode?: ListenMode
-  readonly listenGroups: readonly string[]
-  readonly listenPrivate: readonly string[]
   /**
-   * Issue threads, spelled `source/owner/repo#12`.
+   * The conversations this deployment opened to the bot.
    *
-   * A third list rather than a reuse of the two above: an issue is neither a
-   * group nor a private chat, and its id carries slashes of its own, so folding
-   * it into one of them would make `owner/repo#12` parse as platform `owner`.
+   * One list for every kind of conversation rather than one per channel kind: a
+   * group, a private chat and a GitHub issue are the same decision — is this one
+   * of mine — and the address says which it is. One field per channel kind meant
+   * a platform with a new kind had to add a new config field before any of its
+   * conversations could be named at all.
+   *
+   * An entry is a bare channel id or the full
+   * `source:instance:channel:channelId` address; see `parseListSpec`.
    */
-  readonly listenIssues?: readonly string[]
+  readonly listen: readonly string[]
   /**
    * Groups where only an administrator may wake the bot.
    *
@@ -95,18 +98,7 @@ export class SeenTriggers {
 
 /** Whether this thread passes the listening list, read the way the deployment chose to read it. */
 export function isListenedThread(thread: ThreadRef, policy: IngestPolicy): boolean {
-  const list = thread.channel === 'group'
-    ? policy.listenGroups
-    : thread.channel === 'private'
-      ? policy.listenPrivate
-      : thread.channel === 'issue'
-        ? policy.listenIssues ?? []
-        // Unknown channel kinds are neither admitted nor excluded by a list that was
-        // never written for them: a new platform must say how its threads are
-        // authorized before it can wake the bot.
-        : undefined
-  if (list === undefined) return false
-  const listed = list.some((spec) => specNamesThread(spec, thread))
+  const listed = (policy.listen ?? []).some((spec) => specNamesThread(spec, thread))
   return policy.listenMode === 'denylist' ? !listed : listed
 }
 
@@ -140,6 +132,7 @@ export function maySpeak(trigger: Trigger, policy: IngestPolicy): boolean {
       channel: trigger.thread.channel,
       channelId: trigger.thread.channelId,
       source: trigger.thread.source,
+      instance: trigger.thread.instance,
     },
   ).allowed
 }

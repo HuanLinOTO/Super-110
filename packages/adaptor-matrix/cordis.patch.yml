@@ -9,11 +9,12 @@
 # (`/account/whoami`), so asking the operator would be a second source of truth
 # for the same fact.
 #
-# listenGroups / listenPrivate stay in core's config: the core decides admission
-# for every source at once. Matrix room ids look like `!abc:server`, and a direct
-# room is an ordinary room with two members — so `listenPrivate` takes a *room*
-# id here, not a user id. Write `matrix/!abc:server` in either list to keep one
-# room from sharing an id with a room on another platform.
+# The listening list stays in core's config: the core decides admission for every
+# source at once. Matrix room ids look like `!abc:server`, and a direct room is an
+# ordinary room with two members — so the `private` kind takes a *room* id here,
+# not a user id. Write `matrix:default:private:!abc:server` to keep one room from
+# sharing an id with a room on another platform; the channel id is everything
+# after the third colon, so the colons inside a room id survive.
 #
 # Known limits of the platform, not of this adapter: the Client-Server API has no
 # "this account is a bot" flag, so only this account's own messages are marked as

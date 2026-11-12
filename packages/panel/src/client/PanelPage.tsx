@@ -59,7 +59,6 @@ interface Snapshot {
 const EMPTY: Snapshot = { waiting: [], working: [], ended: [] }
 
 /** How many ids a summary card lists before it stops. */
-const IDS_SHOWN = 3
 
 /** What the pill on a ticket says, and which colour it takes. */
 interface Status {
@@ -244,19 +243,27 @@ function entryValue(snapshot: SettingsSnapshot | undefined, ns: string): Record<
   return {}
 }
 
-/** Render a list summary: how many, then the first few. */
-function summarize(ids: readonly string[]): string {
-  if (ids.length === 0) return '无'
-  const shown = ids.slice(0, IDS_SHOWN)
-  return ids.length + ' · ' + shown.join(' ') + (ids.length > shown.length ? ' …' : '')
-}
-
-/** One labelled id list on the policy card. */
+/**
+ * One labelled address list on the policy card.
+ *
+ * One address per row, in full: a conversation's address is
+ * `source:instance:channel:channelId` and is the only way to tell two chats
+ * apart, so a summary that truncated it would be a row nobody can check.
+ *
+ * @param props - the label, and the addresses as the config spells them.
+ * @returns the group.
+ */
 function PolicyGroup({ label, ids }: { readonly label: string; readonly ids: readonly string[] }): ReactElement {
   return (
     <div>
       <h4>{label}</h4>
-      <p title={ids.join(' ')}>{summarize(ids)}</p>
+      {ids.length === 0
+        ? <p>无</p>
+        : (
+          <ul>
+            {ids.map((id) => <li key={id}>{id}</li>)}
+          </ul>
+        )}
     </div>
   )
 }
@@ -657,13 +664,12 @@ export function PanelPage(): ReactElement {
 
           <section className="s110-card">
             <header>
-              <span>{denylist ? '群策略 · 黑名单' : '群策略 · 白名单'}</span>
+              <span>{denylist ? '谁能用 · 黑名单' : '谁能用 · 白名单'}</span>
               <span className="s110-spacer" />
               <button className="s110-link" type="button" onClick={() => openSettings(CORE_NS)}>修改</button>
             </header>
             <div className="s110-policy">
-              <PolicyGroup label="群" ids={idList(core['listenGroups'])} />
-              <PolicyGroup label="私聊" ids={idList(core['listenPrivate'])} />
+              <PolicyGroup label="会话" ids={idList(core['listen'])} />
               <PolicyGroup label="仅管理员" ids={idList(core['adminOnlyGroups'])} />
             </div>
           </section>

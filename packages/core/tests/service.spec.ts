@@ -30,8 +30,7 @@ function config(overrides: Partial<Config> = {}): Config {
     owners: [],
     adminOnlyGroups: [],
     persona: '',
-    listenGroups: ['747348481'],
-    listenPrivate: ['3509949348'],
+    listen: ['747348481', '3509949348'],
     ...overrides,
   }
 }
@@ -324,12 +323,11 @@ describe('Super110 listening boundary', () => {
   it('reports the boundary straight out of config, the one place it is stored', async () => {
     const h = makeService({ storage: true })
     await h.service.start()
-    expect(h.service.groupPolicy().listenGroups).toEqual(['747348481'])
-    expect(h.service.groupPolicy().listenPrivate).toEqual(['3509949348'])
+    expect(h.service.groupPolicy().listen).toEqual(['747348481', '3509949348'])
   })
 
   it('does not admit a conversation config never listed', async () => {
-    const h = makeService({ config: { listenGroups: [], listenPrivate: [] } })
+    const h = makeService({ config: { listen: [] } })
     await h.service.start()
     expect(await h.service.ingest('onebot', 'default', event())).toBe('dropped-not-listening')
     expect(h.record.followups).toHaveLength(0)

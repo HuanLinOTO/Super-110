@@ -7,10 +7,10 @@
 # Ships disabled and without credentials: a half-configured row would ask for an
 # access token with the wrong secret, once every few seconds, forever.
 #
-# Read this before filling the listening lists: **the identity here is an
-# OpenID, not a QQ number.** The same person has a different OpenID for every
-# bot, so owners / listenPrivate have to be pasted from what this adapter logs
-# (or from a message it admitted), never copied from a QQ client.
+# Read this before filling the listening list: **the identity here is an OpenID,
+# not a QQ number.** The same person has a different OpenID for every bot, so an
+# owner entry and a `private` address have to be pasted from what this adapter
+# logs (or from a message it admitted), never copied from a QQ client.
 #
 # Two platform facts this adapter cannot change:
 # - the websocket event link is being retired in favour of webhook delivery;

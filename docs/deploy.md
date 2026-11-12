@@ -274,7 +274,7 @@ dsh --profile prod --no-open
 
 md2img / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。
 
-图片生成不归这个仓库：`generate_image` 由 profile 挂的图片插件提供（本仓用 `dsh-neartoken`，模型在 Settings → NearToken → Image generation 里逐个开）。它是全局工具，worker 白捡；router 通过 `SUPERVISOR_ALLOW` 拿——「给我画一张」是回话，不是派出去的活。**同一个工具名只能有一个注册者**：自建的 `@super110/tool-image-gen` 就是撞名删掉的。
+图片生成不归这个仓库：`generate_image` 由 profile 挂的图片插件提供（本仓用 `dsh-neartoken`，模型在 Settings → NearToken → Image generation 里逐个开）。它是全局工具，worker 白捡；router **没有它，也不该有**——「给我画一张」是一件活，走派单，和别的活一样。**同一个工具名只能有一个注册者**：自建的 `@super110/tool-image-gen` 就是撞名删掉的。
 
 **预设绑定在会话创建时**：换 `superAgentPreset` 只对之后新建的会话生效，已有会话保留它出生时的组装。要强制切换就换 `SUPER_SESSION_ID` 或删掉那个会话。
 

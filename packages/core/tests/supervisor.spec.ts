@@ -275,16 +275,26 @@ describe('Super ability boundary', () => {
     expect(denied).toEqual(['bash'])
   })
 
-  it('keeps a whitelisted global tool, which is how the router keeps its presenters', async () => {
-    // Both presenters answer *as* the router rather than working for it:
-    // md2img turns a long reply into the one picture a phone screen can take,
-    // generate_image draws what somebody asked to see. They are global rows
-    // because that is where a plugin registers them, so without this the
-    // whitelist would deny the router the very tools that speak for it.
-    const h = harness({ toolNames: ['bash', 'md2img', 'generate_image', 'github'] })
+  it('keeps a whitelisted global tool, which is how the router keeps its presenter', async () => {
+    // md2img answers *as* the router rather than working for it: it turns the
+    // reply into the one picture a phone screen can take. It is a global row
+    // because that row carries its settings, so without this the whitelist
+    // would deny the router the very tool that speaks for it.
+    const h = harness({ toolNames: ['bash', 'md2img', 'github'] })
     await h.service.start()
     const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
     expect(denied).toEqual(['bash'])
+  })
+
+  it('denies drawing to the router, because a picture is work and not a way of speaking', async () => {
+    // generate_image is a global row too, so it lands in the deny list by
+    // default — and that default is the design: a picture somebody asked for
+    // is a piece of work, so it goes to a worker like any other, and the
+    // image model's cost and latency stay out of the answering path.
+    const h = harness({ toolNames: ['md2img', 'generate_image'] })
+    await h.service.start()
+    const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
+    expect(denied).toEqual(['generate_image'])
   })
 
   it('starts even when the registry has no restrict(), rather than refusing to run', async () => {

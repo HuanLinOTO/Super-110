@@ -95,14 +95,16 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // reading one is part of answering rather than a delegation: without this,
   // "帮我看下那个 PR" wakes a worker to run one command nobody else needed.
   'github',
-  // The two presenters: a long answer as one picture, and a picture that was
-  // asked for. md2img is this deployment's own global row; generate_image
-  // belongs to whichever image plugin the profile mounted, so its name is a
-  // contract with that plugin rather than with this repository. Both are
-  // global, so both would otherwise be denied to the router — and the router
-  // is exactly who needs them: speaking in pictures is still speaking.
+  // The presenter. md2img is a global row (that is where its settings live),
+  // so without this the deny list would take it away from the one side that
+  // speaks through it: an answer long enough to become one picture is still
+  // an answer.
+  //
+  // generate_image is deliberately absent, and the absence is the point: the
+  // router answers, it does not produce. A picture somebody asked for is a
+  // piece of work, so it is delegated like any other, which also keeps an
+  // image model's cost, latency and retries out of the answering path.
   'md2img',
-  'generate_image',
 ]
 
 /**

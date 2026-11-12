@@ -50,10 +50,23 @@ RUN pnpm install --frozen-lockfile
 # tsc -b + panel 的 client 半包（tsdown）
 RUN pnpm run build
 
-# profile 种子。link: 指向上面的 workspace，所以装出来的 node_modules 只有一层
-# 符号链接和几个 registry 包——运行时整份复制进 DSH_HOME，靠的就是这份。
+# profile 种子。
+#
+# package.json 里 @super110/* 写的是 link:，因为 dsh 要能从依赖清单里看到它们；
+# 但 pnpm 会把那个绝对路径规范化成**相对路径**存进 node_modules，profile 被复制
+# 进 DSH_HOME 之后相对关系就不存在了（符号链接指向一个空地址，dsh 报的是「包
+# 解析不到」，看不出跟复制有关）。
+#
+# 所以装完之后用 ln -sfn 把它们逐个替换成绝对符号链接——复制到哪都还指向
+# /opt/super-110。这一步不能省，也不能只靠 link:。
 COPY deploy/profile /opt/profile-seed
-RUN cd /opt/profile-seed && pnpm install
+RUN cd /opt/profile-seed \
+ && pnpm install \
+ && mkdir -p node_modules/@super110 \
+ && for d in /opt/super-110/packages/*; do \
+      ln -sfn "$$d" "node_modules/@super110/$${d##*/}"; \
+    done \
+ && ls -l node_modules/@super110
 
 # ---------------------------------------------------------------- runtime ----
 FROM ${NODE_IMAGE}

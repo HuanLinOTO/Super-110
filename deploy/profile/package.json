@@ -23,7 +23,8 @@
     "@super110/adaptor-dingtalk": "link:/opt/super-110/packages/adaptor-dingtalk",
     "@super110/adaptor-wecom": "link:/opt/super-110/packages/adaptor-wecom",
     "@super110/adaptor-qqbot": "link:/opt/super-110/packages/adaptor-qqbot",
-    "@super110/adaptor-github": "link:/opt/super-110/packages/adaptor-github"
+    "@super110/adaptor-github": "link:/opt/super-110/packages/adaptor-github",
+    "dsh-neartoken": "^0.24.0"
   },
   "dsh": {
     "profile": {
@@ -45,7 +46,8 @@
         "@super110/adaptor-wecom",
         "@super110/adaptor-qqbot",
         "@super110/adaptor-dingtalk",
-        "@super110/adaptor-github"
+        "@super110/adaptor-github",
+        "dsh-neartoken"
       ]
     }
   }

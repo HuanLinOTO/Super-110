@@ -38,5 +38,10 @@ if [ -f "$LOCAL_PATCH" ]; then
 fi
 
 echo "[super110] dsh $(dsh --version 2>/dev/null || echo '?') / DSH_HOME=$DSH_HOME / profile=$PROFILE"
+
+# 顺序要紧：--patch 是 launcher 的参数，必须排在第一个 app 参数（--no-open）之前。
+# launcher 遇到不认识的参数就把剩下的全交给 app，--patch 落到 app 手里就是
+# 「unknown option '--patch'」——一行错误、进程立刻退出，restart 策略把它拉起来再
+# 退一次，容器看上去在「反复重启」而不是「参数写错了」。
 # shellcheck disable=SC2086
-exec dsh --profile "$PROFILE" --no-open $APP_ARGS $PATCH_ARGS
+exec dsh --profile "$PROFILE" $PATCH_ARGS --no-open $APP_ARGS

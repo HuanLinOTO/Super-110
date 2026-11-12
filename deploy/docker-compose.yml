@@ -21,6 +21,9 @@ services:
     environment:
       DSH_HOME: /srv/super110-dsh
       TZ: Asia/Shanghai
+      # 反代之后的浏览器送来的是这个域名。dsh 的 /api 只认监听器绑定的地址，
+      # 不声明它就只是「页面能开、连接一直断」。
+      SUPER110_PUBLIC_HOST: s110.pko.svcfusion.com
     volumes:
       # 会话、票据、记忆、凭据、profile 全在这里。换镜像不动它。
       - /root/super110/dsh:/srv/super110-dsh

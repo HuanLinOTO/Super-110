@@ -107,15 +107,19 @@ RUN curl -fsSL "${GH_PROXY}/https://github.com/cli/cli/releases/download/v${GH_V
  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
  && rm -rf /tmp/gh_*
 
-COPY --from=builder /opt/super-110 /opt/super-110
-
 # md2img 的渲染后端。--with-deps 自己会 apt-get update，所以上面不能留半份 lists。
 #
-# 放在 profile 种子之前是刻意的：这一步只依赖 /opt/super-110，却要装三分钟。
-# 种子在它后面，改一个配置字段就只重跑最后两层的 COPY。
-RUN cd /opt/super-110 && PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" \
-      ./node_modules/.bin/playwright install --with-deps chromium
+# 版本必须和 pnpm-lock.yaml 里的 playwright 一致。浏览器是按版本目录找的（现在落的
+# 是 chromium-1254），对不上时报的是「Executable doesn't exist」，看不出是版本问题。
+#
+# 这里装一份全局 CLI 而不是借用 /opt/super-110 里那份，是为了让这一步排在 COPY 源码
+# 之前。否则改一行提示词就作废这一层，每次都要多等三分钟的浏览器安装。
+ARG PLAYWRIGHT_VERSION=1.65.0
+RUN npm install -g playwright@${PLAYWRIGHT_VERSION} \
+ && PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" playwright install --with-deps chromium
 
+# 源码放最后：它是唯一每次提交都变的东西，前面每一层都应该命中缓存。
+COPY --from=builder /opt/super-110 /opt/super-110
 COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint

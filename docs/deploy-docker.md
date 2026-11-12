@@ -35,6 +35,11 @@ docker compose logs -f
 
 ## 反代与证书
 
+容器启动时要带 `SUPER110_PUBLIC_HOST`（compose 里已经写好）。dsh 的 `/api` 有一道
+Host/Origin 栅栏，只认监听器绑定的那个地址；反代之后浏览器送来的是公开域名，不
+声明它就会变成**页面照常打开、右下角一直「连接中断，正在重试」**——症状看不出跟
+域名有关，这也是它值得单独写一句的原因。
+
 `deploy/nginx/s110.pko.svcfusion.com.conf` 是完整的站点配置。放到
 
 ```
@@ -81,5 +86,7 @@ ssh <host> 'cd /root/super110 && rm -rf src && mkdir src && tar -xzf src.tar.gz 
 | `dsh 包解析不到` | profile 里的 `@super110/*` 符号链接指向了错误的位置。它们是绝对路径，指向 `/opt/super-110/packages/*`；`SUPER110_RESET_PROFILE=1` 重建一次 |
 | 面板打开是 502 | 容器没起或 `webserver.host` 不是 `127.0.0.1`/`0.0.0.0`。host 网络下反代打的是宿主机的 3080 |
 | 面板能开但一直转圈 | 反代没关 `proxy_buffering`，SSE 被攒住了 |
+| 页面能打开，右下角一直「连接中断，正在重试」 | 公开域名没进 `--trusted-host`：`SUPER110_PUBLIC_HOST` 没设或设错。页面是静态的，能开；断的是 `/api` |
+| 忘了这次的 token | `docker logs super110 2>&1 \| grep 'dsh web:'`。token 每个进程新生成一个，重启就换 |
 | OneBot 连不上 | `endpoint` 要和容器所在网络里的 OneBot 实现一致。host 网络下就是宿主机地址；桥接网络下 127.0.0.1 是容器自己 |
 | build 卡在 apt | 换 `--build-arg APT_MIRROR=...`；见 Dockerfile 顶部为什么默认走 http |

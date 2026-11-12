@@ -140,6 +140,25 @@ export interface Source {
    */
   deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt>
   /**
+   * Whether this event is calling the bot in its conversation.
+   *
+   * The core cannot answer this question, and that is why it is a method here
+   * rather than a rule above: half the platforms count "somebody replied to the
+   * bot's own message" as a summons, and only the source knows which messages it
+   * posted. Slack is the live example — a thread reply carries the root's `ts`
+   * and nothing else, so the proof is a stamp this process wrote down.
+   *
+   * Optional because most sources settle it while normalizing. The platform
+   * fields that prove it are gone by the time a trigger exists, so they compute
+   * `trigger.addressed` there, and the core reads that field when no source
+   * answers. A source implements this when the answer needs state it only has at
+   * ingest time.
+   *
+   * @param trigger - the admitted event, as the core sees it.
+   * @returns whether a person is talking to the bot.
+   */
+  admits?(trigger: Trigger): boolean
+  /**
    * Read one message back by id.
    *
    * A quote is a pointer: the person answered something, and their answer is

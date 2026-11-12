@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeSourceContract } from '@super110/core'
-import type { SourceHost, ThreadRef } from '@super110/core'
+import type { SourceHost, ThreadRef, Trigger } from '@super110/core'
 import { SlackSource, splitText, type SlackSourceOptions } from '../src/source.ts'
 import { MockSlack } from '../src/testing/mock-slack.ts'
 
@@ -29,6 +29,44 @@ function sourceFor(mock: MockSlack, overrides: Partial<SlackSourceOptions> = {})
   const host: SourceHost = { ingest: async () => {}, log: () => {} }
   return new SlackSource(optionsOf(mock, overrides), host)
 }
+
+/** One inbound event as this source hands it to the core. */
+function inboundOf(overrides: Partial<Trigger> = {}): Trigger {
+  return {
+    id: 'slack/default/Ev-1',
+    receivedAt: 1_700_000_000_000,
+    thread: GROUP,
+    sender: { id: 'U0PERSON', name: '某甲' },
+    text: '这个改成 B 了',
+    attachments: [],
+    addressed: false,
+    origin: 'person',
+    ...overrides,
+  }
+}
+
+describe('SlackSource admits', () => {
+  // The gap this closes: a thread reply carries the root's ts and nothing about
+  // who wrote it, so before this the bot went silent on anyone answering it
+  // inside a thread unless they also typed an @.
+  it('counts a thread reply to a message this process posted as calling the bot', async () => {
+    const mock = new MockSlack()
+    const source = sourceFor(mock)
+    const parent = (await source.deliver(GROUP, { text: '做好了' })).messageId
+    expect(parent).toBeDefined()
+    expect(source.admits(inboundOf({ ...(parent === undefined ? {} : { replyTo: parent }) }))).toBe(true)
+  })
+
+  it('stays quiet on a thread reply that answers somebody else', () => {
+    const source = sourceFor(new MockSlack())
+    expect(source.admits(inboundOf({ replyTo: '1700000000.000001' }))).toBe(false)
+  })
+
+  it('counts whatever the platform already called a summons', () => {
+    const source = sourceFor(new MockSlack())
+    expect(source.admits(inboundOf({ addressed: true }))).toBe(true)
+  })
+})
 
 describe('SlackSource deliver', () => {
   it('sends text into the channel the thread names, with the bot token', async () => {

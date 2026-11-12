@@ -516,6 +516,11 @@ export class Orchestrator {
       receivedAt: Date.now(),
     }
 
+    // Asked once and remembered: two places below need it — whether the gate
+    // wakes Super, and whether a fanned-out message also gets answered — and two
+    // calls could disagree if a source's answer moved between them.
+    const called = this.calledBySource(trigger)
+
     const config = this.options.config
     const decision = decideIngest({
       trigger,
@@ -528,6 +533,7 @@ export class Orchestrator {
         permissionPolicy: config.permissionPolicy ?? {},
       },
       seen: this.seen,
+      called: () => called,
     })
     if (decision.action === 'drop') {
       // A conversation that cleared the listening list is one the bot may speak
@@ -576,7 +582,7 @@ export class Orchestrator {
         thread: trigger.thread,
         sender: trigger.sender,
         text: trigger.text,
-        addressed: trigger.addressed,
+        addressed: called,
         at: trigger.receivedAt,
         ...(quoted === undefined ? {} : { quoted }),
         ...(context.length === 0 ? {} : { context }),
@@ -598,12 +604,12 @@ export class Orchestrator {
           })
         }
       }
-      // An addressed message does not stop at the worker. The worker needs it as
-      // context, but answering the person is still Super's job — swallowing it
-      // here would leave a person talking to a bot that went quiet because it
-      // happened to have work in progress. Ambient traffic (not addressed) does
-      // stop here: a worker following a group should not make the bot chattier.
-      if (!trigger.addressed) return 'fanned-out'
+      // A message that called the bot does not stop at the worker. The worker
+      // needs it as context, but answering the person is still Super's job —
+      // swallowing it here would leave a person talking to a bot that went quiet
+      // because it happened to have work in progress. Ambient traffic stops here:
+      // a worker following a group should not make the bot chattier.
+      if (!called) return 'fanned-out'
     }
 
     const handle = await this.superSession.ensure()
@@ -645,6 +651,31 @@ export class Orchestrator {
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
     return 'woken'
+  }
+
+  /**
+   * Whether this event is calling the bot, as its own source judges it.
+   *
+   * A source that does not answer, or one whose answer throws, falls back to the
+   * snapshot taken while normalizing. A broken `admits` must cost an admission
+   * rule, not somebody's sentence.
+   *
+   * @param trigger - the admitted event.
+   * @returns whether a person is talking to the bot here.
+   */
+  private calledBySource(trigger: Trigger): boolean {
+    const source = this.sources.get(trigger.thread.source, trigger.thread.instance)
+    if (source?.admits === undefined) return trigger.addressed
+    try {
+      return source.admits(trigger)
+    } catch (error: unknown) {
+      this.hostLog(
+        'warn',
+        'admits failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' +
+          (error instanceof Error ? error.message : String(error)),
+      )
+      return trigger.addressed
+    }
   }
 
   /**

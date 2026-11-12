@@ -22,6 +22,7 @@ import type {
   SourceHost,
   SourceStatus,
   ThreadRef,
+  Trigger,
 } from '@super110/core'
 import { SlackApi } from './api.ts'
 import { historyEntryOf, isNewMessage, normalizeEvent, SLACK_KIND, type SlackSelf } from './normalize.ts'
@@ -32,14 +33,21 @@ import type { SlackEventsApi, SlackMessageEvent } from './wire.ts'
  * Characters per message.
  *
  * Slack's documented ceiling is far higher, but clients start folding a message
- * around four thousand characters, and this bot already has a "long text becomes
- * one picture" path: the split below is a safety net, not the main delivery form.
+ * around four thousand characters. The split below is a safety net for the
+ * platform's own rendering, not a ceiling this bot puts on what anybody says.
  */
 const MAX_TEXT_CHARS = 4000
 /** Send gap when unconfigured: Slack rate-limits per channel at roughly one per second. */
 const DEFAULT_MIN_SEND_INTERVAL = 1000
 /** Most messages one history read returns; 100 is Slack's own ceiling. */
 const MAX_HISTORY = 100
+/**
+ * How many outbound stamps are kept to recognize a thread reply.
+ *
+ * Bounded because a bot that runs for months posts without limit, and an
+ * unbounded set of ts values is a slow leak in a process that never restarts.
+ */
+const MAX_REMEMBERED_SENT = 512
 
 export interface SlackSourceOptions {
   readonly instance: string
@@ -68,6 +76,14 @@ export class SlackSource implements Source {
   private self: SlackSelf = { id: '', botId: '', name: '' }
   private link: SourceStatus['link'] = 'down'
   private detail: string | undefined
+  /**
+   * Stamps of messages this process posted, newest last.
+   *
+   * The only evidence that a thread reply is answering the bot rather than the
+   * person who opened the thread: Slack hands a reply its root's `ts` and
+   * nothing about who wrote it.
+   */
+  private readonly sent = new Set<string>()
   /** Outbound serialization: Slack rate-limits per channel, two at once is a rejected send. */
   private sendChain: Promise<void> = Promise.resolve()
   private lastSendAt = 0
@@ -157,14 +173,44 @@ export class SlackSource implements Source {
     for (const chunk of chunks) {
       const posted = await this.throttle(() => this.api.postMessage({ channel: thread.channelId, text: chunk }))
       firstId ??= posted.ts
+      this.rememberSent(posted.ts)
       this.outbound.hit()
     }
     for (const attachment of attachments) {
       const posted = await this.throttle(() => this.sendAttachment(thread.channelId, attachment))
       firstId ??= posted
+      this.rememberSent(posted)
       this.outbound.hit()
     }
     return { thread, ...(firstId === undefined ? {} : { messageId: firstId }) }
+  }
+
+  /**
+   * Whether this message is calling the bot.
+   *
+   * Slack gives a thread reply the root's `ts` and nothing else about who wrote
+   * that root, so "somebody answered the bot" is decidable only against what this
+   * process posted — state that does not exist while normalizing. That is the
+   * whole reason the question lives on the source instead of in the core.
+   *
+   * @param trigger - the admitted event.
+   * @returns whether a person is talking to the bot.
+   */
+  admits(trigger: Trigger): boolean {
+    if (trigger.addressed) return true
+    const parent = trigger.replyTo
+    return parent !== undefined && this.sent.has(parent)
+  }
+
+  /** Remember one outbound stamp, evicting the oldest once the bound is reached. */
+  private rememberSent(ts: string | undefined): void {
+    if (ts === undefined || ts === '') return
+    this.sent.add(ts)
+    while (this.sent.size > MAX_REMEMBERED_SENT) {
+      const oldest = this.sent.values().next()
+      if (oldest.done === true) break
+      this.sent.delete(oldest.value)
+    }
   }
 
   /**

@@ -143,6 +143,15 @@ export interface IngestGateInput {
   readonly seen: SeenTriggers
   /** Active ticket keys: a following ticket outranks every filter below it. */
   readonly followedThreads?: ReadonlySet<string>
+  /**
+   * Whether this event is calling the bot.
+   *
+   * Defaults to `trigger.addressed`, which is the snapshot a source computed
+   * while normalizing. The orchestrator passes the live source's own answer
+   * instead, because "somebody replied to the bot's message" can depend on what
+   * that source has sent since — see `Source.admits`.
+   */
+  readonly called?: (trigger: Trigger) => boolean
 }
 
 /**
@@ -166,7 +175,7 @@ export function decideIngest(input: IngestGateInput): IngestDecision {
   // Ambient traffic in a listened group is not a request. Later phases keep it
   // in a recent-messages ring so a worker can be given the lead-up; it never
   // wakes the model on its own.
-  if (!trigger.addressed) return { action: 'drop', reason: 'ambient' }
+  if ((input.called?.(trigger) ?? trigger.addressed) !== true) return { action: 'drop', reason: 'ambient' }
 
   return { action: 'wake' }
 }

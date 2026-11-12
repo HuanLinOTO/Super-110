@@ -48,7 +48,7 @@ function harness(options: { read?: 'ok' | 'absent' | 'throws'; window?: number; 
   const calls: number[] = []
   const agent = {
     status: 'idle' as 'idle' | 'running',
-    session: { id: 'super110-super' },
+    session: { id: 'super110-super', header: { createdAt: 0 } },
     followup: (message: { content: readonly { type: string; text?: string }[] }) => {
       prompts.push(message.content.map((block) => block.text ?? '').join(''))
     },

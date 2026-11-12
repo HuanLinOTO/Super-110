@@ -41,7 +41,7 @@ function config(): Config {
 
 function orchestrator(): { service: Orchestrator; contexts: { name: string; text: () => string }[] } {
   const contexts: { name: string; text: () => string }[] = []
-  const agent = { status: 'idle' as const, session: {}, followup: () => {}, cancel: () => {} }
+  const agent = { status: 'idle' as const, session: { header: { createdAt: 0 } }, followup: () => {}, cancel: () => {} }
   const ctx = {
     workspaceRegistry: {
       create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),

@@ -45,7 +45,7 @@ export function replyTool(options: ReplyToolOptions) {
   return defineTool({
     name: 'super110_reply',
     description:
-      '把话发给用户。这是唯一的发送出口：你自己输出的正文不会发给任何人。用它发阶段性跟进（kind=progress，让用户知道还在动）和每轮结束前的结论（kind=conclusion）。要发图片或文件就把本机绝对路径放进 attachments；成篇的内容也可以先用 md2img 渲染成一张图再发。',
+      '把话发给用户。这是唯一的发送出口：你自己输出的正文不会发给任何人。用它发阶段性跟进（kind=progress，让用户知道还在动）和每轮结束前的结论（kind=conclusion）。要发图片或文件就把本机绝对路径放进 attachments。说多长看当前信道的说明。',
     parameters: {
       text: { type: 'string', description: '要说的话。' },
       kind: {

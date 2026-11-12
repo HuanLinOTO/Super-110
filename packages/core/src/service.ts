@@ -172,6 +172,14 @@ export class Orchestrator {
    * toolset concludes the deployment cannot do what it delegates perfectly well.
    */
   private forbiddenTools: readonly string[] = []
+  /**
+   * Tickets whose worker's session stopped moving.
+   *
+   * Kept off the ticket on purpose: writing it there would mean a board mutation
+   * from a loop that only observes, and it would move the heartbeat this check
+   * exists to distrust.
+   */
+  private readonly stalls = new Map<string, string>()
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
   /**
@@ -237,11 +245,13 @@ export class Orchestrator {
         wakeSuper: (tickets) => {
           this.nudgeSuper(tickets)
         },
+        progressOf: (sessionId) => this.workerProgress(sessionId),
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
         workerTurnTimeoutMs: config.workerTurnTimeoutMs,
         superTurnTimeoutMs: config.superTurnTimeoutMs,
+        workerStallTimeoutMs: config.workerStallTimeoutMs,
       },
     )
 
@@ -431,9 +441,18 @@ export class Orchestrator {
     // thing it repairs is not a control loop.
     const timer = setInterval(() => {
       try {
-        for (const action of this.watchdog.sweep()) {
-          this.hostLog(action.kind === 'cancel-super' ? 'warn' : 'info', 'watchdog: ' + action.kind)
-        }
+        void this.watchdog
+          .sweep()
+          .then((actions) => {
+            for (const action of actions) {
+              if (action.kind === 'stalled') this.stalls.set(action.ticketId, action.reason)
+              if (action.kind === 'resumed') this.stalls.delete(action.ticketId)
+              this.hostLog(action.kind === 'cancel-super' || action.kind === 'stalled' ? 'warn' : 'info', 'watchdog: ' + action.kind)
+            }
+          })
+          .catch((error: unknown) => {
+            this.hostLog('error', 'watchdog sweep failed: ' + (error instanceof Error ? error.message : String(error)))
+          })
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         this.hostLog('error', 'watchdog sweep failed: ' + detail)
@@ -674,6 +693,39 @@ export class Orchestrator {
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
     return 'woken'
+  }
+
+  /**
+   * How far a worker's own session has got.
+   *
+   * Read through `sessionQuery` when the deployment mounted it, because a
+   * subagent has no channel back to this process — its log is the only evidence
+   * that it is doing anything at all.
+   *
+   * @param sessionId - the worker's session.
+   * @returns the last event's sequence, or undefined when nobody can say.
+   */
+  private async workerProgress(sessionId: string): Promise<number | undefined> {
+    const query = this.options.ctx.get?.('sessionQuery') as
+      | {
+          observeSession?: (id: string) => Promise<{ readonly cursor: number } & Partial<Disposable>>
+        }
+      | undefined
+    if (typeof query?.observeSession !== 'function') return undefined
+    try {
+      const observation = await query.observeSession(sessionId)
+      const cursor = observation.cursor
+      observation[Symbol.dispose]?.()
+      return cursor
+    } catch (error: unknown) {
+      // A worker session that cannot be read is not a fault in this loop: it may
+      // have been cleaned up, or the query backend is still warming.
+      this.hostLog(
+        'warn',
+        'could not read worker session ' + sessionId + ': ' + (error instanceof Error ? error.message : String(error)),
+      )
+      return undefined
+    }
   }
 
   /**
@@ -933,10 +985,18 @@ export class Orchestrator {
       .filter((ticket) => ticket.reports.at(-1)?.questioned === true)
       .slice(0, 5)
       .map((ticket) => '- ' + ticket.id + ' 在等人回答：' + (ticket.reports.at(-1)?.text ?? '').replace(/\s+/g, ' ').slice(0, 60))
+    // A worker whose session stopped advancing. Said out loud because the
+    // alternative is Super reporting "还在做" about work that stopped moving ten
+    // minutes ago — the one answer that is worse than silence.
+    const stalled = [...this.stalls.entries()]
+      .slice(0, 5)
+      .map(([id, reason]) => '- ' + id + '：' + reason + '，可能卡住了')
+
     return [
       ...(handover.length === 0 ? [] : [...handover, '']),
       '【正在进行的活】',
       ...lines,
+      ...(stalled.length === 0 ? [] : ['', '【看起来卡住的】', ...stalled]),
       ...(hidden > 0 ? ['（还有 ' + hidden + ' 件未列出）'] : []),
       ...(waiting.length > 0 ? ['', '【卡在等人回答】', ...waiting] : []),
       '',

@@ -119,10 +119,16 @@ Super 的客户区是 `<stateDir>/super`，两者都在仓库外面。默认不�
 
 | 检查 | 动作 |
 |---|---|
-| 运行中但心跳停 | `interrupt` worker，记 progress（不 fail，可能还活着） |
+| 运行中但心跳停 | 记一条 note（不打断：忙着干活的工人不说话） |
+| **运行中但会话日志不动** | 记一条 note，并把票标进情境上下文的【看起来卡住的】；动起来就撤掉 |
 | 单个 worker turn 超墙钟 | 记 failed + 释放槽 |
 | 超预算/截止 | 降级到 person/review 或 dropped |
 | Super turn 超时 | `cancel({kind:'hook'}, {keepInbox:true})` |
+| 票还 open 而结果是 `ready` | 往 Super inbox 投一条 notice，让它去交付 |
+
+**心跳和会话日志是两个问题。** `heartbeatAt` 只在工人**回报**时动，而一个正在跑长命令的工人按定义不回报——从这里看，忙着的和死掉的完全一样。会话日志不哑：每次工具调用、每一步都落在里面。所以进展判定读的是 `ctx.sessionQuery.observeSession(workerSessionId).cursor`，两次巡检之间它不动超过 `workerStallTimeoutMs`（默认 180 秒）就算卡住。这条不用模型：判据是确定的、可测的，也不用为一个「要不要打断」的判断再花一次推理。
+
+只提醒、不打断。长命令期间同样没有新事件，把它当成卡住去 interrupt，正是当初三分钟的研究任务在六十秒被砍两次的那个 bug。
 
 ## 上下文
 

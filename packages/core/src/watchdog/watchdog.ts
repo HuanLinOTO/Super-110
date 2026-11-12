@@ -22,6 +22,14 @@ export interface WatchdogPolicy {
   readonly workerTurnTimeoutMs: number
   /** A Super turn running longer than this is cancelled. */
   readonly superTurnTimeoutMs: number
+  /**
+   * A running worker whose session has not advanced for this long looks stuck.
+   *
+   * Long on purpose. A worker inside one command produces no events either, and
+   * calling that stuck is how a three-minute research task got aborted at sixty
+   * seconds twice.
+   */
+  readonly workerStallTimeoutMs: number
 }
 
 /** What the sweep decided to do. Returned rather than performed, so it is testable. */
@@ -40,6 +48,10 @@ export type WatchdogAction =
    * has delivered what it produced.
    */
   | { readonly kind: 'wake-super'; readonly ticketIds: readonly string[] }
+  /** A running worker's own session stopped advancing. Nothing is touched. */
+  | { readonly kind: 'stalled'; readonly ticketId: string; readonly reason: string }
+  /** The session moved again, so the earlier warning is stale. */
+  | { readonly kind: 'resumed'; readonly ticketId: string }
 
 export interface WatchdogDeps {
   readonly board: TicketBoard
@@ -58,6 +70,14 @@ export interface WatchdogDeps {
    * speak — which on a quiet day is never.
    */
   readonly wakeSuper: (tickets: readonly Ticket[]) => void
+  /**
+   * How far a worker's own session has got, or undefined when nothing can say.
+   *
+   * This is what turns "it has not reported" into a fact about the work. A
+   * worker in the middle of a command is silent by design — but its session log
+   * is not, and that log is the only progress channel a subagent has.
+   */
+  readonly progressOf: (sessionId: string) => Promise<number | undefined>
   readonly now?: () => number
 }
 
@@ -69,6 +89,10 @@ export class Watchdog {
 
   /** Results already handed to the resident session, so one outcome wakes it once. */
   private nudged = ''
+  /** Last seen session cursor per ticket, so "still moving" is a comparison. */
+  private readonly progress = new Map<string, { seq: number; since: number }>()
+  /** Tickets already reported as stuck, so the warning is said once. */
+  private readonly stalled = new Set<string>()
 
   private get now(): number {
     return this.deps.now?.() ?? Date.now()
@@ -79,15 +103,18 @@ export class Watchdog {
    *
    * @returns the actions taken this pass; empty means everything looked alive.
    */
-  sweep(): WatchdogAction[] {
+  async sweep(): Promise<WatchdogAction[]> {
     const now = this.now
     const actions: WatchdogAction[] = []
 
     for (const ticket of this.deps.board.list({ status: 'open' })) {
       const action = this.inspectTicket(ticket, now)
-      if (action === undefined) continue
-      this.apply(ticket, action, now)
-      actions.push(action)
+      if (action !== undefined) {
+        this.apply(ticket, action, now)
+        actions.push(action)
+      }
+      const progress = await this.inspectProgress(ticket, now)
+      if (progress !== undefined) actions.push(progress)
     }
 
     const startedAt = this.deps.superTurnStartedAt()
@@ -186,6 +213,50 @@ export class Watchdog {
     return undefined
   }
 
+  /**
+   * Whether a running worker's own session is still moving.
+   *
+   * The question the heartbeat cannot answer. `heartbeatAt` only moves when a
+   * worker reports, and a worker doing a long job is silent by construction — so
+   * from here a busy worker and a wedged one look identical. The session log is
+   * not silent: every tool call and every step lands in it. Comparing its cursor
+   * between two sweeps separates "working" from "stopped", without asking a
+   * model and without guessing from prose.
+   *
+   * @param ticket - one open ticket.
+   * @param now - this sweep's clock.
+   * @returns a warning the first time it stops, a clearance when it moves again.
+   */
+  private async inspectProgress(ticket: Ticket, now: number): Promise<WatchdogAction | undefined> {
+    const sessionId = ticket.workerSessionId
+    if (ticket.assignment?.status !== 'running' || sessionId === undefined) {
+      this.progress.delete(ticket.id)
+      if (this.stalled.delete(ticket.id)) return { kind: 'resumed', ticketId: ticket.id }
+      return undefined
+    }
+
+    const seq = await this.deps.progressOf(sessionId)
+    // Nothing can say — a deployment without session history, or a session that
+    // has not been written yet. Silence from the observer is not evidence.
+    if (seq === undefined) return undefined
+
+    const last = this.progress.get(ticket.id)
+    if (last === undefined || seq !== last.seq) {
+      this.progress.set(ticket.id, { seq, since: now })
+      if (this.stalled.delete(ticket.id)) return { kind: 'resumed', ticketId: ticket.id }
+      return undefined
+    }
+
+    const idle = now - last.since
+    if (idle <= this.policy.workerStallTimeoutMs || this.stalled.has(ticket.id)) return undefined
+    this.stalled.add(ticket.id)
+    return {
+      kind: 'stalled',
+      ticketId: ticket.id,
+      reason: `会话 ${Math.round(idle / 1000)} 秒没有新事件`,
+    }
+  }
+
   private apply(ticket: Ticket, action: WatchdogAction, now: number): void {
     const { board, spawner } = this.deps
     switch (action.kind) {
@@ -219,7 +290,10 @@ export class Watchdog {
         )
         return
       case 'cancel-super':
-        // The cancel itself already happened in sweep(); nothing per-ticket to do.
+      case 'stalled':
+      case 'resumed':
+        // Recorded by the caller. Reporting on the ticket here would move its
+        // heartbeat, which is the signal this check exists to distrust.
         return
     }
   }

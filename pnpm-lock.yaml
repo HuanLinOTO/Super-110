@@ -443,6 +443,9 @@ importers:
       '@super110/panel':
         specifier: workspace:^
         version: link:../panel
+      '@super110/speculative':
+        specifier: workspace:^
+        version: link:../speculative
       '@super110/tool-md2img':
         specifier: workspace:^
         version: link:../tool-md2img
@@ -594,6 +597,18 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.19.0
         version: 3.19.0
+
+  packages/speculative:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
 
   packages/tool-md2img:
     dependencies:

@@ -1,0 +1,19 @@
+# The @super110/speculative bundle patch.
+#
+# Speculative work: watch the conversations nobody addressed the bot in, spend
+# one worker on the ones that look like they are about something, and say a word
+# only when there is something worth saying.
+#
+# Disabled by default. It is the one package here that spends money on requests
+# nobody made, so a deployment turns it on after deciding it wants that.
+
+- insert:
+    - id: super110-speculative
+      name: '@super110/speculative'
+      disabled: true
+      config:
+        minMessages: 4
+        windowMs: 900000
+        cooldownMs: 1800000
+        hourlyBudget: 4
+        maxWindowChars: 4000

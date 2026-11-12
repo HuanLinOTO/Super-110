@@ -180,6 +180,8 @@ export class Orchestrator {
    * exists to distrust.
    */
   private readonly stalls = new Map<string, string>()
+  /** Packages watching every inbound event, including the ones nothing woke for. */
+  private readonly observers = new Set<(trigger: Trigger, outcome: IngestOutcome) => void>()
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
   /**
@@ -551,6 +553,54 @@ export class Orchestrator {
    * @returns what happened to it.
    */
   async ingest(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
+    const outcome = await this.admit(kind, instance, event)
+    return outcome
+  }
+
+  /**
+   * Watch every inbound event and what the gate decided about it.
+   *
+   * The seam a feature needs to look at traffic the bot itself ignores: an
+   * ambient message wakes nothing, and a package whose whole job is deciding
+   * whether a conversation deserves attention has to see exactly those.
+   *
+   * Observers run after the decision, so one cannot change it. They are called
+   * for every outcome, including the ones the gate called noise, because "the
+   * bot said nothing" is the input such a package reasons about.
+   *
+   * @param handler - called once per inbound event.
+   * @returns a disposer.
+   */
+  observe(handler: (trigger: Trigger, outcome: IngestOutcome) => void): () => void {
+    this.observers.add(handler)
+    return () => {
+      this.observers.delete(handler)
+    }
+  }
+
+  /** Hand one outcome to the observers before the caller sees it. */
+  private finish(trigger: Trigger, outcome: IngestOutcome): IngestOutcome {
+    this.tellObservers(trigger, outcome)
+    return outcome
+  }
+
+  private tellObservers(trigger: Trigger, outcome: IngestOutcome): void {
+    for (const handler of this.observers) {
+      try {
+        handler(trigger, outcome)
+      } catch (error: unknown) {
+        // An observer is a guest here: one that throws must not cost the
+        // admission it was watching.
+        this.hostLog(
+          'warn',
+          'an ingest observer threw: ' + (error instanceof Error ? error.message : String(error)),
+        )
+      }
+    }
+  }
+
+  /** The admission path proper; {@link ingest} wraps it with the observers. */
+  private async admit(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
     const trigger: Trigger = {
       ...event,
       id: `${kind}/${instance}/${event.eventId}`,
@@ -595,7 +645,7 @@ export class Orchestrator {
         'dropped ' + decision.reason + ' from ' + threadLabel(trigger.thread) +
           ' (event ' + event.eventId + ')',
       )
-      return `dropped-${decision.reason}`
+      return this.finish(trigger, `dropped-${decision.reason}`)
     }
 
     this.seen.add(trigger.id)
@@ -651,7 +701,7 @@ export class Orchestrator {
       // swallowing it here would leave a person talking to a bot that went quiet
       // because it happened to have work in progress. Ambient traffic stops here:
       // a worker following a group should not make the bot chattier.
-      if (!called) return 'fanned-out'
+      if (!called) return this.finish(trigger, 'fanned-out')
     }
 
     const handle = await this.superSession.ensure()
@@ -692,7 +742,7 @@ export class Orchestrator {
     )
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
-    return 'woken'
+    return this.finish(trigger, 'woken')
   }
 
   /**
@@ -738,23 +788,38 @@ export class Orchestrator {
    * @param tickets - open tickets whose newest report is a result.
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
+    const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
+    this.notify(
+      '<notice>下属已经干完，结果还没交给人：' + lines +
+        '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
+      '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
+    )
+  }
+
+  /**
+   * Put one notice into the resident session's inbox.
+   *
+   * The seam a package needs to say something Super cannot learn from the
+   * board: a finished result, or a conversation that looks worth joining.
+   *
+   * @param text - the notice, already phrased for the model.
+   * @param summary - one line for the transcript row; defaults to the text.
+   */
+  notify(text: string, summary?: string): void {
     const agent = this.superSession.peek()
     if (agent === undefined) return
-    const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
     agent.followup(
       createUserMessage({
-        content: [
-          {
-            type: 'text',
-            text:
-              '<notice>下属已经干完，结果还没交给人：' + lines +
-              '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
-          },
-        ],
-        source: { kind: 'super110', form: 'notice', summary: boundContextSummary('下属完成'), sourceKind: 'super110' },
+        content: [{ type: 'text', text }],
+        source: {
+          kind: 'super110',
+          form: 'notice',
+          summary: boundContextSummary(summary ?? text),
+          sourceKind: 'super110',
+        },
       }),
     )
-    this.hostLog('info', 'woke super for ' + tickets.map((ticket) => ticket.id).join(', '))
+    this.hostLog('info', 'notified super: ' + (summary ?? text).slice(0, 60))
   }
 
   /**
@@ -1224,6 +1289,23 @@ export class Orchestrator {
   }
 
   /**
+   * Run one worker with no ticket behind it.
+   *
+   * The seam a speculative feature needs: real work, in the same workspace and
+   * with the same tools, that nobody is waiting for and that can be discarded.
+   *
+   * @param job - task text and label.
+   * @returns the settled output, or why there is none.
+   */
+  spawnDetached(job: { label: string; task: string; signal?: AbortSignal }): Promise<{
+    ok: boolean
+    output: string
+    reason?: string
+  }> {
+    return this.spawner.spawnDetached(job)
+  }
+
+  /**
    * Every conversation this deployment may address.
    *
    * Two sources and no third: the threads this process has actually heard from,
@@ -1376,6 +1458,25 @@ export class Super110 extends Service {
   /** Run one ticket again with the task its worker already had. */
   retryTicket(id: string): Promise<TicketView | undefined> {
     return this.core.retryTicket(id)
+  }
+
+  /** Watch every inbound event, including the ones nothing woke for. */
+  observe(handler: (trigger: Trigger, outcome: IngestOutcome) => void): () => void {
+    return this.core.observe(handler)
+  }
+
+  /** Put one notice into the resident session's inbox. */
+  notify(text: string, summary?: string): void {
+    this.core.notify(text, summary)
+  }
+
+  /** Run one worker with no ticket behind it. */
+  spawnDetached(job: { label: string; task: string; signal?: AbortSignal }): Promise<{
+    ok: boolean
+    output: string
+    reason?: string
+  }> {
+    return this.core.spawnDetached(job)
   }
 
   /** The wake policy this deployment is running with. */

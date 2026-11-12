@@ -28,6 +28,7 @@
     "@super110/adaptor-wecom": "workspace:^",
     "@super110/adaptor-qqbot": "workspace:^",
     "@super110/tool-md2img": "workspace:^",
-    "@super110/worker-prompt": "workspace:^"
+    "@super110/worker-prompt": "workspace:^",
+    "@super110/speculative": "workspace:^"
   }
 }

@@ -15,6 +15,9 @@ if [ "${SUPER110_RESET_PROFILE:-0}" = "1" ] || [ ! -d "$TARGET" ]; then
   rm -rf "$TARGET"
   mkdir -p "$DSH_HOME/profiles"
   cp -a /opt/profile-seed "$TARGET"
+else
+  echo "[super110] profile '$PROFILE' already exists; not reseeding"
+  echo "[super110]   (deploy/profile/ 改过想让它生效：SUPER110_RESET_PROFILE=1 docker compose up -d --force-recreate)"
 fi
 
 # 反代之后的浏览器送来的是公开域名，不是 127.0.0.1。dsh 的 /api 有一道 Host/Origin

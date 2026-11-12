@@ -34,15 +34,23 @@
       ├─ 已见过的 trigger id                → 丢（重连重放）
       ├─ 名单挡掉（白名单：不在名单里；黑名单：在名单里）→ 丢（不替没请它的群干活）
       │    条目可以写成 platform:id，两个平台同号也不互相冒充
-      ├─ 该会话有 open 票据                 → 扇出给那个 worker（不过 gate）
+      ├─ 该会话有 open 票据                 → 扇出给那个 worker（Super 也照常接话）
       └─ 其余
-           ├─ 没 @ 也没引用机器人            → 丢（ambient）
+           ├─ 源说「没在叫我」               → 丢（ambient）
            └─ Super 正在跑？
                 ├─ 是 → cancel({kind:'user'}, {keepInbox:true}) → followup
                 └─ 否 → followup
 ```
 
 Follow-up 自带上下文：`<msg source=… channel_id=… sender="昵称(uid)" …>文本</msg>`。Super 共享一个会话，**这条标签是它唯一能分辨「谁在哪个群说的」的东西**。
+
+### 谁算在叫机器人，由适配器回答
+
+「这条消息是不是在跟我说话」内核答不了：一半平台把「回复了机器人发的那条」当作叫它，而哪几条是机器人发的，只有那个 source 自己记着。所以它在契约上是 `Source.admits(trigger)`，不是内核里的一条规则。
+
+各家的证据都在归一化那一刻的原生字段里——telegram 的 `reply_to_message.from.id`、discord 的 `referenced_message`、feishu 的 `parent_id`、matrix 的 `quotedFromSelf`、onebot 的 `replyTo` 命中自己发过的 id——所以多数 source 归一化时就把 `addressed` 算好了，内核在没人回答时读这个字段。只有答案依赖「我在 ingest 那一刻记过什么」的 source 才实现 `admits`：slack 的线程回复只带根消息的 `ts`、不带作者，唯一的证据是进程自己发过那一条——今天只有它需要。
+
+`admits` 抛错时内核记一条 warn 并退回 `addressed`——一条坏掉的准入规则不该让人说的那句话消失。
 
 ## 出站的一次完整路径
 

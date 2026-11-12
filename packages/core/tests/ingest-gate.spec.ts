@@ -133,6 +133,25 @@ describe('decideIngest', () => {
     ).toEqual({ action: 'wake' })
   })
 
+  it('reads the summons from the source rather than from the trigger', () => {
+    // Slack's thread reply: the trigger says nobody addressed the bot, and the
+    // source knows the thread's root is a message it posted.
+    const reply = trigger({ addressed: false, replyTo: '1700000000.000100' })
+    expect(decideIngest({ trigger: reply, policy, seen: new SeenTriggers() })).toEqual({
+      action: 'drop',
+      reason: 'ambient',
+    })
+    expect(
+      decideIngest({ trigger: reply, policy, seen: new SeenTriggers(), called: () => true }),
+    ).toEqual({ action: 'wake' })
+  })
+
+  it('never wakes on a source that answers no, whatever the trigger claims', () => {
+    expect(
+      decideIngest({ trigger: trigger({ addressed: true }), policy, seen: new SeenTriggers(), called: () => false }),
+    ).toEqual({ action: 'drop', reason: 'ambient' })
+  })
+
   it('still refuses an unlistened conversation even when a stale ticket claims it', () => {
     const followed = new Set([threadKey(otherGroup)])
     expect(

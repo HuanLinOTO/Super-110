@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
-import type { ThreadRef, Ticket } from '../src/domain/model.ts'
-import type { InboundEvent } from '../src/source/contract.ts'
+import type { ThreadRef, Ticket, Trigger } from '../src/domain/model.ts'
+import type { InboundEvent, Source } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
@@ -252,6 +252,65 @@ describe('conversation memory', () => {
     }))
     await h.service.dispose()
     expect([...h.remembered.values()]).toEqual([])
+  })
+})
+
+describe('admission follows the source', () => {
+  /** A source whose own answer is the only thing that makes a message a summons. */
+  function slackish(admits: (trigger: { replyTo?: string }) => boolean) {
+    return {
+      kind: 'slackish',
+      create: (instance: string, _config: unknown): Source => ({
+        kind: 'slackish',
+        instance,
+        start: async () => {},
+        stop: async () => {},
+        deliver: async (thread: ThreadRef) => ({ thread }),
+        admits: (trigger: Trigger) => admits(trigger),
+      }),
+    }
+  }
+
+  it('wakes on a reply the source recognizes, though the platform called it ambient', async () => {
+    const h = harness()
+    await h.service.start()
+    h.service.registerSource(slackish((trigger) => trigger.replyTo === 'mine-1'))
+    await h.service.startSource('slackish', 'default', {})
+    const outcome = await h.service.ingest('slackish', 'default', {
+      ...event({ addressed: false }),
+      thread: { source: 'slackish', instance: 'default', channel: 'group', channelId: '747348481' },
+      replyTo: 'mine-1',
+    })
+    expect(outcome).toBe('woken')
+  })
+
+  it('drops the same reply when the source says nobody is talking to it', async () => {
+    const h = harness()
+    await h.service.start()
+    h.service.registerSource(slackish(() => false))
+    await h.service.startSource('slackish', 'default', {})
+    const outcome = await h.service.ingest('slackish', 'default', {
+      ...event({ addressed: false }),
+      thread: { source: 'slackish', instance: 'default', channel: 'group', channelId: '747348481' },
+      replyTo: 'somebody-else',
+    })
+    expect(outcome).toBe('dropped-ambient')
+  })
+
+  it('keeps the message when a broken answer throws, instead of losing the sentence', async () => {
+    const h = harness()
+    await h.service.start()
+    h.service.registerSource(
+      slackish(() => {
+        throw new Error('replyTo is not a thing on this platform')
+      }),
+    )
+    await h.service.startSource('slackish', 'default', {})
+    const outcome = await h.service.ingest('slackish', 'default', {
+      ...event(),
+      thread: { source: 'slackish', instance: 'default', channel: 'group', channelId: '747348481' },
+    })
+    expect(outcome).toBe('woken')
   })
 })
 

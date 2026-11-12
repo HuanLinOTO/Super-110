@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-12 · `pnpm check` = **1197 tests passed / 2 skipped / 93 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-12 · `pnpm check` = **1198 tests passed / 2 skipped / 93 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -216,3 +216,7 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 62. **有状态没有出口，那个状态就是一口枯井**：`deriveStage` 为「最新报告是 ready」留了 `person/review` 一行，面板把它画成「等人」，`needsPerson` 把它算进「有你处理的事」——而全仓结束票据的地方只有两处：人取消、进程关闭。于是 worker 交了活、结果发出去了，票永远挂在「等人」；看板天天喊「等人 1」而实际上没有。修法是把票的生死绑在交付上：结论一发出，该会话最新那张 ready 的票 `end(id, 'super', '结论已发出')`。判据：**每个 stage 都要能指出「谁把它推出去」**；指不出来，它就是个终点，那它不该长得像「等人」。
 
     放行与否还有一条判据，这次拿它验过：**看产出的是一句话还是一样东西**。md2img 产出的就是这句话本身，只是换了个格式，所以归 router；`generate_image` 产出的是一样东西，所以归 worker。按「都是图片相关工具」归类会得出反的结论——一度就是这么把它加进白名单的。
+
+63. **「这条消息是不是在跟我说话」不能由内核回答**：一半平台把「回复了机器人发的那条」当作叫它，而哪几条是机器人发的，只有那个 source 自己记着——slack 的线程回复只带根消息的 `ts`、不带作者，唯一的证据是进程自己发过那一条。判定写在内核里，这些平台就永远只能在归一化那一刻算一个布尔，答案依赖运行期状态的平台（slack）干脆算不出来：那条回复被当作 ambient 丢掉，人在线程里回机器人，机器人一声不响。
+
+    所以它是契约上的 `Source.admits(trigger)`，不是 `decideIngest` 里的一条规则。多数 source 归一化时就把 `addressed` 算好了（telegram 的 `reply_to_message.from.id`、discord 的 `referenced_message`、feishu 的 `parent_id`、matrix 的 `quotedFromSelf`、onebot 的 `replyTo` 命中自己发过的 id），内核在没人回答时读那个字段；只有真要运行期状态的实现 `admits`。判据：**一个问题如果需要平台侧的证据才能回答，它就不该在内核里问**——问的是一个统一的名字，答的是唯一知道答案的那一层。

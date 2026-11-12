@@ -38,6 +38,17 @@ describe('PERSONA', () => {
     expect(PERSONA).not.toContain('30个字')
     expect(PERSONA).not.toContain('严禁超过')
   })
+
+  it('does not license a long answer from the persona, which every channel reads', () => {
+    // The text that shipped before this test ended with "要讲清一件事就把话说全",
+    // and that clause is what the bot used to justify essays in a group chat: a
+    // persona is the one block a pull-request review and a chat window both
+    // read, so a licence written here is a licence everywhere. Length belongs
+    // to the channel, and the channel is the only thing that knows which room
+    // this is.
+    expect(PERSONA).not.toContain('把话说全')
+    expect(PERSONA).not.toContain('该说多长就说多长')
+  })
 })
 
 describe('renderChannelStyle', () => {
@@ -60,6 +71,25 @@ describe('renderChannelStyle', () => {
   it('reads a source it has never heard of as a chat, rather than saying nothing', () => {
     expect(renderChannelStyle(undefined)).toContain('即时通讯')
     expect(renderChannelStyle('some-new-platform')).toContain('即时通讯')
+  })
+
+  it('bounds a chat message by size, not only by punctuation habit', () => {
+    // "标点能省就省" is a shape rule, and a model can follow it to the letter
+    // while still writing three paragraphs. The chat window needs a size, and
+    // this block is the only part of the prompt that knows which window it is.
+    const chat = renderChannelStyle('onebot')
+    expect(chat).toContain('一两句话')
+    expect(chat).toContain('十几二十个字')
+    expect(chat).toContain('不要一次倒出来')
+    expect(chat).toContain('不分段')
+  })
+
+  it('leaves the code channel free to be long', () => {
+    // The paragraph that fixed the group chat is exactly what a pull-request
+    // review must not have: a reasoning chain cannot be done in twenty
+    // characters, and a ceiling here would be a rule against being useful.
+    expect(renderChannelStyle('github')).not.toContain('一两句话')
+    expect(renderChannelStyle('github')).not.toContain('不要一次倒出来')
   })
 })
 
@@ -127,6 +157,16 @@ describe('SEND_RULES', () => {
 
   it('says plainly that raw assistant text is not delivered', () => {
     expect(SEND_RULES).toContain('正文不会发给用户')
+  })
+
+  it('leaves length to the channel block instead of licensing it here', () => {
+    // Two clauses used to sit in this block and cancelled the channel rules
+    // out: "该说多长就说多长" and "别为了短把内容拆成几条". Both were written to
+    // protect the code channel, and both were read by the group chat, which is
+    // how a review lane's exemption became a chat window's habit.
+    expect(SEND_RULES).not.toContain('该说多长就说多长')
+    expect(SEND_RULES).not.toContain('别为了「短」')
+    expect(SEND_RULES).toContain('这个信道的说明')
   })
 })
 

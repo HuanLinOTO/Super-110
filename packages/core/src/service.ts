@@ -556,6 +556,7 @@ export class Orchestrator {
       },
       seen: this.seen,
       called: () => called,
+      followedThreads: this.followedThreads(),
     })
     if (decision.action === 'drop') {
       // A conversation that cleared the listening list is one the bot may speak
@@ -702,6 +703,25 @@ export class Orchestrator {
       }),
     )
     this.hostLog('info', 'woke super for ' + tickets.map((ticket) => ticket.id).join(', '))
+  }
+
+  /**
+   * Threads a live worker is following.
+   *
+   * A trigger in one of these is not ambient: that worker asked for this
+   * conversation, so the message belongs to it whether or not anybody addressed
+   * the bot. The gate admits it, the fan-out below hands it over, and Super
+   * still stays out — `called` is false, so the message ends at the worker.
+   */
+  private followedThreads(): ReadonlySet<string> {
+    const keys = new Set<string>()
+    for (const ticket of this.board.list({ status: 'open' })) {
+      // A ticket queued behind the slot limit has no worker to tell yet; it
+      // starts reading the thread once it has one.
+      if (ticket.workerSessionId === undefined) continue
+      for (const entry of ticket.threads) keys.add(entry.key)
+    }
+    return keys
   }
 
   /**

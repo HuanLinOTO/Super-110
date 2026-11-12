@@ -73,7 +73,7 @@ function harness(): Harness {
     get status() {
       return record.status
     },
-    session: { id: 'super110-super' },
+    session: { id: 'super110-super', header: { createdAt: 0 } },
     followup: (message: unknown) => {
       record.followups.push(message)
     },

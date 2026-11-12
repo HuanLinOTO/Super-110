@@ -46,7 +46,7 @@ function harness(overrides: Partial<Config> = {}) {
   const definitions = new Map<string, ToolLike>()
   const agent = {
     status: 'idle' as 'idle' | 'running',
-    session: { id: 'super110-super' },
+    session: { id: 'super110-super', header: { createdAt: 0 } },
     followup: () => {},
     cancel: () => {},
   }

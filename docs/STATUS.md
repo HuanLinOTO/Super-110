@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-11 · `pnpm check` = **1194 tests passed / 2 skipped / 93 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-12 · `pnpm check` = **1197 tests passed / 2 skipped / 93 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 

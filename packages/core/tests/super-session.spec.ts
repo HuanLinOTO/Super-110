@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { SUPER_SESSION_ID, SUPER_SESSION_TITLE, SuperSession } from '../src/agent/super-session.ts'
+import { SUPER_SESSION_ID, SuperSession } from '../src/agent/super-session.ts'
+
+/** Local time, because the title is rendered in local time. */
+const BORN_AT = new Date(2026, 10, 12, 12, 5, 0).getTime()
 
 interface Harness {
   ctx: Context
@@ -43,8 +46,10 @@ function harness(): Harness {
     createdIds: [] as string[],
     routes: [] as Record<string, unknown>[],
   }
+  // A fixed birth time: the title assertion is about the shape a reader sees,
+  // not about what day the test happens to run.
   const handle = (id: string = SUPER_SESSION_ID) => ({
-    agent: { session: { id } },
+    agent: { session: { id, header: { createdAt: BORN_AT } } },
     dispose: async () => {
       state.disposed += 1
     },
@@ -268,7 +273,10 @@ describe('SuperSession', () => {
     await session(h).ensure()
     expect(h.attached).toEqual([SUPER_SESSION_ID])
     expect(h.permissions[0]?.preset).toBe('workspace-write')
-    expect(h.titles[0]?.title).toBe(SUPER_SESSION_TITLE)
+    // The date is the session's own birth, not today: a resident session is
+    // resumed for weeks, and a title that follows the clock would relabel the
+    // same history every boot.
+    expect(h.titles[0]?.title).toBe('[Super] 2026-11-12 12:05')
   })
 
   it('installs the five prompt sections in order, and the owner section only when configured', async () => {
@@ -345,7 +353,7 @@ describe('SuperSession', () => {
     h.createBehaviour = async () => {
       attempts += 1
       if (attempts === 1) throw new Error('workspace unavailable')
-      return { agent: { session: {} }, dispose: async () => {} }
+      return { agent: { session: { header: { createdAt: BORN_AT } } }, dispose: async () => {} }
     }
     await expect(s.ensure()).rejects.toThrow(/workspace unavailable/)
     await expect(s.ensure()).resolves.toBeDefined()
@@ -387,7 +395,7 @@ describe('SuperSession', () => {
       detachSession: async () => {},
     })
     await expect(session(h).ensure()).resolves.toBeDefined()
-    expect(h.titles[0]?.title).toBe(SUPER_SESSION_TITLE)
+    expect(h.titles[0]?.title).toBe('[Super] 2026-11-12 12:05')
   })
 
   it('never reports itself ready before the session really exists', async () => {

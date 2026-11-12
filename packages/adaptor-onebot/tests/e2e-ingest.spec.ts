@@ -51,7 +51,7 @@ function harness(status: 'idle' | 'running' = 'idle') {
     get status() {
       return status
     },
-    session: {},
+    session: { header: { createdAt: 0 } },
     followup: (message: { content: { text: string }[] }) => {
       followups.push(message.content.map((block) => block.text).join(''))
     },

@@ -88,8 +88,27 @@ function readOrSeedSessionId(file: string): string {
   return SUPER_SESSION_ID
 }
 
-/** Title shown in the WebUI session list. */
-export const SUPER_SESSION_TITLE = '十一灵'
+/**
+ * The title the resident session carries in the WebUI session list.
+ *
+ * A bare name told a reader nothing: the sidebar lists every session this
+ * machine ever opened, and a name with no date in it cannot be told apart from
+ * the one a restart created a minute ago.
+ *
+ * The timestamp comes from the session's own header rather than from the clock,
+ * so resuming an old session keeps the date it was born with instead of
+ * drifting to today on every boot — and it is the one field dsh writes once and
+ * never moves.
+ *
+ * @param at - the session's creation time, epoch milliseconds.
+ * @returns `[Super] 2026-11-12 12:05`.
+ */
+export function superTitle(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return '[Super] ' + date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+    ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+}
 
 /** Section orders are absolute and spaced, so a later section can slot between. */
 const ORDER = { sensitive: 1, send: 2, identity: 3, owner: 4 } as const
@@ -372,7 +391,7 @@ export class SuperSession {
       // may already have it attached, which is not an error.
       await workspace.attachSession(sessionId).catch(() => undefined)
       ctx.permissionPresets.set(handle.agent.session, this.options.permissionPreset)
-      ctx.sessionTitle.rename(handle.agent.session, SUPER_SESSION_TITLE)
+      ctx.sessionTitle.rename(handle.agent.session, superTitle(handle.agent.session.header.createdAt))
     } catch (error) {
       await handle.dispose().catch(() => undefined)
       throw error

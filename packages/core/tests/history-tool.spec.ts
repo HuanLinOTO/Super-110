@@ -53,7 +53,7 @@ function harness(read: 'ok' | 'absent' = 'ok') {
   const forwards: string[] = []
   const agent = {
     status: 'idle' as 'idle' | 'running',
-    session: { id: 'super110-super' },
+    session: { id: 'super110-super', header: { createdAt: 0 } },
     followup: () => {},
     cancel: () => {},
   }

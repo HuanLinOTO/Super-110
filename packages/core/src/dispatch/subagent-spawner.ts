@@ -36,8 +36,17 @@ export interface SubagentSpawnerOptions {
    * the parent turn is running with".
    */
   readonly reasoningEffort?: () => string | undefined
-  /** Per-ticket working directory. */
-  readonly cwdFor: (ticketId: string) => string
+  /**
+   * The directory every worker opens in.
+   *
+   * Shared on purpose rather than one directory per ticket. A worker's job is to
+   * work on something that already exists — a repository, a dataset — and asking
+   * each ticket to clone its own copy would spend the disk and the network on
+   * duplicates that then disagree with each other. Two workers that collide in
+   * here collide in the same way two people do: they see each other's changes
+   * and have to sort it out, which is the behaviour the双层 design expects.
+   */
+  readonly cwd: () => string
 }
 
 /** Flatten model-facing content blocks into the text a person will read. */
@@ -60,7 +69,7 @@ export class SubagentSpawner implements WorkerSpawner {
     // session boundary validates it as an absolute directory, and nothing
     // upstream creates it. Leaving it to the caller meant the first person to
     // dispatch a ticket got "ENOENT ... super110\work" instead of an answer.
-    const cwd = this.options.cwdFor(job.ticketId)
+    const cwd = this.options.cwd()
     mkdirSync(cwd, { recursive: true })
     const effort = (this.options.reasoningEffort?.() ?? '').trim()
 

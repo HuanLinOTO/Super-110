@@ -29,6 +29,7 @@ function config(): Config {
     superTurnTimeoutMs: 900_000,
     watchdogIntervalMs: 5000,
     maxToolRounds: 20,
+    workerWorkspace: '',
     md2imgMaxMarkdownChars: 8_000,
     maxOutputTokens: 32_768,
     llmProvider: 'newapi',

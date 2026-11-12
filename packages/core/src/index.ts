@@ -65,6 +65,15 @@ export interface Config {
   watchdogIntervalMs: number
   /** Tool rounds allowed in one Super turn. */
   maxToolRounds: number
+  /**
+   * The directory workers open in, shared by every ticket.
+   *
+   * Empty resolves to `<stateDir>/workspace`. It is a place to *put* a working
+   * copy — a worker clones the repository it needs in here rather than being
+   * handed one, because which repository a ticket needs is the ticket's business
+   * and not this deployment's.
+   */
+  workerWorkspace: string
   /** Markdown accepted by one `md2img` call. */
   md2imgMaxMarkdownChars: number
   /**
@@ -192,6 +201,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('工具轮数上限')
     .comment('一次回话里最多调几轮工具')
     .default(20),
+  workerWorkspace: Schema.string()
+    .description('工人工作区')
+    .comment('下属干活时所在的目录，所有票共用；留空用 <stateDir>/workspace')
+    .default(''),
   md2imgMaxMarkdownChars: Schema.natural()
     .min(1)
     .description('转图字数上限')
@@ -273,7 +286,7 @@ export const Config: Schema<Config> = Schema.object({
  */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   { row: name, title: '存储', fields: ['stateDir'] },
-  { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens'] },
+  { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens', 'workerWorkspace'] },
   {
     row: name,
     title: '超时与巡检',

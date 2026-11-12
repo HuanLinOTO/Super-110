@@ -20,6 +20,7 @@ function config(): Config {
     superTurnTimeoutMs: 900_000,
     watchdogIntervalMs: 5000,
     maxToolRounds: 20,
+    workerWorkspace: '',
     leadUpCount: 8,
     md2imgMaxMarkdownChars: 8_000,
     maxOutputTokens: 32_768,

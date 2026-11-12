@@ -149,6 +149,13 @@ export interface SuperSessionOptions {
    */
   readonly situationalContext?: () => string
   /**
+   * How to talk in the conversation currently in front of the model.
+   *
+   * A function rather than text because it changes with the channel, and the
+   * channel changes with every message.
+   */
+  readonly channelStyle?: () => string
+  /**
    * The accounts this bot is signed in as, one line per platform.
    *
    * A function, not a value: a source knows its own identity only after it has
@@ -427,6 +434,17 @@ export class SuperSession {
         name: 'super110:self',
         order: prompt.getContextOrder('TEAM_IDENTITY'),
         text: () => renderSelfRule(this.options.selfIdentity?.() ?? []),
+      })
+    }
+
+    // Between the team identity block and the harness's own process facts: what
+    // to say is a property of this conversation, and it has to be read after the
+    // identity that decides who is speaking.
+    if (this.options.channelStyle !== undefined) {
+      prompt.context({
+        name: 'super110:channel',
+        order: prompt.getContextOrder('TEAM_IDENTITY') + 5,
+        text: () => this.options.channelStyle?.() ?? '',
       })
     }
 

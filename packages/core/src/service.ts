@@ -32,7 +32,7 @@ import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
-import { renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
+import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
 import { Dispatcher } from './dispatch/dispatcher.ts'
@@ -255,6 +255,7 @@ export class Orchestrator {
       permissionPreset: config.permissionPreset,
       agentPreset: config.superAgentPreset,
       situationalContext: () => this.situationalContext(),
+      channelStyle: () => renderChannelStyle(this.lastThread?.source),
       selfIdentity: () => this.selfIdentities(),
       installTools: (agentCtx) => {
         this.applySupervisorBoundary(agentCtx)

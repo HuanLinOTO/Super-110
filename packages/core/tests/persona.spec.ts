@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { IDENTITY_RULE, PERSONA, SEND_RULES, SENSITIVE_RULE, renderInbound, renderOwnerRule, renderSelfRule } from '../src/prompt/persona.ts'
+import {
+  IDENTITY_RULE,
+  PERSONA,
+  SEND_RULES,
+  SENSITIVE_RULE,
+  renderChannelStyle,
+  renderInbound,
+  renderOwnerRule,
+  renderSelfRule,
+} from '../src/prompt/persona.ts'
 
 const at = 1_700_000_000_000
 
@@ -28,6 +37,29 @@ describe('PERSONA', () => {
     expect(PERSONA).toContain('默认极简')
     expect(PERSONA).not.toContain('30个字')
     expect(PERSONA).not.toContain('严禁超过')
+  })
+})
+
+describe('renderChannelStyle', () => {
+  // One set of speech rules for every platform is why the GitHub lane used to
+  // answer pull-request reviews in the same voice as a group chat.
+  it('sends a code review for the code channel', () => {
+    const text = renderChannelStyle('github')
+    expect(text).toContain('代码协作')
+    expect(text).toContain('Markdown')
+    expect(text).toContain('不要卖萌')
+    expect(text).not.toContain('颜文字可以')
+  })
+
+  it('keeps chat chats, with the verbal tics that belong there', () => {
+    const text = renderChannelStyle('onebot')
+    expect(text).toContain('即时通讯')
+    expect(text).toContain('颜文字可以')
+  })
+
+  it('reads a source it has never heard of as a chat, rather than saying nothing', () => {
+    expect(renderChannelStyle(undefined)).toContain('即时通讯')
+    expect(renderChannelStyle('some-new-platform')).toContain('即时通讯')
   })
 })
 

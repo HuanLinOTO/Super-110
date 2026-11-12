@@ -419,6 +419,9 @@ importers:
       '@super110/adaptor-feishu':
         specifier: workspace:^
         version: link:../adaptor-feishu
+      '@super110/adaptor-github':
+        specifier: workspace:^
+        version: link:../adaptor-github
       '@super110/adaptor-matrix':
         specifier: workspace:^
         version: link:../adaptor-matrix
@@ -440,6 +443,12 @@ importers:
       '@super110/core':
         specifier: workspace:^
         version: link:../core
+      '@super110/dreaming':
+        specifier: workspace:^
+        version: link:../dreaming
+      '@super110/memory':
+        specifier: workspace:^
+        version: link:../memory
       '@super110/panel':
         specifier: workspace:^
         version: link:../panel

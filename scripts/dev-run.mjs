@@ -205,7 +205,10 @@ function ensureHmr(profileDir) {
     "    ignored: ['**/node_modules', 'cache', 'data']",
   ].join('\n') + '\n'
   const current = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
-  const row = /^- id: hmr\n(?:[ \t].*\n)*/mu.exec(current)
+  // The leading comment is part of the generated block, so the match has to
+  // start above the row: matching only `- id: hmr` left one stale comment
+  // behind per run, and the file grew a header it could never shed.
+  const row = /^(?:# Native HMR over this repository build output[^\n]*\n)*- id: hmr\n(?:[ \t].*\n)*/mu.exec(current)
   if (row === null) {
     appendFileSync(patchPath, (current.endsWith('\n') || current === '' ? '' : '\n') + want)
     console.log('hmr      watching ' + roots.length + ' build directories')

@@ -47,12 +47,12 @@
             name: '@deepseek-ai/dsh-tool-web'
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
-          # No tool-image-gen / tool-md2img here. Both are mounted exactly once,
-          # as a row of their own in the bundle patch, because that row is
-          # where their settings live: a Settings form edits a row's config,
-          # and a second mount under a preset would register a second instance
-          # running the schema's defaults — the page would then be editing a
-          # copy nothing reads. The worker inherits the global one for free.
+          # No tool-md2img here. It is mounted exactly once, as a row of its
+          # own in the bundle patch, because that row is where its settings
+          # live: a Settings form edits a row's config, and a second mount
+          # under a preset would register a second instance running the
+          # schema's defaults — the page would then be editing a copy nothing
+          # reads. The worker inherits the global one for free.
           # YAGNI discipline. Part of the worker's assembly rather than of a
           # task text: how much work to do is a property of the worker, and a
           # rule repeated in every ticket reads as a request for this ticket.
@@ -96,10 +96,10 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-session-query
             name: '@deepseek-ai/dsh-tool-session-query'
-          # md2img and image-gen are global rows rather than preset members —
-          # see the note in the worker preset above. The router still reaches
-          # md2img, through SUPERVISOR_ALLOW: turning an answer into one
-          # picture is how this side *speaks*, not work it delegates.
+          # md2img is a global row rather than a preset member — see the note
+          # in the worker preset above. The router still reaches it through
+          # SUPERVISOR_ALLOW: turning an answer into one picture is how this
+          # side *speaks*, not work it delegates.
           - id: tool-executor-ptc
             name: '@deepseek-ai/dsh-tool-executor-ptc'
             config:

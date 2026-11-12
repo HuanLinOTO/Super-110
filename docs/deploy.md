@@ -16,7 +16,6 @@ export DSH_HOME=/srv/super110-dsh        # 独立 DSH_HOME，别和别的实例�
 dsh plugin --profile prod add @super110/core
 dsh plugin --profile prod add @super110/adaptor-onebot
 dsh plugin --profile prod add @super110/tool-md2img
-dsh plugin --profile prod add @super110/tool-image-gen
 dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.2-rc.1
 ```
 
@@ -30,7 +29,6 @@ dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.2-rc.1
 
 ```sh
 export SUPER110_LLM_API_KEY=…      # 对话 provider
-export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
 ```
 
 ## 三、组合配置
@@ -211,15 +209,6 @@ export SUPER110_IMAGE_API_KEY=…    # 图像接口（与上面是两把）
     path: /super110
     sseIntervalMs: 2000
     endedLimit: 20
-
-- id: super110-image-gen
-  disabled: false
-  config:
-    endpoint: https://your-image-host.example
-    apiKeyEnv: SUPER110_IMAGE_API_KEY
-    model: gpt-image-2.5-flare
-    editMode: edits
-    # …其余键重述…
 ```
 
 ## 三¾、本地 dev 实例加一个新包
@@ -245,7 +234,7 @@ node scripts/dev-run.mjs                  # 后台，日志在 <DSH_HOME>/dev.ou
 node scripts/dev-run.mjs --foreground     # 前台
 ```
 
-`refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY` / `SUPER110_IMAGE_API_KEY`），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
+`refs:` 的每个键就是插件 `apiKeyEnv` 要的名字（`SUPER110_LLM_API_KEY`；图片那把由图片插件自己的设置页管），所以密钥只存在 profile 目录里，从不进仓库或 shell 历史。
 
 **改完代码只跑 `pnpm run build`，不用重启。** 原生 HMR 会原地换掉插件（pid 不变、`dsh web:` 的 token 不变）。三样要同时到位，缺一条都是静默失效：
 
@@ -283,13 +272,9 @@ dsh --profile prod --no-open
 
 `worker-prompt` 是工人读到的那段 YAGNI 干活准则（`super110:work-rules`，8 条：只做被要求的那一件、信息不足按假设推进、最小改动、看懂到能动手就停、只验改动那条路径、不碰无关代码、报告只写结论、做不到就说做不到；交付格式也在这里）。它在预设里而不在任务文本里——「该做多少」是工人的属性，不是某一单的属性。
 
-md2img / image-gen / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。image-gen 的 endpoint 走环境变量：
+md2img / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。
 
-```yaml
-refs:
-  SUPER110_IMAGE_API_KEY: '...'
-  SUPER110_IMAGE_ENDPOINT: 'https://your-image-host/v1'
-```
+图片生成不归这个仓库：`generate_image` 由 profile 挂的图片插件提供（本仓用 `dsh-neartoken`，模型在 Settings → NearToken → Image generation 里逐个开）。它是全局工具，worker 白捡；router 通过 `SUPERVISOR_ALLOW` 拿——「给我画一张」是回话，不是派出去的活。**同一个工具名只能有一个注册者**：自建的 `@super110/tool-image-gen` 就是撞名删掉的。
 
 **预设绑定在会话创建时**：换 `superAgentPreset` 只对之后新建的会话生效，已有会话保留它出生时的组装。要强制切换就换 `SUPER_SESSION_ID` 或删掉那个会话。
 

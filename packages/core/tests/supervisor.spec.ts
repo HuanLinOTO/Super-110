@@ -276,11 +276,12 @@ describe('Super ability boundary', () => {
   })
 
   it('keeps a whitelisted global tool, which is how the router keeps its presenters', async () => {
-    // md2img answers *as* the router rather than working for it: it turns the
-    // reply into the one picture a phone screen can take. It is mounted as a
-    // global row because that row carries its settings, so without this the
-    // whitelist would deny the router the very tool that speaks for it.
-    const h = harness({ toolNames: ['bash', 'md2img', 'image_gen', 'github'] })
+    // Both presenters answer *as* the router rather than working for it:
+    // md2img turns a long reply into the one picture a phone screen can take,
+    // generate_image draws what somebody asked to see. They are global rows
+    // because that is where a plugin registers them, so without this the
+    // whitelist would deny the router the very tools that speak for it.
+    const h = harness({ toolNames: ['bash', 'md2img', 'generate_image', 'github'] })
     await h.service.start()
     const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
     expect(denied).toEqual(['bash'])

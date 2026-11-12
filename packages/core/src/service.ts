@@ -95,14 +95,14 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // reading one is part of answering rather than a delegation: without this,
   // "帮我看下那个 PR" wakes a worker to run one command nobody else needed.
   'github',
-  // The two presenters. They are mounted as global rows rather than preset
-  // members because that row is where their settings live — a second mount
-  // under a preset would run the schema defaults and leave the Settings page
-  // editing a copy nothing reads. Being global, they would otherwise be denied
-  // to the router, which is exactly who needs them: an answer that is long
-  // enough to become one picture is still an answer.
+  // The two presenters: a long answer as one picture, and a picture that was
+  // asked for. md2img is this deployment's own global row; generate_image
+  // belongs to whichever image plugin the profile mounted, so its name is a
+  // contract with that plugin rather than with this repository. Both are
+  // global, so both would otherwise be denied to the router — and the router
+  // is exactly who needs them: speaking in pictures is still speaking.
   'md2img',
-  'image_gen',
+  'generate_image',
 ]
 
 /**

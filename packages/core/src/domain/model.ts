@@ -193,7 +193,7 @@ export const ticketSchema = z.object({
   ended: z
     .object({
       at: z.number().int().nonnegative(),
-      by: z.enum(['person', 'worker', 'watchdog']),
+      by: z.enum(['person', 'worker', 'super', 'watchdog']),
       reason: z.string(),
     })
     .optional(),

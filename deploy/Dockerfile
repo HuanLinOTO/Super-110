@@ -11,10 +11,15 @@
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 
-# 这台机器到 deb.debian.org 拉一个 8.7MB 的索引要几分钟，换腾讯云镜像后是几秒。
-# npm 同理。三个都可以在 build 时覆盖：
+# 这台机器到 deb.debian.org 拉一个 8.7MB 的索引要几分钟，换国内镜像后是几秒。
+#
+# 为什么是 http 而不是 https：slim 基础镜像里没有 ca-certificates，apt 走 https
+# 会在「装 ca-certificates 之前」就证书校验失败。腾讯云和华为云的 http 入口都会
+# 302 到 https，阿里云和中科大的不会 —— 所以默认这条。
+#
+# 三个都可以在 build 时覆盖：
 #   docker compose build --build-arg NPM_REGISTRY=https://registry.npmjs.org
-ARG APT_MIRROR=mirrors.tencent.com
+ARG APT_MIRROR=mirrors.aliyun.com
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 # ---------------------------------------------------------------- builder ----
@@ -26,8 +31,8 @@ ARG NPM_REGISTRY
 RUN set -eu; \
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
       [ -f "$f" ] || continue; \
-      sed -i -e "s#http://deb.debian.org/#https://${APT_MIRROR}/#g" \
-             -e "s#http://security.debian.org/#https://${APT_MIRROR}/#g" "$f"; \
+      sed -i -e "s#http://deb.debian.org/#http://${APT_MIRROR}/#g" \
+             -e "s#http://security.debian.org/#http://${APT_MIRROR}/#g" "$f"; \
     done; \
     apt-get update; \
     apt-get install -y --no-install-recommends git ca-certificates; \
@@ -66,8 +71,8 @@ ENV TZ=Asia/Shanghai \
 RUN set -eu; \
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
       [ -f "$f" ] || continue; \
-      sed -i -e "s#http://deb.debian.org/#https://${APT_MIRROR}/#g" \
-             -e "s#http://security.debian.org/#https://${APT_MIRROR}/#g" "$f"; \
+      sed -i -e "s#http://deb.debian.org/#http://${APT_MIRROR}/#g" \
+             -e "s#http://security.debian.org/#http://${APT_MIRROR}/#g" "$f"; \
     done; \
     apt-get update; \
     apt-get install -y --no-install-recommends \

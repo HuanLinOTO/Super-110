@@ -136,7 +136,7 @@ describe('ReplyOrchestrator', () => {
 
   it('truncates nothing: what was said is what goes out', async () => {
     const w = wire()
-    const long = '好'.repeat(80)
+    const long = '好'.repeat(400)
     const result = await w.reply.send({ thread, kind: 'conclusion', text: long })
     expect(result.ok).toBe(true)
     expect(w.sent.length).toBeGreaterThan(1)
@@ -169,7 +169,7 @@ describe('ReplyOrchestrator', () => {
 
   it('keeps attachments on the last message, after the words', async () => {
     const w = wire()
-    await w.reply.send({ thread, kind: 'conclusion', text: '好'.repeat(80), attachments: ['/tmp/card.png'] })
+    await w.reply.send({ thread, kind: 'conclusion', text: '好'.repeat(400), attachments: ['/tmp/card.png'] })
     expect(w.sent.at(-1)?.message.attachments).toEqual(['/tmp/card.png'])
     expect(w.sent.slice(0, -1).every((sent) => sent.message.attachments === undefined)).toBe(true)
   })
@@ -189,7 +189,7 @@ describe('splitForChat', () => {
 
   it('breaks the unpunctuated wall into messages under the limit', () => {
     const chunks = splitForChat(wall)
-    expect(chunks.length).toBeGreaterThan(2)
+    expect(chunks.length).toBeGreaterThan(1)
     for (const chunk of chunks) expect([...chunk].length).toBeLessThanOrEqual(CHAT_CHUNK_CHARS)
   })
 
@@ -201,6 +201,28 @@ describe('splitForChat', () => {
   it('prefers a sentence-ending mark over cutting mid-clause', () => {
     const chunks = splitForChat('第一句在这里结束了。第二句也在这里结束了。第三句补一点把它顶过去', 20)
     expect(chunks[0]).toBe('第一句在这里结束了。')
+  })
+
+  it('leaves a long sentence whole rather than cutting through a word', () => {
+    // 线上出现过的形状：五十多个字一口气说完，通篇只有逗号甚至没有标点。
+    // 这条以前被切成 50 字 + 3 字，「哪个」当场变成「哪」「个」。
+    const whole = '查到八家公司在做这个方向其中两家已经拿了B轮一家是阿里的还有一家不太确定要看工商信息才能确认具体是哪个主体'
+    expect(splitForChat(whole)).toEqual([whole])
+  })
+
+  it('breaks on a comma, and never opens a message with one', () => {
+    const run =
+      '这个我查了一下，情况大概是这样的，先说结论吧，他们确实在做这件事，但是规模比传闻小很多，两三个人那种，而且还没上线，后面还有几句要说'
+    const chunks = splitForChat(run, 30)
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const chunk of chunks) expect(chunk.startsWith('，')).toBe(false)
+    // 每条都收在一个真正的断点上，而不是数到第三十个字就落刀。
+    for (const chunk of chunks.slice(0, -1)) expect(chunk.endsWith('，')).toBe(true)
+  })
+
+  it('does not tear a path or an English word in two', () => {
+    const run = '我看了下那个报错，是 .nuxt 缓存坏了，删掉 .nuxt 和 node_modules/.cache 重新 build 就行'
+    expect(splitForChat(run)).toEqual([run])
   })
 
   it('cuts a run that has neither punctuation nor a space to break on', () => {

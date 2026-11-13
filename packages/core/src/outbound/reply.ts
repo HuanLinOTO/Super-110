@@ -70,12 +70,17 @@ export function attachmentOf(path: string): OutboundAttachment {
 /**
  * How many characters one chat message may carry.
  *
- * Not a style preference. The failure this exists for is a real one: 120
- * characters in one bubble with every comma optimised away, which a reader has
- * to scan twice to find where one clause ends. Fifty is about two rendered
- * lines in every client this bot runs on.
+ * Not a style preference, and not a bullseye either. The failure this exists
+ * for is real: 120 characters in one bubble that a reader has to scan twice.
+ * But a ceiling set too low is its own failure — it turns a perfectly readable
+ * sixty-character answer into two half-sentences, and dropping the ceiling to
+ * fifty is what produced "删掉 .nuxt 和 / node_modules/.cache 重新 build".
+ *
+ * Eighty is about four rendered lines, which every client this bot runs on
+ * shows without scrolling. The prompt asks for far less than this; anything at
+ * or under it is left exactly as written.
  */
-export const CHAT_CHUNK_CHARS = 50
+export const CHAT_CHUNK_CHARS = 80
 
 /** Characters, counted the way a reader counts them. */
 function width(text: string): number {
@@ -83,11 +88,27 @@ function width(text: string): number {
 }
 
 /**
+ * Where one chat message may end.
+ *
+ * A comma counts. The first version of this only knew sentence-ending marks,
+ * which is precisely what a Chinese chat message does not reliably contain —
+ * the prompt lets her drop the full stop, so "这个我查了一下，……，……" arrives
+ * with commas and nothing else, and a splitter that only breaks on full stops
+ * cuts wherever the limit happens to land. That is how "确认具体是哪 / 个主体"
+ * gets sent: a word sliced in half by a rule that had nowhere else to cut.
+ *
+ * The mark stays with the message it ends. One that opens with "，" reads like
+ * a dropped word, and one that opens with a space reads like a typo.
+ */
+const BREAK_AFTER = /(?<=[。！？!?…，、；：])|(?<=\s)/
+
+/**
  * Break one answer into the several messages a person would have sent.
  *
- * Boundaries in order of preference: after a sentence-ending mark, after a
- * space, then anywhere. The last one only fires on a run with no punctuation at
- * all — which is exactly the shape this was written for.
+ * Every break lands on punctuation or a space, so nothing is ever cut through
+ * the middle of a word. A run with neither — no comma, no space, nothing — is
+ * left whole unless it is worse than twice the limit, because a long sentence
+ * somebody can still read beats two fragments nobody can.
  *
  * @param text - the answer.
  * @param limit - characters per message.
@@ -105,21 +126,25 @@ export function splitForChat(text: string, limit = CHAT_CHUNK_CHARS): string[] {
   const chunks: string[] = []
   let buffer = ''
   const flush = (): void => {
-    const trimmed = buffer.trim()
-    if (trimmed !== '') chunks.push(trimmed)
+    const done = buffer.trim()
+    if (done !== '') chunks.push(done)
     buffer = ''
   }
-  for (const atom of flat.split(/(?<=[。！？!?…~])|(?<=\s)/)) {
-    if (atom === '') continue
-    if (width(buffer + atom) > limit && buffer.trim() !== '') flush()
-    buffer += atom
-    // A single run longer than the whole limit, with neither punctuation nor a
-    // space to break on. The only honest fallback is to cut it.
-    while (width(buffer) > limit) {
-      const chars = [...buffer]
-      chunks.push(chars.slice(0, limit).join('').trim())
-      buffer = chars.slice(limit).join('').replace(/^\s+/, '')
+  const add = (piece: string): void => {
+    if (buffer.trim() !== '' && width(buffer + piece) > limit) flush()
+    buffer += piece
+  }
+
+  for (const piece of flat.split(BREAK_AFTER)) {
+    if (piece === '') continue
+    // Under twice the limit, sending the run whole beats cutting it. Past
+    // twice, nobody is reading it anyway and the cut is the lesser evil.
+    if (width(piece) <= limit * 2) {
+      add(piece)
+      continue
     }
+    const chars = [...piece]
+    for (let at = 0; at < chars.length; at += limit) add(chars.slice(at, at + limit).join(''))
   }
   flush()
   return chunks

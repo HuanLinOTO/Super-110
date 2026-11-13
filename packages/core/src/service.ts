@@ -756,7 +756,85 @@ export class Orchestrator {
     )
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.lastWakeAt = Date.now()
+    this.watchForSilence(agent, trigger.thread)
     return this.finish(trigger, 'woken')
+  }
+
+  /**
+   * Send what Super said when it forgot to route it through the tool.
+   *
+   * Assistant text is never delivered on its own, and that is deliberate: an
+   * uncontrolled outbound surface is what made the old bot a wall of text. But
+   * the failure on the other side is worse than any wording this codebase would
+   * have rejected. A freshly reset session has no history to teach it the habit,
+   * so a model that answers in prose and stops leaves the person staring at a
+   * chat window that never moves — and from their side that is not "the model
+   * chose prose", it is "she stopped talking".
+   *
+   * So the tool stays the only *intended* exit, and this is the floor under it:
+   * a turn that ends with the conversation still waiting sends its last words
+   * out as the conclusion.
+   *
+   * @param agent - the resident agent, whose idleness marks the end of the turn.
+   * @param thread - the conversation that wake was for.
+   */
+  private watchForSilence(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
+    // A host without the seam (or a test double) simply has no floor under it.
+    if (typeof agent.whenIdle !== 'function') return
+    void agent
+      .whenIdle()
+      .then(async () => {
+        const key = threadKey(thread)
+        // A conclusion already closed this conversation. With more than one
+        // waiting, the leftover sentence does not say which of them it belongs
+        // to, and guessing sends a private answer into the wrong room.
+        if (!this.awaitingReply.has(key) || this.awaitingReply.size > 1) return
+        const text = await this.lastAssistantText()
+        if (text === undefined) return
+        this.hostLog('warn', 'super answered without the reply tool; sending its last words')
+        const result = await this.replies.send({ thread, kind: 'conclusion', text })
+        if (!result.ok) {
+          this.hostLog('warn', 'the leftover answer could not be sent: ' + result.message)
+          return
+        }
+        this.awaitingReply.delete(key)
+        this.closeDelivered(thread)
+      })
+      .catch((error: unknown) => {
+        this.hostLog('warn', 'silence watch failed: ' + (error instanceof Error ? error.message : String(error)))
+      })
+  }
+
+  /**
+   * The last thing Super actually wrote, read back from the session log.
+   *
+   * Read rather than captured: the event log is already the record of what was
+   * said, and a second copy maintained in memory would be one more thing that
+   * can disagree with it.
+   *
+   * @returns the text, or undefined when the deployment cannot read its own log.
+   */
+  private async lastAssistantText(): Promise<string | undefined> {
+    const query = this.options.ctx.get?.('sessionQuery') as
+      | {
+          filterEvents?: (
+            id: string,
+            filters: readonly { kind: 'time'; from?: number | undefined; to?: number | undefined }[],
+          ) => Promise<readonly { type: string; text: string }[]>
+        }
+      | undefined
+    if (typeof query?.filterEvents !== 'function') return undefined
+    try {
+      const documents = await query.filterEvents(this.superSession.sessionId, [
+        { kind: 'time', from: this.lastWakeAt },
+      ])
+      const said = documents.filter((doc) => doc.type === 'assistant/message' && doc.text.trim() !== '')
+      const last = said[said.length - 1]
+      return last === undefined ? undefined : last.text.trim()
+    } catch (error: unknown) {
+      this.hostLog('warn', 'could not read what super said: ' + (error instanceof Error ? error.message : String(error)))
+      return undefined
+    }
   }
 
   /**

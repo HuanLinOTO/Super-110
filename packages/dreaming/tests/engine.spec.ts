@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DreamEngine, dreamPaths, dreamTitle, dueReasons, hasCandidates, localDate, type DreamHost } from '../src/index.ts'
+import { CHANGE_HEADING, renderDreamPrompt } from '../src/prompt.ts'
 import type { RawEvent, TicketFact } from '../src/collect.ts'
 
 const CONFIG = { idleDays: 3, lookbackDays: 3, maxEvents: 100, maxTokens: 1000, model: '' }
@@ -65,10 +66,28 @@ describe('hasCandidates', () => {
     // The file is written either way, so "non-empty" is not the question the
     // page is asking — and 写出候选 above 「本轮无候选」 is the page contradicting
     // itself in two adjacent lines.
-    expect(hasCandidates('本轮无候选\n')).toBe(false)
+    expect(hasCandidates('本轮无变更\n')).toBe(false)
     expect(hasCandidates('')).toBe(false)
-    expect(hasCandidates('## 候选 1\n\n当 x 时，y。\n')).toBe(true)
-    expect(hasCandidates('## 候选 2\n')).toBe(true)
+    expect(hasCandidates(CHANGE_HEADING + ' 1\n\n当 x 时，y。\n')).toBe(true)
+    expect(hasCandidates(CHANGE_HEADING + ' 2\n')).toBe(true)
+  })
+
+  it('recognises the heading the prompt itself asks for', () => {
+    // The two strings drifted once: the prompt was rewritten to 「## 变更」 while
+    // this reader kept looking for 「## 候选」, so a dream that added two topics
+    // came back saying it had written nothing. Read the exemplar out of the
+    // prompt rather than trusting a copy of it here.
+    const prompt = renderDreamPrompt({
+      inputPath: '/tmp/input.md',
+      outputPath: '/tmp/candidates.md',
+      topicsDir: '/tmp/topics',
+      tombstonesPath: '/tmp/tombstones.md',
+      date: '2026-11-14',
+      owners: ['onebot:3509949348'],
+    })
+    const exemplar = prompt.split('\n').find((line) => line.startsWith(CHANGE_HEADING + ' '))
+    expect(exemplar).toBeDefined()
+    expect(hasCandidates(exemplar + '\n\naction: add\n')).toBe(true)
   })
 })
 
@@ -149,11 +168,11 @@ describe('DreamEngine', () => {
     const host = hostAt(dir, {
       runAgent: async () => {
         mkdirSync(join(paths.output, '..'), { recursive: true })
-        writeFileSync(paths.output, '## 候选 1\n\n当 x 时，y。\n', 'utf8')
+        writeFileSync(paths.output, CHANGE_HEADING + ' 1\n\n当 x 时，y。\n', 'utf8')
       },
     })
     const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
-    expect(result.candidates).toContain('候选 1')
+    expect(result.candidates).toContain(CHANGE_HEADING + ' 1')
     expect(result.wrote).toBe(true)
     expect(readFileSync(paths.marker, 'utf8')).toBe(String(NOW))
   })

@@ -18,7 +18,7 @@ import { claimSettingsSection, defaultRoute, type SettingsGroupClaim } from '@su
 import type { MemoryStore } from '@super110/memory'
 import { applyChanges, parseChanges, renderChangelog, type AppliedChange } from './apply.ts'
 import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
-import { renderDreamPrompt } from './prompt.ts'
+import { CHANGE_HEADING, renderDreamPrompt } from './prompt.ts'
 
 export * from './apply.ts'
 export * from './collect.ts'
@@ -397,17 +397,18 @@ function hostService<T>(ctx: Context, name: string): T | undefined {
 }
 
 /**
- * Whether a candidates file holds candidates rather than a "nothing this time" note.
+ * Whether a change set holds changes rather than a "nothing this time" note.
  *
- * Matched on the heading the prompt asks for, not on the absence of a phrase: a
- * model that invents its own way of saying "none" is still saying none, and a
- * model that writes a candidate in its own format still wrote one.
+ * Matched on the heading the prompt asks for — read from the prompt itself, not
+ * retyped here, because the two copies drift silently: the prompt was rewritten
+ * to `## 变更` while this stayed on `## 候选`, and every dream that wrote two
+ * topics still reported that it had written nothing.
  *
- * @param text - the candidates file.
- * @returns true when at least one `## 候选` heading is present.
+ * @param text - the change set.
+ * @returns true when at least one change-block heading is present.
  */
 export function hasCandidates(text: string): boolean {
-  return /^##\s*候选/mu.test(text)
+  return new RegExp('^' + CHANGE_HEADING + '\\s', 'mu').test(text)
 }
 
 /** The host's session log, as this package reads it. */

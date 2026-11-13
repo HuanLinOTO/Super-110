@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { InboundEvent, SourceHost, ThreadRef } from '@super110/core'
 import { OneBotSource } from '../src/source.ts'
@@ -169,12 +172,15 @@ describe('reverse WebSocket', () => {
   it('sends an outbound reply on the socket the implementation dialed', async () => {
     const h = await reverseSource({ token: 'secret' })
     const implementation = await dial(h.port, { token: 'secret' })
-    await h.source.deliver(group, { text: '在', attachments: [{ kind: 'file', path: '/tmp/report.pdf' }] })
+    const dir = await mkdtemp(join(tmpdir(), 'super110-reverse-'))
+    const report = join(dir, 'report.pdf')
+    await writeFile(report, '%PDF-1.4')
+    await h.source.deliver(group, { text: '在', attachments: [{ kind: 'file', path: report }] })
     const sent = implementation.received.find((entry) => entry.action === 'send_group_msg')
     expect(sent?.params['group_id']).toBe(GROUP)
     expect(sent?.params['message']).toEqual([
       { type: 'text', data: { text: '在' } },
-      { type: 'file', data: { file: '/tmp/report.pdf' } },
+      { type: 'file', data: { file: 'base64://' + Buffer.from('%PDF-1.4').toString('base64') } },
     ])
   })
 

@@ -13,6 +13,7 @@
  * @module @super110/adaptor-onebot/source
  */
 
+import { readFile } from 'node:fs/promises'
 import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, SourceStatus, ThreadRef } from '@super110/core'
 import { RecentTraffic } from '@super110/core'
 import { OneBotClient } from './client.ts'
@@ -217,7 +218,7 @@ export class OneBotSource implements Source {
     // picture it refers to.
     const segments: { type: string; data: Record<string, unknown> }[] =
       text === '' ? [] : [{ type: 'text', data: { text } }]
-    for (const attachment of attachments) segments.push(toSegment(attachment))
+    segments.push(...(await Promise.all(attachments.map(toSegment))))
     if (segments.length === 0) throw new Error('onebot: refusing to deliver an empty message')
 
     const params =
@@ -382,20 +383,63 @@ export class OneBotSource implements Source {
   }
 }
 
+/**
+ * How many bytes of a local file may be inlined into one action.
+ *
+ * Ten megabytes is a photograph, not a video, and keeps the JSON action inside
+ * what a WebSocket frame carries once base64 has inflated it by a third.
+ */
+export const MAX_INLINE_BYTES = 10 * 1024 * 1024
+
+/** A value OneBot can resolve itself, without this process's filesystem. */
+const RESOLVABLE = /^(?:https?|base64):\/\//i
+
+/**
+ * Turn what a caller named into a `file` value the other side can actually open.
+ *
+ * A local path is not an address off this process. NapCat runs in its own
+ * container, so what it receives is a path in a filesystem it never mounted —
+ * the failure is a stack trace on its side and nothing at all in the group:
+ *
+ *   文件处理失败 识别URL失败, uri= /srv/super110-dsh/super110/cards/card-1794570187063-p4km7n.png
+ *
+ * Encoding the bytes is the one address both sides agree on. A caller that
+ * already has a URL should pass it: it costs no frame and no memory here.
+ *
+ * @param path - a URL OneBot can fetch, or a path this process can read.
+ * @returns the `file` value.
+ */
+async function payloadOf(path: string): Promise<string> {
+  if (RESOLVABLE.test(path)) return path
+  const bytes = await readFile(path).catch((error: unknown) => {
+    throw new Error(
+      'onebot: cannot read ' + path + ' for upload (' + (error instanceof Error ? error.message : String(error)) + ')',
+    )
+  })
+  if (bytes.byteLength > MAX_INLINE_BYTES) {
+    throw new Error(
+      'onebot: ' + path + ' is ' + (bytes.byteLength / 1024 / 1024).toFixed(1) + ' MB, over the ' +
+        String(MAX_INLINE_BYTES / 1024 / 1024) + ' MB one message may inline; pass a URL instead',
+    )
+  }
+  return 'base64://' + bytes.toString('base64')
+}
+
 /** Turn one attachment into the OneBot segment that carries it. */
-function toSegment(attachment: OneBotAttachment): { type: string; data: Record<string, unknown> } {
+async function toSegment(attachment: OneBotAttachment): Promise<{ type: string; data: Record<string, unknown> }> {
   if (typeof attachment === 'string') {
-    // A local path is what OneBot implementations accept for `file`; passing a
-    // URL here would only work on some of them.
-    return { type: 'image', data: { file: attachment } }
+    return { type: 'image', data: { file: await payloadOf(attachment) } }
   }
   if (attachment.kind === 'file') {
     return {
       type: 'file',
-      data: { file: attachment.path, ...(attachment.name === undefined ? {} : { name: attachment.name }) },
+      data: {
+        file: await payloadOf(attachment.path),
+        ...(attachment.name === undefined ? {} : { name: attachment.name }),
+      },
     }
   }
-  return { type: 'image', data: { file: attachment.path } }
+  return { type: 'image', data: { file: await payloadOf(attachment.path) } }
 }
 
 /** How a transport's endpoint reads in a log line. */

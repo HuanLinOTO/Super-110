@@ -1,7 +1,30 @@
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceHost, ThreadRef } from '@super110/core'
-import { OneBotSource } from '../src/source.ts'
+import { MAX_INLINE_BYTES, OneBotSource } from '../src/source.ts'
 import type { SocketFactory } from '../src/client.ts'
+
+/** A PNG signature: enough bytes to prove they survive the trip. */
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/**
+ * A file that really exists, because what these tests are about is the bytes
+ * that go on the wire: NapCat cannot open a path in this process's filesystem,
+ * so a test that hands the source a fictional path proves nothing.
+ */
+async function tempFile(name: string, bytes: Uint8Array | string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'super110-onebot-'))
+  const path = join(dir, name)
+  await writeFile(path, bytes)
+  return path
+}
+
+/** The segments one delivery put into the action. */
+function sentSegments(fake: Fake): { type: string; data: Record<string, unknown> }[] {
+  return (fake.sent.at(-1)?.params as { message: { type: string; data: Record<string, unknown> }[] }).message
+}
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' }
 const privateChat: ThreadRef = { source: 'onebot', instance: 'default', channel: 'private', channelId: '10001' }
@@ -160,9 +183,46 @@ describe('OneBotSource delivery', () => {
     const { host: sink } = host()
     const source = sourceOf(fake, sink)
     await source.start()
-    await source.deliver(group, { text: '图在下面', attachments: ['/tmp/card.png'] })
-    const segments = (fake.sent[0]?.params as { message: { type: string }[] }).message
-    expect(segments.map((s) => s.type)).toEqual(['text', 'image'])
+    await source.deliver(group, { text: '图在下面', attachments: [await tempFile('card.png', PNG)] })
+    expect(sentSegments(fake).map((s) => s.type)).toEqual(['text', 'image'])
+  })
+
+  it('hands OneBot the bytes instead of a path it cannot open', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    const card = await tempFile('card.png', PNG)
+    await source.deliver(group, { attachments: [{ kind: 'image', path: card }] })
+    expect(sentSegments(fake)[0]?.data.file).toBe('base64://' + Buffer.from(PNG).toString('base64'))
+  })
+
+  it('sends a URL as a URL rather than carrying the bytes itself', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    await source.deliver(group, { attachments: ['https://x/a.png'] })
+    expect(sentSegments(fake)[0]).toEqual({ type: 'image', data: { file: 'https://x/a.png' } })
+  })
+
+  it('refuses a path it cannot read instead of sending an action that fails there', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    await expect(source.deliver(group, { attachments: ['/nope/missing.png'] })).rejects.toThrow(/cannot read/)
+    expect(fake.sent).toHaveLength(0)
+  })
+
+  it('refuses a file too big to inline, and says what to do instead', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    const huge = await tempFile('huge.png', new Uint8Array(MAX_INLINE_BYTES + 1))
+    await expect(source.deliver(group, { attachments: [huge] })).rejects.toThrow(/over the 10 MB/)
+    expect(fake.sent).toHaveLength(0)
   })
 
   it('sends a document as a file segment, with the name a reader sees', async () => {
@@ -170,14 +230,14 @@ describe('OneBotSource delivery', () => {
     const { host: sink } = host()
     const source = sourceOf(fake, sink)
     await source.start()
+    const report = await tempFile('report.pdf', '%PDF-1.4')
     await source.deliver(group, {
       text: '报告在这',
-      attachments: [{ kind: 'file', path: '/tmp/report.pdf', name: '周报.pdf' }],
+      attachments: [{ kind: 'file', path: report, name: '周报.pdf' }],
     })
-    const segments = (fake.sent[0]?.params as { message: unknown[] }).message
-    expect(segments).toEqual([
+    expect(sentSegments(fake)).toEqual([
       { type: 'text', data: { text: '报告在这' } },
-      { type: 'file', data: { file: '/tmp/report.pdf', name: '周报.pdf' } },
+      { type: 'file', data: { file: 'base64://' + Buffer.from('%PDF-1.4').toString('base64'), name: '周报.pdf' } },
     ])
   })
 
@@ -186,9 +246,11 @@ describe('OneBotSource delivery', () => {
     const { host: sink } = host()
     const source = sourceOf(fake, sink)
     await source.start()
-    await source.deliver(group, { attachments: [{ kind: 'file', path: '/tmp/a.zip' }] })
-    const segments = (fake.sent[0]?.params as { message: unknown[] }).message
-    expect(segments).toEqual([{ type: 'file', data: { file: '/tmp/a.zip' } }])
+    const zip = await tempFile('a.zip', 'PK')
+    await source.deliver(group, { attachments: [{ kind: 'file', path: zip }] })
+    expect(sentSegments(fake)).toEqual([
+      { type: 'file', data: { file: 'base64://' + Buffer.from('PK').toString('base64') } },
+    ])
   })
 
   it('refuses a thread owned by another source instead of guessing', async () => {

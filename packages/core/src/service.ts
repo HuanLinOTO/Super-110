@@ -30,6 +30,7 @@ import { threadKey, threadLabel } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
+import { landImages } from './inbound/land.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
@@ -650,10 +651,12 @@ export class Orchestrator {
 
     this.seen.add(trigger.id)
     this.remember(trigger.thread)
-    // Remembered for `images: ["session"]`: "the picture they just sent" is the
-    // most common reference a person means, and asking them for a path instead
-    // would be a bot pretending not to see.
-    this.lastAttachments = trigger.attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
+    // Pictures are stored here, before either consumer sees them: the model is
+    // the only one that can read one, and it reads them by path.
+    const attachments = await landImages(trigger.attachments, { dir: join(this.options.stateDir, 'inbox') })
+    // "The picture they just sent" is the most common reference a person means,
+    // and asking them for a path instead would be a bot pretending not to see.
+    this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
     // A quote is a pointer, and both consumers of this message — the worker it
     // fans out to and the router that answers it — need the same resolved
     // words. Resolved once here, before either of them is built.
@@ -678,6 +681,7 @@ export class Orchestrator {
         at: trigger.receivedAt,
         ...(quoted === undefined ? {} : { quoted }),
         ...(context.length === 0 ? {} : { context }),
+        attachments,
       })
       for (const id of followers) {
         const ticket = this.board.get(id)
@@ -725,6 +729,7 @@ export class Orchestrator {
               at: trigger.receivedAt,
               ...(quoted === undefined ? {} : { quoted }),
               ...(context.length === 0 ? {} : { context }),
+              attachments,
             }),
           },
         ],

@@ -10,6 +10,16 @@
  * @module @super110/dreaming/prompt
  */
 
+/**
+ * The heading every change block starts with.
+ *
+ * Exported because the reader looks for it: the file's shape is this prompt's
+ * promise, and a second copy of the string in the reader is exactly how
+ * "wrote a change" drifted from "wrote a candidate" for a whole day of
+ * production runs that each reported nothing while writing two topics.
+ */
+export const CHANGE_HEADING = '## 变更'
+
 export interface DreamPromptOptions {
   /** Absolute path of the rendered window. */
   readonly inputPath: string
@@ -98,7 +108,7 @@ export function renderDreamPrompt(options: DreamPromptOptions): string {
     '的那一块会被整块丢掉（猜它该落到哪个文件，比丢掉更糟）。',
     '',
     '```markdown',
-    '## 变更 1',
+    CHANGE_HEADING + ' 1',
     '',
     'action: add | update | delete',
     'topic: <名词短语，和现有条目的名字一模一样才会改写它>',

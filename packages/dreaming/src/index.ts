@@ -42,6 +42,10 @@ export interface Config {
   model: string
   /** Agent preset the dreaming session mounts. It needs a file reader and a writer. */
   agentPreset: string
+  /** Whether the bot may dream on its own clock, without being asked. */
+  auto: boolean
+  /** Minutes between unattended checks. The day gate is what limits frequency. */
+  checkMinutes: number
 }
 
 /** Where one dream's inputs and outputs live. */
@@ -124,6 +128,102 @@ export function dueReasons(signals: DreamSignals, minInbox: number, idleDays: nu
     )
   }
   return reasons
+}
+
+/**
+ * Whether an unattended tick should start a dream right now.
+ *
+ * The signals alone cannot answer this. A failed ticket stays inside the
+ * lookback window for `lookbackDays`, so 「6 张失败的票据」 is a reason that is
+ * still true an hour later — a clock that trusted the signals would dream
+ * twenty-four times over the same six tickets. One night, one dream.
+ *
+ * @param state - what a dream would find, read this instant.
+ * @param now - the instant being asked about.
+ * @returns true when tonight has not dreamed yet and something is due.
+ */
+export function autoDreamDue(state: MemoryState, now: number): boolean {
+  if (state.dueReasons.length === 0) return false
+  if (state.lastSuccessAt === undefined) return true
+  return localDate(state.lastSuccessAt) !== localDate(now)
+}
+
+/** The engine as the unattended clock sees it, so a test needs no disk. */
+export interface DreamRunner {
+  inspect(): MemoryState
+  run(force?: boolean): Promise<DreamResult>
+}
+
+/**
+ * How long after boot the first unattended check waits.
+ *
+ * Startup is already the busiest minute this process has: every adaptor dials,
+ * the resident session opens, the profile settles. A dream that opens a second
+ * session in that same minute competes with all of it for nothing — the answer
+ * would be the same sixty seconds later.
+ */
+const AUTO_FIRST_DELAY_MS = 60_000
+
+/**
+ * Let the bot dream without being asked.
+ *
+ * Off unless `config.auto`, because a dream spends tokens on a judgement nobody
+ * requested. On, it is still gated twice: a night that already produced a dream
+ * is closed, and a window with no signal is not worth reading.
+ *
+ * @param engine - what to ask and what to run.
+ * @param everyMinutes - how often to look; the day gate does the real limiting.
+ * @param now - the clock, injected so a test can move it.
+ * @param log - one line per decision, for the deployment log.
+ * @returns a disposer that stops the clock.
+ */
+export function startAutoDream(
+  engine: DreamRunner,
+  everyMinutes: number,
+  now: () => number = Date.now,
+  log: (line: string) => void = (line) => { console.log(line) },
+): () => void {
+  let running = false
+  const tick = (): void => {
+    // A dream takes minutes; a tick that arrives mid-dream has nothing to add.
+    if (running) return
+    let state: MemoryState
+    try {
+      state = engine.inspect()
+    } catch (error: unknown) {
+      // Thrown out of a timer callback this would take the process down, and
+      // the reason would be a stack trace instead of a line about memory.
+      log('[dreaming] 检查失败：' + (error instanceof Error ? error.message : String(error)))
+      return
+    }
+    if (!autoDreamDue(state, now())) return
+    running = true
+    log('[dreaming] 该做梦了：' + state.dueReasons.join('、'))
+    // Deliberately not awaited: the clock keeps its own beat while this runs.
+    void engine
+      .run()
+      .then((result) => {
+        if (!result.ran) {
+          log('[dreaming] 该做但没做成：' + (result.reason ?? ''))
+          return
+        }
+        const applied = result.applied?.length ?? 0
+        log('[dreaming] 梦做完了：' + (applied > 0 ? '写入 ' + String(applied) + ' 条' : '没有可固化的'))
+      })
+      .catch((error: unknown) => {
+        log('[dreaming] 做梦失败：' + (error instanceof Error ? error.message : String(error)))
+      })
+      .finally(() => { running = false })
+  }
+  const first = setTimeout(tick, AUTO_FIRST_DELAY_MS)
+  const every = setInterval(tick, everyMinutes * 60_000)
+  // A clock is not a reason for the process to stay alive.
+  first.unref?.()
+  every.unref?.()
+  return () => {
+    clearTimeout(first)
+    clearInterval(every)
+  }
 }
 
 export interface DreamResult {
@@ -538,7 +638,7 @@ function countTopics(dir: string): number {
  * field's own name is a heading that explains nothing.
  */
 export const CONFIG_GROUPS: SettingsGroupClaim[] = [
-  { row: 'super110-dreaming', title: '节奏', fields: ['idleDays', 'lookbackDays'] },
+  { row: 'super110-dreaming', title: '节奏', fields: ['auto', 'checkMinutes', 'idleDays', 'lookbackDays'] },
   { row: 'super110-dreaming', title: '预算', fields: ['maxEvents', 'maxTokens', 'model', 'agentPreset'] },
 ]
 
@@ -660,6 +760,11 @@ function mount(ctx: Context, config: Config): void {
     enumerable: false,
   })
 
+  // The unattended clock, mounted here rather than in a package of its own:
+  // "when does a dream happen" is this package's config, and a second owner of
+  // that question would be a second answer to it.
+  if (config.auto) ctx.effect(() => startAutoDream(engine, config.checkMinutes))
+
   super110.useSuperAgent((agentCtx: Context) => {
     agentCtx.tools.register(
       defineTool({
@@ -707,4 +812,12 @@ export const Config: Schema<Config> = Schema.object({
     .description('预设')
     .comment('做梦会话挂哪套工具，默认那套只有读写文件')
     .default('super110-dreamer'),
+  auto: Schema.boolean()
+    .description('自动')
+    .comment('没人叫它的时候自己做梦，一天最多一次')
+    .default(true),
+  checkMinutes: Schema.natural()
+    .description('检查间隔')
+    .comment('每隔多少分钟看一眼该不该做梦；已经有梦的一夜不再做')
+    .default(60),
 })

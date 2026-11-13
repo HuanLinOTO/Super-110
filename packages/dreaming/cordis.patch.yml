@@ -35,6 +35,8 @@
     - id: super110-dreaming
       name: '@super110/dreaming'
       config:
+        auto: true
+        checkMinutes: 60
         idleDays: 3
         lookbackDays: 3
         maxEvents: 400

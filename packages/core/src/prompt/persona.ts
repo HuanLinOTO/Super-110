@@ -285,6 +285,14 @@ function clip(text: string, limit = 200): string {
   return letters.length <= limit ? flat : letters.slice(0, limit).join('') + '…'
 }
 
+/** Non-text content of one inbound message, as much as the prompt needs. */
+export interface InboundAttachment {
+  readonly kind: string
+  /** Where the bytes landed, when they landed at all. */
+  readonly path?: string | undefined
+  readonly name?: string | undefined
+}
+
 /** A message someone quoted, already resolved by the source. */
 export interface QuotedMessage {
   readonly sender: { readonly id: string; readonly name: string }
@@ -318,6 +326,15 @@ export function renderInbound(input: {
    * that actually wake the bot.
    */
   context?: readonly ContextMessage[]
+  /**
+   * Pictures that were landed on disk for this message.
+   *
+   * The placeholder the source leaves in the text ("[图片]") says a picture
+   * exists; it does not say where. This is the where: a path `read_image`
+   * accepts, and nothing about a message that could not be landed — a path that
+   * does not exist would be a worse lie than the placeholder.
+   */
+  attachments?: readonly InboundAttachment[]
 }): string {
   const attrs = [
     `source="${input.thread.source}"`,
@@ -342,5 +359,11 @@ export function renderInbound(input: {
     input.context === undefined || input.context.length === 0
       ? ''
       : `<context>${input.context.map((line) => `${line.sender.name}(${line.sender.id}): ${clip(line.text)}`).join(' | ')}</context>`
-  return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>${lead}`
+  const landed = (input.attachments ?? []).flatMap((entry) =>
+    entry.path === undefined
+      ? []
+      : [`<${entry.kind} path="${entry.path}"${entry.name === undefined ? '' : ` name="${entry.name}"`}/>`],
+  )
+  const files = landed.length === 0 ? '' : `<attachments>${landed.join('')}</attachments>`
+  return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>${files}${lead}`
 }

@@ -287,6 +287,38 @@ describe('renderInbound', () => {
     expect(line.endsWith('>这个页面白屏了</msg>')).toBe(true)
   })
 
+  it('names the file a picture landed in, because a placeholder cannot be opened', () => {
+    const line = renderInbound({
+      ...base,
+      text: '看这个 [图片]',
+      attachments: [{ kind: 'image', path: '/srv/super110-dsh/inbox/ab12cd34.png', name: 'a.jpg' }],
+    })
+    expect(line).toContain('<attachments><image path="/srv/super110-dsh/inbox/ab12cd34.png" name="a.jpg"/></attachments>')
+  })
+
+  it('says nothing about a picture it never got hold of', () => {
+    // The source already wrote "[图片]" into the text. Pointing at a path that
+    // does not exist would send the model to open a file that is not there,
+    // which reads as its own failure rather than the download's.
+    const line = renderInbound({
+      ...base,
+      text: '看这个 [图片]',
+      attachments: [{ kind: 'image', url: 'https://cdn.example/a.jpg' }],
+    })
+    expect(line).not.toContain('<attachments>')
+    expect(line.endsWith('看这个 [图片]</msg>')).toBe(true)
+  })
+
+  it('keeps attachments before the lead-up, so the picture sits with its sentence', () => {
+    const line = renderInbound({
+      ...base,
+      attachments: [{ kind: 'image', path: '/tmp/a.png' }],
+      context: [{ sender: { id: '1', name: '某甲' }, text: '早', at }],
+    })
+    expect(line.indexOf('</msg>')).toBeLessThan(line.indexOf('<attachments>'))
+    expect(line.indexOf('<attachments>')).toBeLessThan(line.indexOf('<context>'))
+  })
+
   it('omits the group name when the source did not learn one', () => {
     const line = renderInbound({
       thread: { source: 'onebot', instance: 'default', channel: 'private', channelId: '10001' },

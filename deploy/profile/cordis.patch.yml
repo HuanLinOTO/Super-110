@@ -256,3 +256,21 @@
     cooldownMs: 1800000
     hourlyBudget: 2
     maxWindowChars: 4000
+# ------------------------------------------------------------ 文件工具 --------
+# dsh 的 web-app bundle 把 base 的 tool-fs / tool-fs-search 改成了 disabled，
+# 理由是 standard preset 会自己挂一份。可 preset 里那一行用的是同一个 id，
+# 撞上这条 disabled 记录之后谁都没挂上：整套文件工具在部署里凭空消失，
+# read_image 也在里面，于是她对着一张截图只能说「我看不到」。
+#
+# 打开的是全局层，不是给上级开后门：上级的边界仍然是 SUPERVISOR_ALLOW，
+# 这里放行 read / read_image，write 与 edit 保持关闭——看图是回话的一部分，
+# 改文件是活，活归工人。
+- id: tool-fs
+  name: "@deepseek-ai/dsh-tool-fs"
+  disabled: false
+  config:
+    read: true
+    readImage: true
+    write: false
+    edit: false
+    applyPatch: false

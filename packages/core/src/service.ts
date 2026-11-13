@@ -106,6 +106,15 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // piece of work, so it is delegated like any other, which also keeps an
   // image model's cost, latency and retries out of the answering path.
   'md2img',
+  // Looking at a picture is answering, not working. A screenshot lands on disk
+  // and the message says 「[图片]」; without this the router can only tell the
+  // person it cannot see their picture — which is true of its toolset and false
+  // of the deployment, and reads as an excuse.
+  //
+  // `read` is deliberately absent beside it: the same tool opens
+  // local.patch.yml, which holds every credential this deployment has. A
+  // picture is what the channel needs; arbitrary file text is not.
+  'read_image',
 ]
 
 /**

@@ -234,47 +234,56 @@ export const STYLES = [
 ].join('\n')
 
 /**
- * The message feed's own stylesheet, injected by the feed and by nothing else.
+ * The activity flow's own stylesheet, injected by it and by nothing else.
  *
- * A chat transpose is the whole design: what came in sits left and reads as
- * somebody else's, what went out sits right and reads as hers. That is the one
- * convention every messaging client already taught the reader, and it makes
- * "did anything answer this" answerable without a single label. A timeline with
- * a centre rail would have said the same thing with more pixels and a legend.
+ * The measurements are the shell's, not this package's: a 20px radius, a 16px
+ * inset header, #f9fafb-ish fill, 16px between items. Borrowed on purpose — the
+ * Conversation tab is one tab away, and a reader should not have to learn a
+ * second layout to read the same events in the same order.
  *
- * Colour still comes from `Canvas` and `currentColor` so both themes work; the
- * one named colour marks the outbound side, which is the side a person is here
- * to check.
+ * Colour still comes from `Canvas` and `currentColor`, so the card follows the
+ * theme the shell is in rather than naming a grey that only works in one. The
+ * three named colours are one per direction, and each is only a border tint: a
+ * filled card would make the timeline read as three sections instead of as one
+ * sequence.
  */
-export const MESSAGES_STYLES = [
-  // No height and no overflow of its own: the shell already wraps a View in a
-  // scrolling body, and a second scroller here would both fight it and break the
-  // sticky day headers (a sticky child binds to the nearest scrolling ancestor,
-  // which would be this element — one that never scrolls).
-  //
-  // The bottom padding clears the composer card the shell floats over the tail
-  // of every View; without it the newest message is the one nobody can read.
-  '.s110-feed { display: flex; flex-direction: column; box-sizing: border-box; padding: 6px 20px 160px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
-  // Sticky because a feed is read while scrolling: the day a message belongs to
+export const FLOW_STYLES = [
+  '.s110-flow { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 20px 160px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
+  // Sticky because a flow is read while scrolling: the day an event belongs to
   // must not be a fact you scrolled past.
-  '.s110-feed-day { position: sticky; top: 0; z-index: 1; align-self: center; flex: none; margin: 14px 0 6px; padding: 3px 12px; border-radius: 999px; font-size: 11px; opacity: .5; background: color-mix(in srgb, Canvas 90%, currentColor); }',
-  '.s110-feed-row { display: flex; flex: none; flex-direction: column; gap: 4px; max-width: min(640px, 88%); padding: 5px 0; }',
-  '.s110-feed-row[data-dir="in"] { align-self: flex-start; align-items: flex-start; }',
-  '.s110-feed-row[data-dir="out"] { align-self: flex-end; align-items: flex-end; }',
-  '.s110-feed-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11px; line-height: 1.3; opacity: .5; font-variant-numeric: tabular-nums; }',
-  '.s110-feed-who { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  '.s110-feed-bubble { padding: 8px 12px; border-radius: 13px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }',
-  '.s110-feed-row[data-dir="in"] .s110-feed-bubble { border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-bottom-left-radius: 4px; background: Canvas; }',
-  '.s110-feed-row[data-dir="out"] .s110-feed-bubble { border: 1px solid color-mix(in srgb, #2563eb 26%, transparent); border-bottom-right-radius: 4px; background: color-mix(in srgb, #2563eb 9%, Canvas); }',
+  '.s110-flow-day { position: sticky; top: 0; z-index: 1; align-self: center; margin: 14px 0 2px; padding: 3px 12px; border-radius: 999px; font-size: 11px; opacity: .5; background: color-mix(in srgb, Canvas 90%, currentColor); }',
+  '.s110-flow-item { margin-top: 16px; }',
+  '.s110-flow-card { overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 5%, transparent); border-radius: 20px; background: color-mix(in srgb, Canvas 96%, currentColor); }',
+  '.s110-flow-item[data-kind="out"] .s110-flow-card { border-color: color-mix(in srgb, #2563eb 22%, transparent); }',
+  '.s110-flow-item[data-kind="dispatch"] .s110-flow-card { border-color: color-mix(in srgb, #b45309 22%, transparent); }',
   // A message the gate never woke anything for keeps its place in the timeline
-  // and gives up its weight instead of disappearing: the question "why did
-  // nothing answer this" is answered by the row being here, faded and dashed.
-  '.s110-feed-row[data-muted] .s110-feed-bubble { border-style: dashed; background: color-mix(in srgb, currentColor 4%, transparent); opacity: .5; }',
-  '.s110-feed-row[data-failed] .s110-feed-bubble { border-color: color-mix(in srgb, #b91c1c 45%, transparent); background: color-mix(in srgb, #b91c1c 8%, Canvas); }',
-  '.s110-feed-tag { flex: none; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 1.6; letter-spacing: .02em; white-space: nowrap; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }',
-  '.s110-feed-tag[data-kind="warn"] { color: #b45309; border-color: color-mix(in srgb, #b45309 34%, transparent); }',
-  '.s110-feed-tag[data-kind="bad"] { color: #b91c1c; border-color: color-mix(in srgb, #b91c1c 34%, transparent); }',
-  '.s110-feed-row[data-dir="in"] .s110-feed-bubble:empty, .s110-feed-row[data-dir="out"] .s110-feed-bubble:empty { display: none; }',
-  '.s110-feed-empty { margin: 40px auto; font-size: 12px; opacity: .45; }',
-  '.s110-feed-error { flex: none; align-self: center; margin: 8px 0; font-size: 12px; color: #b91c1c; }',
+  // and gives up its weight instead of disappearing: "why did nothing answer
+  // this" is answered by the card being here, faded.
+  '.s110-flow-card[data-dim] { opacity: .6; }',
+  '.s110-flow-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px 16px; font-size: 14px; line-height: 1.4; color: color-mix(in srgb, currentColor 55%, transparent); }',
+  '.s110-flow-icon { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }',
+  '.s110-flow-title { flex: none; }',
+  '.s110-flow-who { flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: color-mix(in srgb, currentColor 78%, transparent); }',
+  '.s110-flow-where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }',
+  '.s110-flow-time { flex: none; font-size: 12px; opacity: .75; font-variant-numeric: tabular-nums; }',
+  '.s110-flow-body { padding: 0 16px 13px; }',
+  '.s110-flow-body[data-openable] { cursor: pointer; }',
+  // Four lines is what a card can show without becoming a page; the rest is one
+  // click away in a dialog, which is the same trade the Conversation tab makes.
+  '.s110-flow-text { display: -webkit-box; margin: 0; overflow: hidden; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }',
+  '.s110-flow-body[data-openable]:hover .s110-flow-text { opacity: .8; }',
+  '.s110-flow-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
+  '.s110-flow-fact { padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
+  '.s110-flow-fact[data-tone="good"] { color: #15803d; }',
+  '.s110-flow-fact[data-tone="warn"] { color: #b45309; }',
+  '.s110-flow-fact[data-tone="bad"] { color: #b91c1c; }',
+  '.s110-flow-fact[data-tone="dim"] { opacity: .72; }',
+  '.s110-flow-empty { margin: 40px auto; font-size: 12px; opacity: .45; }',
+  '.s110-flow-error { align-self: center; margin: 12px 0; font-size: 12px; color: #b91c1c; }',
+  '.s110-flow-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, Canvas 32%, transparent); backdrop-filter: blur(2px); }',
+  '.s110-flow-dialog { display: flex; flex-direction: column; width: min(720px, 100%); max-height: min(70vh, 560px); overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 16px; background: Canvas; box-shadow: 0 24px 64px color-mix(in srgb, currentColor 22%, transparent); }',
+  '.s110-flow-dialoghead { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 13px; font-weight: 600; }',
+  '.s110-flow-dialogclose { margin-left: auto; padding: 2px 8px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; opacity: .45; cursor: pointer; }',
+  '.s110-flow-dialogclose:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }',
+  '.s110-flow-dialogtext { margin: 0; padding: 16px 18px 20px; overflow: auto; font: 13px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }',
 ].join('\n')

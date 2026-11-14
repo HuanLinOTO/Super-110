@@ -294,7 +294,16 @@ export async function saveSettings(
   return { ok: false, conflict: response.status === 409, message }
 }
 
-/** One line of the message ledger, as the feed draws it. */
+/** A conversation's full address, as the timeline draws it. */
+export interface FlowThread {
+  readonly source: string
+  readonly instance: string
+  readonly channel: string
+  readonly channelId: string
+  readonly channelName?: string
+}
+
+/** One line of the message ledger, as the timeline draws it. */
 export interface MessageRecordView {
   /** Epoch milliseconds. */
   readonly at: number
@@ -315,20 +324,74 @@ export interface MessageRecordView {
   readonly messageId?: string
   /** Why a delivery failed. */
   readonly note?: string
+  /** Inbound only: whether the message named the bot. */
+  readonly addressed?: boolean
+  /** Inbound only: `person` or `bot`, as the platform reported it. */
+  readonly origin?: string
 }
 
+/** One inbound message on the timeline. */
+export interface FlowInboundView {
+  readonly kind: 'in'
+  readonly at: number
+  readonly thread: FlowThread
+  readonly sender?: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly attachments: number
+  readonly verdict: string
+  readonly messageId?: string
+  readonly addressed?: boolean
+  readonly origin?: string
+}
+
+/** One outbound message on the timeline. */
+export interface FlowOutboundView {
+  readonly kind: 'out'
+  readonly at: number
+  readonly thread: FlowThread
+  readonly text: string
+  readonly attachments: number
+  readonly verdict: string
+  readonly messageId?: string
+  readonly note?: string
+}
+
+/** One ticket handed to a worker. */
+export interface FlowDispatchView {
+  readonly kind: 'dispatch'
+  readonly at: number
+  readonly ticketId: string
+  readonly goal: string
+  readonly stage: string
+  readonly status: 'open' | 'ended'
+  readonly threads: readonly {
+    readonly key: string
+    readonly channel: string
+    readonly channelId: string
+    readonly channelName?: string
+  }[]
+  readonly latestReport?: {
+    readonly kind: string
+    readonly text: string
+    readonly at: number
+  }
+}
+
+/** One row of the timeline: something arrived, was delegated, or left. */
+export type FlowEntryView = FlowInboundView | FlowOutboundView | FlowDispatchView
+
 /**
- * Read the message ledger, newest first.
+ * Read the timeline, newest first.
  *
- * @param limit - how many records to ask for.
- * @returns what came in and what went out.
+ * @param limit - how many rows to ask for.
+ * @returns what arrived, what was delegated, and what left.
  */
-export async function fetchMessages(limit = 80): Promise<readonly MessageRecordView[]> {
-  const body = await readJson<{ messages?: MessageRecordView[] }>(
-    await fetch(BASE + '/api/messages?limit=' + String(limit)),
-    '读取消息流水',
+export async function fetchFlow(limit = 80): Promise<readonly FlowEntryView[]> {
+  const body = await readJson<{ flow?: FlowEntryView[] }>(
+    await fetch(BASE + '/api/flow?limit=' + String(limit)),
+    '读取消息轨迹',
   )
-  return body.messages ?? []
+  return body.flow ?? []
 }
 
 /**

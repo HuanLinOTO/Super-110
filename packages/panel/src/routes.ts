@@ -34,6 +34,7 @@ import {
   stripMasked,
   type SectionRegistry,
 } from './settings.ts'
+import { mergeFlow } from './flow.ts'
 import { sectionsOf, type TicketSections } from './views.ts'
 import { accept, parseCancel, parseSettingsWrite, reject, type Validated } from './validate.ts'
 
@@ -403,10 +404,10 @@ export function createPanel(options: PanelOptions): Panel {
         return
       }
 
-      // The message ledger: what came in and what went back out, newest first.
-      // Read-only, because the ledger is a record of what happened — there is no
-      // route that can put a word in it.
-      if (rest === '/api/messages') {
+      // The flow: what arrived, what was delegated, what left. Newest first, and
+      // read-only — every one of the three is a record of something that already
+      // happened, so there is no route that can put a row in it.
+      if (rest === '/api/flow') {
         if (method !== 'GET') {
           methodNotAllowed('GET')
           return
@@ -417,7 +418,8 @@ export function createPanel(options: PanelOptions): Panel {
         }
         const asked = Number(url.searchParams.get('limit') ?? '')
         const limit = Number.isFinite(asked) && asked > 0 ? Math.min(500, Math.floor(asked)) : 80
-        send(200, { messages: await service.readMessages(limit) })
+        const messages = await service.readMessages(limit)
+        send(200, { flow: mergeFlow({ messages, tickets: service.listTickets(), limit }) })
         return
       }
 

@@ -168,7 +168,59 @@ export interface MessageRecordView {
   readonly messageId?: string
   /** Why a delivery failed. */
   readonly note?: string
+  /** Inbound only: whether the message named the bot. */
+  readonly addressed?: boolean
+  /** Inbound only: `person` or `bot`, as the platform reported it. */
+  readonly origin?: string
 }
+
+/** One inbound message on the timeline. */
+export interface FlowInboundView {
+  readonly kind: 'in'
+  readonly at: number
+  readonly thread: ThreadRefView
+  readonly sender?: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly attachments: number
+  readonly verdict: string
+  readonly messageId?: string
+  readonly addressed?: boolean
+  readonly origin?: string
+}
+
+/** One outbound message on the timeline. */
+export interface FlowOutboundView {
+  readonly kind: 'out'
+  readonly at: number
+  readonly thread: ThreadRefView
+  readonly text: string
+  readonly attachments: number
+  readonly verdict: string
+  readonly messageId?: string
+  readonly note?: string
+}
+
+/** One ticket handed to a worker. */
+export interface FlowDispatchView {
+  readonly kind: 'dispatch'
+  readonly at: number
+  readonly ticketId: string
+  readonly goal: string
+  readonly stage: string
+  readonly status: TicketStatus
+  readonly threads: readonly ThreadView[]
+  /** The worker's last word, when it has said anything. */
+  readonly latestReport?: ReportView
+}
+
+/**
+ * One row of the flow: something arrived, something was delegated, something left.
+ *
+ * One union rather than three lists because the only thing a reader wants is the
+ * order they happened in. Split apart, "did she answer before or after the
+ * dispatch" is a question the page cannot answer.
+ */
+export type FlowEntryView = FlowInboundView | FlowOutboundView | FlowDispatchView
 
 /** The service this plugin renders. */
 export interface PanelService {

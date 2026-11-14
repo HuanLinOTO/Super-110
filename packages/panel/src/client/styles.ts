@@ -299,3 +299,43 @@ export const FLOW_STYLES = [
   '.s110-flow-dialogclose:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }',
   '.s110-flow-dialogtext { margin: 0; padding: 16px 18px 20px; overflow: auto; font: 13px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }',
 ].join('\n')
+/**
+ * The two cards this package draws inside the transcript, and the dialog they
+ * open.
+ *
+ * The measurements are the shell's own — a 20px radius, a 16px inset header,
+ * a fill one step off the page — because these cards sit in a row of the shell's
+ * cards and a different shape would read as a different kind of thing. The two
+ * named colours are one per card: blue for what left, amber for what arrived.
+ */
+export const CARD_STYLES = [
+  '.s110-card { display: block; margin: 16px 0 0; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
+  '.s110-card-shell { overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 5%, transparent); border-radius: 20px; background: color-mix(in srgb, Canvas 96%, currentColor); }',
+  '.s110-card[data-kind="reply"] .s110-card-shell { border-color: color-mix(in srgb, #2563eb 22%, transparent); }',
+  '.s110-card[data-kind="trigger"] .s110-card-shell { border-color: color-mix(in srgb, #b45309 18%, transparent); }',
+  '.s110-card-head { display: flex; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; padding: 12px 16px; border: 0; background: transparent; font: inherit; font-size: 14px; line-height: 1.4; color: color-mix(in srgb, currentColor 55%, transparent); text-align: left; cursor: pointer; }',
+  '.s110-card-head[data-static] { cursor: default; }',
+  '.s110-card-icon { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }',
+  '.s110-card-title { flex: none; }',
+  '.s110-card-where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }',
+  '.s110-card-time { flex: none; font-size: 12px; opacity: .75; font-variant-numeric: tabular-nums; }',
+  '.s110-card-chevron { flex: none; transition: transform .15s ease; }',
+  '.s110-card-chevron[data-open] { transform: rotate(180deg); }',
+  '.s110-card-body { padding: 0 16px 13px; }',
+  '.s110-card-text { display: -webkit-box; overflow: hidden; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }',
+  '.s110-card-text[data-openable] { cursor: pointer; }',
+  '.s110-card-text[data-openable]:hover { opacity: .82; }',
+  '.s110-card-empty { font-size: 12px; opacity: .45; }',
+  '.s110-card-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
+  '.s110-card-fact { max-width: 320px; overflow: hidden; padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; text-overflow: ellipsis; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
+  '.s110-card-fact[data-tone="good"] { color: #15803d; }',
+  '.s110-card-fact[data-tone="warn"] { color: #b45309; }',
+  '.s110-card-fact[data-tone="bad"] { color: #b91c1c; }',
+  '.s110-card-fact[data-tone="dim"] { opacity: .72; }',
+  '.s110-card-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, Canvas 32%, transparent); backdrop-filter: blur(2px); }',
+  '.s110-card-dialog { display: flex; flex-direction: column; width: min(720px, 100%); max-height: min(70vh, 560px); overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 16px; background: Canvas; box-shadow: 0 24px 64px color-mix(in srgb, currentColor 22%, transparent); }',
+  '.s110-card-dialoghead { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); font-size: 13px; font-weight: 600; }',
+  '.s110-card-dialogclose { margin-left: auto; padding: 2px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; opacity: .45; cursor: pointer; }',
+  '.s110-card-dialogclose:hover { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }',
+  '.s110-card-dialogtext { margin: 0; padding: 16px 18px 20px; overflow: auto; font: 13px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }',
+].join('\n')

@@ -780,6 +780,9 @@ export class Orchestrator {
             }),
           },
         ],
+        // The whole address, not just the summary line: the panel draws this
+        // card and has to name the platform, the conversation and the person
+        // without parsing a sentence back into fields.
         source: {
           kind: 'super110',
           form: 'notice',
@@ -789,6 +792,14 @@ export class Orchestrator {
           sourceKind: trigger.thread.source,
           threadKey: threadKey(trigger.thread),
           addressed: trigger.addressed,
+          platform: trigger.thread.source,
+          instance: trigger.thread.instance,
+          channel: trigger.thread.channel,
+          channelId: trigger.thread.channelId,
+          ...(trigger.thread.channelName === undefined ? {} : { channelName: trigger.thread.channelName }),
+          senderId: trigger.sender.id,
+          senderName: trigger.sender.name,
+          attachments: attachments.length,
         },
       }),
     )
@@ -946,6 +957,7 @@ export class Orchestrator {
           form: 'notice',
           summary: boundContextSummary(summary ?? text),
           sourceKind: 'super110',
+          notice: true,
         },
       }),
     )

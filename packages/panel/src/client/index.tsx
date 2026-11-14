@@ -10,6 +10,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { FlowView } from './FlowView.tsx'
+import { ReplyCard } from './ReplyCard.tsx'
+import { TriggerCard } from './TriggerCard.tsx'
 import { MODEL_SECTION_ID } from './names.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
@@ -77,6 +79,26 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     slots.inject('sidebar.panellist', () =>
       slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 30, label }, PanelIcon),
+    ),
+  )
+  // Two seats inside the shell's own transcript, taken by key.
+  //
+  // The trigger card replaces the generic "execution requested" notice for
+  // every wake. That is a wider seat than this package needs, and it is taken
+  // deliberately: the shell's card can only name the fact that something woke
+  // the agent, while Super-110 records the whole address on the message it
+  // injects. Producers other than this one keep their summary line and their
+  // body, so nothing disappears that used to be there.
+  ctx.effect(() =>
+    slots.inject('conversation.chat.node', () =>
+      slots.register({ name: 'conversation.chat.node', key: 'turn-trigger' }, TriggerCard),
+    ),
+  )
+  // Only this tool's card. A wire name nothing claims keeps the generic row, so
+  // every other tool in the session draws exactly as it did before.
+  ctx.effect(() =>
+    slots.inject('tool.call.toolview', () =>
+      slots.register({ name: 'tool.call.toolview', key: 'super110_reply' }, ReplyCard),
     ),
   )
   // The third tab of a conversation. Chat and Trajectory both answer questions

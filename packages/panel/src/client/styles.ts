@@ -336,6 +336,15 @@ export const CARD_STYLES = [
   '.s110-card-contextwho { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .55; }',
   '.s110-card-contexttext { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }',
   '.s110-card-contextat { flex: none; font-size: 11px; opacity: .4; font-variant-numeric: tabular-nums; }',
+  // The line that woke the agent closes the lead-up: the column reads as one
+  // conversation ending on the message being answered, not as a body followed by
+  // an unrelated block of history.
+  '.s110-card-contextline[data-self] { margin: 2px -4px -2px; padding: 6px 8px; border-radius: 9px; background: color-mix(in srgb, #b45309 10%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, #d97706 62%, transparent); }',
+  '.s110-card-contextline[data-self] .s110-card-contextwho { opacity: .8; font-weight: 600; }',
+  '.s110-card-contextline[data-self] .s110-card-contexttext { display: -webkit-box; overflow: hidden; opacity: 1; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }',
+  '.s110-card-contextline[data-self] .s110-card-contextat { opacity: .55; }',
+  '.s110-card-contextline[data-openable] { cursor: pointer; }',
+  '.s110-card-contextline[data-openable]:hover { opacity: .86; }',
   '.s110-card-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
   '.s110-card-fact { max-width: 320px; overflow: hidden; padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; text-overflow: ellipsis; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
   '.s110-card-fact[data-tone="good"] { color: #15803d; }',

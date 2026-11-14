@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import { fetchFlow, type FlowEntryView } from './api.ts'
+import { fetchFlow, type FlowDispatchView, type FlowEntryView } from './api.ts'
 import { FLOW_STYLES } from './styles.ts'
 
 /** How often the flow re-reads, in milliseconds. */
@@ -112,6 +112,24 @@ function verdictFact(verdict: string): ReactElement {
   return <Fact key="v">{verdict}</Fact>
 }
 
+/**
+ * The one word a dispatch card carries about how the ticket went.
+ *
+ * The stored stage wins when it says something — a finished ticket has no live
+ * worker behind it, so the stage it reports can be a placeholder — and the
+ * worker's own last report fills in when it does not. Two pills saying the same
+ * thing was the first version, and "unknown · failed" is a worse answer than
+ * either half alone.
+ */
+function dispatchStatus(item: FlowDispatchView): ReactElement {
+  const stage = item.stage
+  if (stage === 'ready' || stage === 'failed' || stage === 'dropped' || stage === 'working' || stage === 'waiting') {
+    return stageFact(stage)
+  }
+  if (item.latestReport !== undefined) return stageFact(item.latestReport.kind)
+  return <Fact tone="dim">{item.status === 'ended' ? '已结束' : '进行中'}</Fact>
+}
+
 /** The stage a ticket is in, in the board's own words. */
 function stageFact(stage: string): ReactElement {
   const tone = stage === 'failed' ? 'bad' : stage === 'ready' ? 'good' : stage === 'working' ? 'warn' : 'dim'
@@ -139,6 +157,7 @@ function Card({ entry, onOpen }: { readonly entry: FlowEntryView; readonly onOpe
     : undefined
 
   const body = entry.kind === 'dispatch' ? entry.goal : entry.text
+  const status = entry.kind === 'dispatch' ? dispatchStatus(entry) : undefined
   // A body worth opening is one the card cannot show: long prose, or anything
   // with its own line breaks. Below that, a dialog would be a second window
   // showing the same three words.
@@ -175,8 +194,7 @@ function Card({ entry, onOpen }: { readonly entry: FlowEntryView; readonly onOpe
             {entry.kind === 'dispatch' ? (
               <>
                 <Fact>{entry.ticketId}</Fact>
-                {stageFact(entry.stage)}
-                {entry.latestReport !== undefined && <Fact>{entry.latestReport.kind}</Fact>}
+                {status}
               </>
             ) : (
               <>

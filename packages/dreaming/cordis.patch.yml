@@ -22,8 +22,11 @@
         description: 做梦的离线会话：读一份窗口，写一份候选
         order: 91
         plugins:
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
+          # tool-fs is not mounted here: the deployment opens the global row
+          # (deploy/profile/cordis.patch.yml), and a second mount in this scope
+          # fails the whole preset with "prompt section tool:read is already
+          # registered" — which takes the executor down with it, so every dream
+          # ends with "The selected tool executor is unavailable".
           # `sampleOverCapGlobResults` is required and has no default — leaving it
           # out does not fall back, it fails the whole preset with "invalid
           # config", and the only trace is a "加载失败" label in Settings.

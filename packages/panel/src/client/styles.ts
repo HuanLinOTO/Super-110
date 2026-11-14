@@ -247,10 +247,14 @@ export const STYLES = [
  * to check.
  */
 export const MESSAGES_STYLES = [
-  '.s110-feed { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-height: 0; overflow-y: auto; padding: 6px 20px 48px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
-  '.s110-feed::-webkit-scrollbar { width: 10px; }',
-  '.s110-feed::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 8px; background-clip: content-box; background-color: color-mix(in srgb, currentColor 22%, transparent); }',
-  '.s110-feed::-webkit-scrollbar-track { background: transparent; }',
+  // No height and no overflow of its own: the shell already wraps a View in a
+  // scrolling body, and a second scroller here would both fight it and break the
+  // sticky day headers (a sticky child binds to the nearest scrolling ancestor,
+  // which would be this element — one that never scrolls).
+  //
+  // The bottom padding clears the composer card the shell floats over the tail
+  // of every View; without it the newest message is the one nobody can read.
+  '.s110-feed { display: flex; flex-direction: column; box-sizing: border-box; padding: 6px 20px 160px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
   // Sticky because a feed is read while scrolling: the day a message belongs to
   // must not be a fact you scrolled past.
   '.s110-feed-day { position: sticky; top: 0; z-index: 1; align-self: center; flex: none; margin: 14px 0 6px; padding: 3px 12px; border-radius: 999px; font-size: 11px; opacity: .5; background: color-mix(in srgb, Canvas 90%, currentColor); }',
@@ -271,6 +275,6 @@ export const MESSAGES_STYLES = [
   '.s110-feed-tag[data-kind="warn"] { color: #b45309; border-color: color-mix(in srgb, #b45309 34%, transparent); }',
   '.s110-feed-tag[data-kind="bad"] { color: #b91c1c; border-color: color-mix(in srgb, #b91c1c 34%, transparent); }',
   '.s110-feed-row[data-dir="in"] .s110-feed-bubble:empty, .s110-feed-row[data-dir="out"] .s110-feed-bubble:empty { display: none; }',
-  '.s110-feed-empty { margin: auto; font-size: 12px; opacity: .45; }',
+  '.s110-feed-empty { margin: 40px auto; font-size: 12px; opacity: .45; }',
   '.s110-feed-error { flex: none; align-self: center; margin: 8px 0; font-size: 12px; color: #b91c1c; }',
 ].join('\n')

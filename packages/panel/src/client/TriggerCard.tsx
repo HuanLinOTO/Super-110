@@ -87,9 +87,13 @@ export function TriggerCard(props: { readonly node?: { readonly data?: TriggerDa
   const at = typeof data?.time === 'number' ? data.time : Date.now()
 
   const title = mine ? (source.notice === true ? '下属回来了' : '收到消息') : (source.summary ?? '通知')
-  const where = mine && source.notice !== true
+  // Structured address first; the summary line is what an older message carries,
+  // and a card that showed nothing at all for those would be a regression from
+  // the notice it replaced.
+  const structured = mine && source.notice !== true
     ? [source.senderName, placeOf(source)].filter((part) => part !== undefined && part !== '').join(' · ')
-    : (mine ? '' : '')
+    : ''
+  const where = structured !== '' ? structured : (source.summary ?? '')
 
   return (
     <article className="s110-card" data-kind={mine ? 'trigger' : 'notice'}>

@@ -251,7 +251,10 @@ export const FLOW_STYLES = [
   '.s110-flow { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 20px 160px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
   // Sticky because a flow is read while scrolling: the day an event belongs to
   // must not be a fact you scrolled past.
-  '.s110-flow-day { position: sticky; top: 0; z-index: 1; align-self: center; margin: 14px 0 2px; padding: 3px 12px; border-radius: 999px; font-size: 11px; opacity: .5; background: color-mix(in srgb, Canvas 90%, currentColor); }',
+  // Opaque on purpose: the day pill sits over the cards it separates, and a
+  // translucent one let a card's text show through it. `opacity` was the wrong
+  // lever here — it fades the background too — so the text carries the fade.
+  '.s110-flow-day { position: sticky; top: 0; z-index: 2; align-self: center; margin: 14px 0 2px; padding: 3px 12px; border-radius: 999px; font-size: 11px; color: color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, Canvas 97%, currentColor); }',
   '.s110-flow-item { margin-top: 16px; }',
   '.s110-flow-card { overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 5%, transparent); border-radius: 20px; background: color-mix(in srgb, Canvas 96%, currentColor); }',
   '.s110-flow-item[data-kind="out"] .s110-flow-card { border-color: color-mix(in srgb, #2563eb 22%, transparent); }',

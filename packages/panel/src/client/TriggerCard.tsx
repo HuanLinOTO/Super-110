@@ -87,12 +87,14 @@ export function TriggerCard(props: { readonly node?: { readonly data?: TriggerDa
   // row out of the transcript, whatever shape its data arrives in.
   try {
     return renderTrigger(props)
-  } catch {
+  } catch (error: unknown) {
     return (
       <article className="s110-card" data-kind="notice">
         <style>{CARD_STYLES}</style>
         <section className="s110-card-shell">
-          <div className="s110-card-body"><div className="s110-card-empty">这条唤醒读不出来。</div></div>
+          <div className="s110-card-body">
+            <div className="s110-card-empty">这条唤醒读不出来：{error instanceof Error ? error.message : String(error)}</div>
+          </div>
         </section>
       </article>
     )

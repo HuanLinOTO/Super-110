@@ -39,6 +39,12 @@ interface Source {
   readonly addressed?: boolean
   readonly notice?: boolean
   readonly attachments?: number
+  /** The message itself, as a person typed it — not the model's wire format. */
+  readonly text?: string
+  /** The message it quotes, already resolved by the source. */
+  readonly quoted?: { readonly who?: string; readonly text?: string }
+  /** What was said in this conversation before it, oldest first. */
+  readonly context?: readonly { readonly at?: number; readonly who?: string; readonly text?: string }[]
 }
 
 /** What a source's channel is called in a sentence. */
@@ -101,8 +107,13 @@ function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } 
   const raw = data?.source
   const source: Source = typeof raw === 'object' && raw !== null ? raw as Source : {}
   const mine = source.kind === 'super110'
-  const body = textOf(data)
+  // The structured words when this deployment injected the message; the wire
+  // format the model reads only when something else woke the agent, because a
+  // card that shows nothing would be a regression from the notice it replaced.
   const at = typeof data?.time === 'number' ? data.time : Date.now()
+  const primary = mine && typeof source.text === 'string' ? source.text : textOf(data)
+  const quoted = mine ? source.quoted : undefined
+  const contextLines = mine && Array.isArray(source.context) ? source.context : []
 
   const title = mine ? (source.notice === true ? '下属回来了' : '收到消息') : (source.summary ?? '通知')
   // Structured address first; the summary line is what an older message carries,
@@ -135,13 +146,30 @@ function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } 
         </button>
         {open && (
           <div className="s110-card-body">
+            {quoted !== undefined && quoted.text !== undefined && (
+              <div className="s110-card-quoted">
+                <span className="s110-card-quotedwho">{quoted.who ?? '有人'}</span>
+                <span className="s110-card-quotedtext">{quoted.text}</span>
+              </div>
+            )}
             <div
               className="s110-card-text"
-              data-openable={worthOpening(body) ? '' : undefined}
-              onClick={worthOpening(body) ? () => { setOpened({ title: title + ' · ' + clockOf(at), text: body }) } : undefined}
+              data-openable={worthOpening(primary) ? '' : undefined}
+              onClick={worthOpening(primary) ? () => { setOpened({ title: title + ' · ' + clockOf(at), text: primary }) } : undefined}
             >
-              {body === '' ? <span className="s110-card-empty">没有正文。</span> : body}
+              {primary === '' ? <span className="s110-card-empty">没有正文。</span> : primary}
             </div>
+            {contextLines.length > 0 && (
+              <div className="s110-card-context">
+                {contextLines.map((line, index) => (
+                  <div className="s110-card-contextline" key={String(index)}>
+                    <span className="s110-card-contextwho">{line.who ?? '—'}</span>
+                    <span className="s110-card-contexttext" title={line.text}>{line.text}</span>
+                    <time className="s110-card-contextat">{clockOf(line.at ?? at)}</time>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="s110-card-facts">
               {mine && source.platform !== undefined && <Fact>{source.platform + '/' + (source.instance ?? 'default')}</Fact>}
               {mine && source.channel !== undefined && (

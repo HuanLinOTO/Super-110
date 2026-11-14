@@ -326,6 +326,16 @@ export const CARD_STYLES = [
   '.s110-card-text[data-openable] { cursor: pointer; }',
   '.s110-card-text[data-openable]:hover { opacity: .82; }',
   '.s110-card-empty { font-size: 12px; opacity: .45; }',
+  '.s110-card-quoted { display: flex; gap: 8px; min-width: 0; margin-bottom: 9px; padding: 8px 11px; border-left: 3px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 0 10px 10px 0; background: color-mix(in srgb, currentColor 4%, transparent); font-size: 12.5px; line-height: 1.5; }',
+  '.s110-card-quotedwho { flex: none; opacity: .55; }',
+  '.s110-card-quotedtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }',
+  // The lead-up inside the card it led up to: one line per message, sender and
+  // clock at the edges, so a column of them scans as the chat log it is.
+  '.s110-card-context { display: grid; gap: 5px; margin-top: 10px; padding: 9px 11px; border-radius: 12px; background: color-mix(in srgb, currentColor 4%, transparent); }',
+  '.s110-card-contextline { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.5; }',
+  '.s110-card-contextwho { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .55; }',
+  '.s110-card-contexttext { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }',
+  '.s110-card-contextat { flex: none; font-size: 11px; opacity: .4; font-variant-numeric: tabular-nums; }',
   '.s110-card-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
   '.s110-card-fact { max-width: 320px; overflow: hidden; padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; text-overflow: ellipsis; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
   '.s110-card-fact[data-tone="good"] { color: #15803d; }',

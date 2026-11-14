@@ -125,12 +125,16 @@ export function ReplyCard(props: ToolCall & { readonly block?: ToolCall }): Reac
   // nothing, and the evidence is a blank space.
   try {
     return render(props)
-  } catch {
+  } catch (error: unknown) {
+    // The reason goes into the row, not only the console: a person looking at a
+    // card that failed wants to know why without opening devtools.
     return (
       <article className="s110-card" data-kind="reply">
         <style>{CARD_STYLES}</style>
         <section className="s110-card-shell">
-          <div className="s110-card-body"><div className="s110-card-empty">这次调用读不出来。</div></div>
+          <div className="s110-card-body">
+            <div className="s110-card-empty">这次调用读不出来：{error instanceof Error ? error.message : String(error)}</div>
+          </div>
         </section>
       </article>
     )
@@ -147,7 +151,7 @@ function render(props: ToolCall & { readonly block?: ToolCall }): ReactElement {
   const args = argsOf(block)
   const result = (props.phase ?? block.phase) === 'result' ? resultOf(block) : undefined
   const at = typeof block.time === 'number' ? block.time : Date.now()
-  const text = args.text ?? ''
+  const text = typeof args.text === 'string' ? args.text : ''
   const sent = result?.ok === true
   const failed = result !== undefined && result.ok !== true
 

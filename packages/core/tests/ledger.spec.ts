@@ -70,6 +70,16 @@ describe('MessageLedger', () => {
     expect(read.map((entry) => entry.text)).toEqual(['m4', 'm3'])
   })
 
+  it('keeps the conditions the gate decided on', async () => {
+    const log = ledger()
+    log.append(record({ addressed: false, origin: 'person' }))
+    const [entry] = await log.read(1)
+    // The panel shows these beside the verdict, so a round trip that drops them
+    // would quietly turn "not addressed" into "unknown".
+    expect(entry?.addressed).toBe(false)
+    expect(entry?.origin).toBe('person')
+  })
+
   it('clips a long message so one report cannot own the file', async () => {
     const log = ledger()
     const long = 'x'.repeat(LEDGER_MAX_TEXT + 500)

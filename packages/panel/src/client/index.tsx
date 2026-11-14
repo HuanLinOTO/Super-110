@@ -9,6 +9,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { DispatchCard } from './DispatchCard.tsx'
 import { FlowView } from './FlowView.tsx'
 import { ReplyCard } from './ReplyCard.tsx'
 import { TriggerCard } from './TriggerCard.tsx'
@@ -94,12 +95,14 @@ export function apply(ctx: Context): void {
       slots.register({ name: 'conversation.chat.node', key: 'turn-trigger' }, TriggerCard),
     ),
   )
-  // Only this tool's card. A wire name nothing claims keeps the generic row, so
-  // every other tool in the session draws exactly as it did before.
+  // Only these tools' cards. A wire name nothing claims keeps the generic row,
+  // so every other tool in the session draws exactly as it did before.
   ctx.effect(() =>
-    slots.inject('tool.call.toolview', () =>
-      slots.register({ name: 'tool.call.toolview', key: 'super110_reply' }, ReplyCard),
-    ),
+    slots.inject('tool.call.toolview', () => {
+      const reply = slots.register({ name: 'tool.call.toolview', key: 'super110_reply' }, ReplyCard)
+      const dispatch = slots.register({ name: 'tool.call.toolview', key: 'super110_dispatch' }, DispatchCard)
+      return () => { reply(); dispatch() }
+    }),
   )
   // The third tab of a conversation. Chat and Trajectory both answer questions
   // about the model; neither can say whether a word ever reached the platform,

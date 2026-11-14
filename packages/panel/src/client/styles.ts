@@ -313,6 +313,7 @@ export const CARD_STYLES = [
   '.s110-card-shell { overflow: hidden; border: 1px solid color-mix(in srgb, currentColor 5%, transparent); border-radius: 20px; background: color-mix(in srgb, Canvas 96%, currentColor); }',
   '.s110-card[data-kind="reply"] .s110-card-shell { border-color: color-mix(in srgb, #2563eb 22%, transparent); }',
   '.s110-card[data-kind="trigger"] .s110-card-shell { border-color: color-mix(in srgb, #b45309 18%, transparent); }',
+  '.s110-card[data-kind="dispatch"] .s110-card-shell { border-color: color-mix(in srgb, #7c3aed 20%, transparent); }',
   '.s110-card-head { display: flex; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; padding: 12px 16px; border: 0; background: transparent; font: inherit; font-size: 14px; line-height: 1.4; color: color-mix(in srgb, currentColor 55%, transparent); text-align: left; cursor: pointer; }',
   '.s110-card-head[data-static] { cursor: default; }',
   '.s110-card-icon { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }',
@@ -345,6 +346,11 @@ export const CARD_STYLES = [
   '.s110-card-contextline[data-self] .s110-card-contextat { opacity: .55; }',
   '.s110-card-contextline[data-openable] { cursor: pointer; }',
   '.s110-card-contextline[data-openable]:hover { opacity: .86; }',
+  // The background a dispatch was given, set below the goal it belongs to: the
+  // same grey step as a quoted message, because both are text someone else wrote.
+  // Shown whole rather than clamped: it is the instruction the worker actually
+  // got, and every clamp here cut the last line through the middle of the glyphs.
+  '.s110-card-aside { display: block; margin-top: 8px; padding: 8px 11px; border-left: 3px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 0 10px 10px 0; background: color-mix(in srgb, currentColor 4%, transparent); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .72; }',
   '.s110-card-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
   '.s110-card-fact { max-width: 320px; overflow: hidden; padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; text-overflow: ellipsis; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
   '.s110-card-fact[data-tone="good"] { color: #15803d; }',

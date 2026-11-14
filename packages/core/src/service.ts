@@ -800,6 +800,16 @@ export class Orchestrator {
           senderId: trigger.sender.id,
           senderName: trigger.sender.name,
           attachments: attachments.length,
+          // The words themselves, and the lead-up behind them. The transcript
+          // renders this card, and the alternative — showing the model's own
+          // wire format, tags and all — is a person reading XML in a chat window.
+          text: trigger.text,
+          ...(typeof quoted === 'object'
+            ? { quoted: { who: quoted.sender.name, text: quoted.text } }
+            : {}),
+          ...(context.length === 0
+            ? {}
+            : { context: context.map((entry) => ({ at: entry.at, who: entry.sender.name, text: entry.text })) }),
         },
       }),
     )

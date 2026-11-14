@@ -403,6 +403,24 @@ export function createPanel(options: PanelOptions): Panel {
         return
       }
 
+      // The message ledger: what came in and what went back out, newest first.
+      // Read-only, because the ledger is a record of what happened — there is no
+      // route that can put a word in it.
+      if (rest === '/api/messages') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        if (service.readMessages === undefined) {
+          fail(503, 'this build keeps no message ledger')
+          return
+        }
+        const asked = Number(url.searchParams.get('limit') ?? '')
+        const limit = Number.isFinite(asked) && asked > 0 ? Math.min(500, Math.floor(asked)) : 80
+        send(200, { messages: await service.readMessages(limit) })
+        return
+      }
+
       // Read-only health: the source measures itself, the page only draws it.
       if (rest === '/api/sources') {
         if (method !== 'GET') {

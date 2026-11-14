@@ -9,6 +9,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { MessagesView } from './MessagesView.tsx'
 import { MODEL_SECTION_ID } from './names.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
@@ -18,6 +19,9 @@ import { SourceHealthCard } from './SourceHealth.tsx'
 
 /** One id, used for both the rail entry and the page it opens. */
 export const PANEL_ID = 'super110'
+
+/** The conversation tab id; unique across every plugin that adds one. */
+export const FEED_VIEW_ID = 'super110-messages'
 
 /** `slots` is all this half needs from the shell. */
 export const inject = ['slots']
@@ -73,6 +77,18 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     slots.inject('sidebar.panellist', () =>
       slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 30, label }, PanelIcon),
+    ),
+  )
+  // The third tab of a conversation. Chat and Trajectory both answer questions
+  // about the model; neither can say whether a word ever reached the platform,
+  // because neither of them sees a platform. The ledger is the only source that
+  // knows, so this is the only view that can draw it.
+  ctx.effect(() =>
+    slots.inject('conversation.view', () =>
+      slots.register(
+        { name: 'conversation.view', id: FEED_VIEW_ID, order: 20, label: () => '消息' },
+        MessagesView,
+      ),
     ),
   )
 }

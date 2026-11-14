@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import type {
   DreamingView,
   GroupPolicyView,
+  MessageRecordView,
   PanelRequest,
   PanelResponse,
   PanelService,
@@ -55,6 +56,10 @@ export class FakeService implements PanelService {
   dreaming: DreamingView | undefined = undefined
   /** Where the state tree lives; left undefined, the debug view says so. */
   stateDir: string | undefined = undefined
+  /** The ledger the message feed reads; empty means nothing has happened. */
+  messages: MessageRecordView[] = []
+  /** The limits the routes asked for, in order. */
+  readonly messageLimits: number[] = []
   /** The resident conversation, as the core publishes it. */
   session: { sessionId: string } | undefined = undefined
   policy: GroupPolicyView = {
@@ -99,6 +104,11 @@ export class FakeService implements PanelService {
 
   stageOf(id: string): string | undefined {
     return this.stages.get(id)
+  }
+
+  readMessages(limit = 80): Promise<readonly MessageRecordView[]> {
+    this.messageLimits.push(limit)
+    return Promise.resolve(this.messages.slice(0, limit))
   }
 
   resetSession(): Promise<{ sessionId: string; tickets: number }> {

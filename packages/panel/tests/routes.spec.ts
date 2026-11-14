@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createPanel, normalizeBase, restOf, type Panel, type PanelOptions } from '../src/routes.ts'
+import type { MessageRecordView } from '../src/contract.ts'
 import { FakeService, call, ticket } from './fake-panel.ts'
 
 const BASE = '/super110'
@@ -37,6 +38,64 @@ describe('route table', () => {
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
     expect(json).toEqual({ error: 'method not allowed' })
+  })
+})
+
+describe('GET /api/messages', () => {
+  const line = (overrides: Partial<MessageRecordView> = {}): MessageRecordView => ({
+    at: 1_700_000_000_000,
+    direction: 'in',
+    thread: { source: 'onebot', instance: 'default', channel: 'group', channelId: '1001', channelName: '技术群' },
+    sender: { id: '3509949348', name: 'huanlin' },
+    text: '在吗',
+    attachments: 0,
+    verdict: 'woken',
+    ...overrides,
+  })
+
+  it('serves the ledger the feed draws', async () => {
+    const service = new FakeService()
+    service.messages = [line({ direction: 'out', verdict: 'sent', text: '在' }), line()]
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' })
+    expect(response.status).toBe(200)
+    expect(json).toEqual({ messages: service.messages })
+    // No query means the page's own default, not "everything since boot".
+    expect(service.messageLimits).toEqual([80])
+  })
+
+  it('honours a limit and clamps the one a caller invents', async () => {
+    const service = new FakeService()
+    const panel = panelOf(service)
+    const ask = async (query: string): Promise<number> => {
+      await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' + query })
+      return service.messageLimits.at(-1) ?? 0
+    }
+    expect(await ask('?limit=5')).toBe(5)
+    expect(await ask('?limit=100000')).toBe(500)
+    expect(await ask('?limit=abc')).toBe(80)
+    expect(await ask('?limit=0')).toBe(80)
+  })
+
+  it('says so instead of answering an empty feed when this build keeps no ledger', async () => {
+    const service = new FakeService()
+    // A test double that only implements what the board needs. Own property, so
+    // it shadows the class method instead of leaving it on the prototype.
+    Object.defineProperty(service, 'readMessages', { value: undefined, configurable: true })
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' })
+    expect(response.status).toBe(503)
+    expect(json).toEqual({ error: 'this build keeps no message ledger' })
+  })
+
+  it('refuses a write, because a record of what happened cannot be edited', async () => {
+    const panel = panelOf(new FakeService())
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/messages',
+      method: 'POST',
+    })
+    expect(response.status).toBe(405)
+    expect(response.headers['Allow']).toBe('GET')
   })
 })
 

@@ -294,6 +294,43 @@ export async function saveSettings(
   return { ok: false, conflict: response.status === 409, message }
 }
 
+/** One line of the message ledger, as the feed draws it. */
+export interface MessageRecordView {
+  /** Epoch milliseconds. */
+  readonly at: number
+  readonly direction: 'in' | 'out'
+  readonly thread: {
+    readonly source: string
+    readonly instance: string
+    readonly channel: string
+    readonly channelId: string
+    readonly channelName?: string
+  }
+  /** Who sent an inbound message; absent on the way out. */
+  readonly sender?: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly attachments: number
+  /** Inbound: the gate's decision. Outbound: `sent` or `failed`. */
+  readonly verdict: string
+  readonly messageId?: string
+  /** Why a delivery failed. */
+  readonly note?: string
+}
+
+/**
+ * Read the message ledger, newest first.
+ *
+ * @param limit - how many records to ask for.
+ * @returns what came in and what went out.
+ */
+export async function fetchMessages(limit = 80): Promise<readonly MessageRecordView[]> {
+  const body = await readJson<{ messages?: MessageRecordView[] }>(
+    await fetch(BASE + '/api/messages?limit=' + String(limit)),
+    '读取消息流水',
+  )
+  return body.messages ?? []
+}
+
 /**
  * Send one ticket action.
  *

@@ -27,6 +27,21 @@ export interface ThreadView {
   readonly channelName?: string
 }
 
+/**
+ * A conversation's full address, as the message ledger stores it.
+ *
+ * Wider than {@link ThreadView}: a ticket is addressed by its key alone, but a
+ * ledger row has to say which platform and which connection it went through,
+ * because that is what a person reading the feed is trying to find out.
+ */
+export interface ThreadRefView {
+  readonly source: string
+  readonly instance: string
+  readonly channel: string
+  readonly channelId: string
+  readonly channelName?: string
+}
+
 /** The last thing a worker said about a ticket. */
 export interface ReportView {
   readonly kind: string
@@ -138,6 +153,23 @@ export interface DreamingView {
   run(force?: boolean): Promise<DreamRunView>
 }
 
+/** One line of the message ledger: a message in, or a message out. */
+export interface MessageRecordView {
+  /** Epoch milliseconds. */
+  readonly at: number
+  readonly direction: 'in' | 'out'
+  readonly thread: ThreadRefView
+  /** Who sent an inbound message; absent on the way out. */
+  readonly sender?: { readonly id: string; readonly name: string }
+  readonly text: string
+  readonly attachments: number
+  /** Inbound: the gate's decision (`woken`, `dropped-noise`). Outbound: `sent` or `failed`. */
+  readonly verdict: string
+  readonly messageId?: string
+  /** Why a delivery failed. */
+  readonly note?: string
+}
+
 /** The service this plugin renders. */
 export interface PanelService {
   listTickets(filter?: { status?: TicketStatus }): TicketView[]
@@ -166,6 +198,13 @@ export interface PanelService {
    * only implement what a route under test needs.
    */
   resetSession?(): Promise<{ sessionId: string; tickets: number }>
+  /**
+   * Read the message ledger, newest first.
+   *
+   * Optional for the same reason {@link resetSession} is: a test double only
+   * implements the routes it exercises.
+   */
+  readMessages?(limit?: number): Promise<readonly MessageRecordView[]>
   /** Where this deployment keeps its state; the debug view shows the path. */
   readonly stateDir?: string
   /** The conversation currently resident, which resetting replaces. */

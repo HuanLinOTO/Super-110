@@ -232,3 +232,45 @@ export const STYLES = [
   '@media (max-width: 820px) { .s110-field { grid-template-columns: minmax(0, 1fr); } }',
   '@media (max-width: 680px) { .s110-split { grid-template-columns: minmax(0, 1fr); } }',
 ].join('\n')
+
+/**
+ * The message feed's own stylesheet, injected by the feed and by nothing else.
+ *
+ * A chat transpose is the whole design: what came in sits left and reads as
+ * somebody else's, what went out sits right and reads as hers. That is the one
+ * convention every messaging client already taught the reader, and it makes
+ * "did anything answer this" answerable without a single label. A timeline with
+ * a centre rail would have said the same thing with more pixels and a legend.
+ *
+ * Colour still comes from `Canvas` and `currentColor` so both themes work; the
+ * one named colour marks the outbound side, which is the side a person is here
+ * to check.
+ */
+export const MESSAGES_STYLES = [
+  '.s110-feed { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-height: 0; overflow-y: auto; padding: 6px 20px 48px; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; color: inherit; }',
+  '.s110-feed::-webkit-scrollbar { width: 10px; }',
+  '.s110-feed::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 8px; background-clip: content-box; background-color: color-mix(in srgb, currentColor 22%, transparent); }',
+  '.s110-feed::-webkit-scrollbar-track { background: transparent; }',
+  // Sticky because a feed is read while scrolling: the day a message belongs to
+  // must not be a fact you scrolled past.
+  '.s110-feed-day { position: sticky; top: 0; z-index: 1; align-self: center; flex: none; margin: 14px 0 6px; padding: 3px 12px; border-radius: 999px; font-size: 11px; opacity: .5; background: color-mix(in srgb, Canvas 90%, currentColor); }',
+  '.s110-feed-row { display: flex; flex: none; flex-direction: column; gap: 4px; max-width: min(640px, 88%); padding: 5px 0; }',
+  '.s110-feed-row[data-dir="in"] { align-self: flex-start; align-items: flex-start; }',
+  '.s110-feed-row[data-dir="out"] { align-self: flex-end; align-items: flex-end; }',
+  '.s110-feed-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11px; line-height: 1.3; opacity: .5; font-variant-numeric: tabular-nums; }',
+  '.s110-feed-who { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-feed-bubble { padding: 8px 12px; border-radius: 13px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }',
+  '.s110-feed-row[data-dir="in"] .s110-feed-bubble { border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-bottom-left-radius: 4px; background: Canvas; }',
+  '.s110-feed-row[data-dir="out"] .s110-feed-bubble { border: 1px solid color-mix(in srgb, #2563eb 26%, transparent); border-bottom-right-radius: 4px; background: color-mix(in srgb, #2563eb 9%, Canvas); }',
+  // A message the gate never woke anything for keeps its place in the timeline
+  // and gives up its weight instead of disappearing: the question "why did
+  // nothing answer this" is answered by the row being here, faded and dashed.
+  '.s110-feed-row[data-muted] .s110-feed-bubble { border-style: dashed; background: color-mix(in srgb, currentColor 4%, transparent); opacity: .5; }',
+  '.s110-feed-row[data-failed] .s110-feed-bubble { border-color: color-mix(in srgb, #b91c1c 45%, transparent); background: color-mix(in srgb, #b91c1c 8%, Canvas); }',
+  '.s110-feed-tag { flex: none; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 1.6; letter-spacing: .02em; white-space: nowrap; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }',
+  '.s110-feed-tag[data-kind="warn"] { color: #b45309; border-color: color-mix(in srgb, #b45309 34%, transparent); }',
+  '.s110-feed-tag[data-kind="bad"] { color: #b91c1c; border-color: color-mix(in srgb, #b91c1c 34%, transparent); }',
+  '.s110-feed-row[data-dir="in"] .s110-feed-bubble:empty, .s110-feed-row[data-dir="out"] .s110-feed-bubble:empty { display: none; }',
+  '.s110-feed-empty { margin: auto; font-size: 12px; opacity: .45; }',
+  '.s110-feed-error { flex: none; align-self: center; margin: 8px 0; font-size: 12px; color: #b91c1c; }',
+].join('\n')

@@ -67,13 +67,18 @@ const CHANNEL: Readonly<Record<string, string>> = {
  * @param wire - the message text as recorded.
  * @returns the words alone, and the lead-up lines behind them.
  */
-function parseEnvelope(wire: string): { body: string; context: Line[] } {
-  const tagged = /<msg\b[^>]*>([\s\S]*?)<\/msg>/.exec(wire)
-  const body = tagged === null ? wire : (tagged[1] ?? "")
+function parseEnvelope(wire: string): Envelope {
+  const tagged = /<msg\b([^>]*)>([\s\S]*?)<\/msg>/.exec(wire)
+  const body = tagged === null ? wire : (tagged[2] ?? "")
+  const attrs: Record<string, string> = {}
+  for (const [, key, value] of (tagged?.[1] ?? "").matchAll(/([\w-]+)="([^"]*)"/g)) {
+    if (key !== undefined && value !== undefined) attrs[key] = value
+  }
   const block = /<context>([\s\S]*?)<\/context>/.exec(wire)
   const context: Line[] = []
   if (block !== null) {
-    for (const row of (block[1] ?? "").split("\n")) {
+    // The lead-up rows are joined with " | " for the model, not with newlines.
+    for (const row of (block[1] ?? "").split(/\s*\|\s*|\n/)) {
       if (row.trim() === "") continue
       const line = /^(.*?)\((\d+)\):\s*([\s\S]*)$/.exec(row)
       context.push(line === null
@@ -81,7 +86,14 @@ function parseEnvelope(wire: string): { body: string; context: Line[] } {
         : { ...(line[1] === undefined ? {} : { who: line[1] }), text: (line[3] ?? "").trim() })
     }
   }
-  return { body: body.trim(), context }
+  return { body: body.trim(), context, attrs }
+}
+
+/** The three things an old message's envelope still knows. */
+interface Envelope {
+  readonly body: string
+  readonly context: Line[]
+  readonly attrs: Readonly<Record<string, string>>
 }
 
 /** One lead-up line, whichever shape it arrived in. */
@@ -160,8 +172,21 @@ function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } 
   // Structured address first; the summary line is what an older message carries,
   // and a card that showed nothing at all for those would be a regression from
   // the notice it replaced.
+  // New messages carry the address as fields; older ones only left it in the
+  // envelope's attributes, so the same three facts are read out of there.
+  const sender = source.senderName ?? /^(.*)\(\d+\)$/.exec(wire.attrs.sender ?? '')?.[1]
+  const fromWire: Source = { platform: wire.attrs.source ?? '' }
+  const place: Source = source.platform === undefined && wire.attrs.source !== undefined
+    ? {
+        ...fromWire,
+        ...(wire.attrs.instance === undefined ? {} : { instance: wire.attrs.instance }),
+        ...(wire.attrs.channel === undefined ? {} : { channel: wire.attrs.channel }),
+        ...(wire.attrs.channel_id === undefined ? {} : { channelId: wire.attrs.channel_id }),
+        ...(wire.attrs.channel_name === undefined ? {} : { channelName: wire.attrs.channel_name }),
+      }
+    : source
   const structured = mine && source.notice !== true
-    ? [source.senderName, placeOf(source)].filter((part) => part !== undefined && part !== '').join(' · ')
+    ? [sender, placeOf(place)].filter((part) => part !== undefined && part !== '').join(' · ')
     : ''
   const where = structured !== '' ? structured : (source.summary ?? '')
 

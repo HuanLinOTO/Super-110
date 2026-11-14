@@ -67,7 +67,7 @@ describe('GET /api/flow', () => {
     expect(flow.map((entry) => entry.kind)).toEqual(['out', 'dispatch', 'in'])
     expect(flow.map((entry) => entry.at)).toEqual([1_700_000_300_000, 1_700_000_100_000, 1_700_000_000_000])
     // No query means the page's own default, not "everything since boot".
-    expect(service.messageLimits).toEqual([80])
+    expect(service.messageLimits).toEqual([200])
   })
 
   it('honours a limit and clamps the one a caller invents', async () => {
@@ -79,15 +79,15 @@ describe('GET /api/flow', () => {
     }
     expect(await ask('?limit=5')).toBe(5)
     expect(await ask('?limit=100000')).toBe(500)
-    expect(await ask('?limit=abc')).toBe(80)
-    expect(await ask('?limit=0')).toBe(80)
+    expect(await ask('?limit=abc')).toBe(200)
+    expect(await ask('?limit=0')).toBe(200)
   })
 
   it('says so instead of answering an empty timeline when this build keeps no ledger', async () => {
     const service = new FakeService()
     // A test double that only implements what the board needs. Own property, so
     // it shadows the class method instead of leaving it on the prototype.
-    Object.defineProperty(service, 'readMessages', { value: undefined, configurable: true })
+    Object.defineProperty(service, 'readFlow', { value: undefined, configurable: true })
     const panel = panelOf(service)
     const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/flow' })
     expect(response.status).toBe(503)

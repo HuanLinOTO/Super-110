@@ -21,7 +21,7 @@
 
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ThreadRef } from '../domain/model.ts'
+import { threadKey, type ThreadRef } from '../domain/model.ts'
 
 /** Which way the message went. */
 export type LedgerDirection = 'in' | 'out'
@@ -80,6 +80,28 @@ export const LEDGER_MAX_TEXT = 400
 
 /** How many days of ledger the panel reads. */
 export const LEDGER_KEEP_DAYS = 7
+
+/** How many earlier messages travel with one event. */
+export const LEDGER_CONTEXT = 8
+
+/**
+ * Whether a record is something that happened, or something that merely got said.
+ *
+ * The distinction is the whole reason {@link MessageLedger.readFlow} exists: a
+ * busy group writes a hundred lines an hour, and a reader asking "what did the
+ * bot do about that" wants the three lines where it did something, not the
+ * hundred where it did not.
+ *
+ * A verdict this build does not recognise counts as an event. Hiding one is the
+ * only mistake a reader cannot see and correct.
+ *
+ * @param record - one ledger row.
+ * @returns true when the row is worth a line of its own.
+ */
+export function isEventRecord(record: MessageRecord): boolean {
+  if (record.direction === 'out') return true
+  return !record.verdict.startsWith('dropped-')
+}
 
 /**
  * The local calendar day a moment belongs to.
@@ -191,5 +213,74 @@ export class MessageLedger {
     }
     collected.sort((left, right) => right.at - left.at)
     return collected.slice(0, wanted)
+  }
+
+  /**
+   * Read the newest events, each with the traffic that led up to it.
+   *
+   * {@link read} answers "the last N lines", which on a busy conversation is
+   * always the same answer: those lines are all chatter, and the three events
+   * worth reading scrolled out of the window hours ago. This scans backwards
+   * from the newest line and stops once it has enough events, so the cost tracks
+   * how much was *said* rather than how much *happened* — and the panel gets a
+   * window measured in events, which is the only unit a reader thinks in.
+   *
+   * @param limit - how many events to return.
+   * @returns the events plus their lead-up lines, in no particular order; the
+   *   caller sorts and folds them.
+   */
+  async readFlow(limit: number): Promise<readonly MessageRecord[]> {
+    await this.queue
+    const wanted = Math.max(1, limit)
+    const now = this.now()
+    const out: MessageRecord[] = []
+    /** Per conversation, the event still collecting the lines that led up to it. */
+    const open = new Map<string, { event: MessageRecord; lines: MessageRecord[] }>()
+    let found = 0
+    const commit = (slot: { event: MessageRecord; lines: MessageRecord[] }): void => {
+      found += 1
+      out.push(slot.event, ...slot.lines)
+    }
+    for (let back = 0; back < this.keepDays && found < wanted; back += 1) {
+      const day = new Date(now)
+      day.setDate(day.getDate() - back)
+      let body: string
+      try {
+        body = await readFile(join(this.dir, ledgerDay(day.getTime()) + '.jsonl'), 'utf8')
+      } catch {
+        continue
+      }
+      const lines = body.split('\n')
+      for (let index = lines.length - 1; index >= 0 && found < wanted; index -= 1) {
+        const line = lines[index]
+        if (line === undefined || line === '') continue
+        let record: MessageRecord
+        try {
+          record = JSON.parse(line) as MessageRecord
+        } catch {
+          // A half-written last line is what a killed process leaves behind.
+          continue
+        }
+        const key = threadKey(record.thread)
+        if (isEventRecord(record)) {
+          // Whatever was open for this conversation has now seen every line it
+          // was going to see: this event ends its lead-up.
+          const previous = open.get(key)
+          if (previous !== undefined) commit(previous)
+          open.set(key, { event: record, lines: [] })
+          continue
+        }
+        const slot = open.get(key)
+        if (slot === undefined || slot.lines.length >= LEDGER_CONTEXT) continue
+        // Scanning backwards, the newest line arrives first; keeping the array
+        // in time order means putting each one at the front.
+        slot.lines.unshift(record)
+      }
+    }
+    for (const slot of open.values()) {
+      if (found >= wanted) break
+      commit(slot)
+    }
+    return out
   }
 }

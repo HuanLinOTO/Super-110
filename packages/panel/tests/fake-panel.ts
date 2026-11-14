@@ -106,7 +106,7 @@ export class FakeService implements PanelService {
     return this.stages.get(id)
   }
 
-  readMessages(limit = 80): Promise<readonly MessageRecordView[]> {
+  readFlow(limit = 200): Promise<readonly MessageRecordView[]> {
     this.messageLimits.push(limit)
     return Promise.resolve(this.messages.slice(0, limit))
   }

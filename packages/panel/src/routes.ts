@@ -412,13 +412,13 @@ export function createPanel(options: PanelOptions): Panel {
           methodNotAllowed('GET')
           return
         }
-        if (service.readMessages === undefined) {
+        if (service.readFlow === undefined) {
           fail(503, 'this build keeps no message ledger')
           return
         }
         const asked = Number(url.searchParams.get('limit') ?? '')
-        const limit = Number.isFinite(asked) && asked > 0 ? Math.min(500, Math.floor(asked)) : 80
-        const messages = await service.readMessages(limit)
+        const limit = Number.isFinite(asked) && asked > 0 ? Math.min(500, Math.floor(asked)) : 200
+        const messages = await service.readFlow(limit)
         send(200, { flow: mergeFlow({ messages, tickets: service.listTickets(), limit }) })
         return
       }

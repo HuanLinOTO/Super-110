@@ -77,6 +77,24 @@ function placeOf(source: Source): string {
  * @returns the card.
  */
 export function TriggerCard(props: { readonly node?: { readonly data?: TriggerData } }): ReactElement {
+  // Same rule as the reply card: an unfamiliar producer's node must not take the
+  // row out of the transcript, whatever shape its data arrives in.
+  try {
+    return renderTrigger(props)
+  } catch {
+    return (
+      <article className="s110-card" data-kind="notice">
+        <style>{CARD_STYLES}</style>
+        <section className="s110-card-shell">
+          <div className="s110-card-body"><div className="s110-card-empty">这条唤醒读不出来。</div></div>
+        </section>
+      </article>
+    )
+  }
+}
+
+/** The card proper, kept separate so the guard above can wrap all of it. */
+function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } }): ReactElement {
   const [open, setOpen] = useState(false)
   const [opened, setOpened] = useState<Opened | null>(null)
   const data = props.node?.data

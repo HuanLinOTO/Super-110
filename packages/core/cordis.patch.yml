@@ -8,15 +8,26 @@
 # stateDir stays empty so the plugin resolves <DSH_HOME>/super110 itself rather
 # than baking a machine-specific path into a shared repository.
 #
-# ### Why every preset is a PTC preset
+# ### Why no preset mounts an executor
 #
-# Both worlds mount `@deepseek-ai/dsh-tool-executor-ptc`: their tools are called
-# from programs (`run_code`), not one call per round trip. That is a good fit for
-# this pair of agents — a worker's job is a loop of reads and searches, and Super
-# mostly inspects tickets — and it makes the two assemblies diverge in exactly
-# one place: which tools exist at all.
+# These two presets used to mount `@deepseek-ai/dsh-tool-executor-ptc` so their
+# tools were called from programs (`run_code`) instead of one call per round
+# trip. That stopped being possible: dsh allows exactly one tool executor per
+# scope, the global layer already registers `tool-executor-native`, and a
+# second one in a preset does not degrade — the whole preset assembly fails and
+# every agent in it dies with
 #
-# PTC needs `ctx.ptcRuntime`, which the stock base bundle provides. A deployment
+#   The selected tool executor is unavailable. Load an executor in this
+#   composition before running the agent.
+#
+# So the presets carry tools and nothing else, and the global native executor
+# runs them. The cost is real: a worker's loop of reads and searches now costs
+# one round trip per call instead of one program. The benefit is that the
+# assembly actually loads — a framework whose presets silently never mount is
+# not a framework with a cheaper calling convention, it is an empty one.
+#
+# Getting PTC back means switching the GLOBAL row to ptc and leaving every
+# preset bare; it is one row, not six.
 # that mounts these presets without it fails at startup rather than halfway.
 
 - insert:
@@ -62,10 +73,6 @@
           # rule repeated in every ticket reads as a request for this ticket.
           - id: worker-prompt
             name: '@super110/worker-prompt'
-          - id: tool-executor-ptc
-            name: '@deepseek-ai/dsh-tool-executor-ptc'
-            config:
-              maxParallelSubCalls: 10
 
     # Router (Super): the same executor, the opposite toolset. Everything that
     # could do the work is absent by construction — `tool-fs` is mounted
@@ -99,10 +106,7 @@
           # in the worker preset above. The router still reaches it through
           # SUPERVISOR_ALLOW: turning an answer into one picture is how this
           # side *speaks*, not work it delegates.
-          - id: tool-executor-ptc
-            name: '@deepseek-ai/dsh-tool-executor-ptc'
-            config:
-              maxParallelSubCalls: 10
+
 
     - id: super110-core
       name: '@super110/core'

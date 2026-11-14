@@ -275,6 +275,15 @@ export const FLOW_STYLES = [
   // click away in a dialog, which is the same trade the Conversation tab makes.
   '.s110-flow-text { display: -webkit-box; margin: 0; overflow: hidden; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }',
   '.s110-flow-body[data-openable]:hover .s110-flow-text { opacity: .8; }',
+  // The lead-up, inside the card it led up to. One line per message, sender and
+  // clock at the edges so a column of them scans as a chat log — that is what it
+  // is, and it must stay distinguishable from the trigger itself, which is the
+  // only line in the card at full weight.
+  '.s110-flow-context { display: grid; gap: 5px; margin-top: 10px; padding: 9px 11px; border-radius: 12px; background: color-mix(in srgb, currentColor 4%, transparent); }',
+  '.s110-flow-contextline { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 1.5; }',
+  '.s110-flow-contextwho { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .55; }',
+  '.s110-flow-contexttext { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }',
+  '.s110-flow-contextat { flex: none; font-size: 11px; opacity: .4; font-variant-numeric: tabular-nums; }',
   '.s110-flow-facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }',
   '.s110-flow-fact { padding: 1px 8px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; background: color-mix(in srgb, currentColor 6%, transparent); color: color-mix(in srgb, currentColor 62%, transparent); }',
   '.s110-flow-fact[data-tone="good"] { color: #15803d; }',

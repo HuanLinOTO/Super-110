@@ -160,6 +160,17 @@ function Card({ entry, onOpen }: { readonly entry: FlowEntryView; readonly onOpe
           onClick={openable ? () => { onOpen({ title: title + ' · ' + clockOf(entry.at), text: body }) } : undefined}
         >
           <p className="s110-flow-text">{body}</p>
+          {entry.kind === 'in' && entry.context !== undefined && entry.context.length > 0 && (
+            <div className="s110-flow-context">
+              {entry.context.map((line, index) => (
+                <div className="s110-flow-contextline" key={String(index)}>
+                  <span className="s110-flow-contextwho">{line.who}</span>
+                  <span className="s110-flow-contexttext" title={line.text}>{line.text}</span>
+                  <time className="s110-flow-contextat">{clockOf(line.at)}</time>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="s110-flow-facts">
             {entry.kind === 'dispatch' ? (
               <>

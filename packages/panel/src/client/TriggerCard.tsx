@@ -218,24 +218,43 @@ function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } 
                 <span className="s110-card-quotedtext">{quoted.text}</span>
               </div>
             )}
-            <div
-              className="s110-card-text"
-              data-openable={worthOpening(primary) ? '' : undefined}
-              onClick={worthOpening(primary) ? () => { setOpened({ title: title + ' · ' + clockOf(at), text: primary }) } : undefined}
-            >
-              {primary === '' ? <span className="s110-card-empty">没有正文。</span> : primary}
-            </div>
-            {contextLines.length > 0 && (
-              <div className="s110-card-context">
-                {contextLines.map((line, index) => (
-                  <div className="s110-card-contextline" key={String(index)}>
-                    <span className="s110-card-contextwho">{line.who ?? '—'}</span>
-                    <span className="s110-card-contexttext" title={line.text}>{line.text}</span>
-                    <time className="s110-card-contextat">{clockOf(line.at ?? at)}</time>
+            {contextLines.length > 0
+              ? (
+                  // The lead-up and the message being answered are one column:
+                  // splitting them put a block of history under a body with
+                  // nothing tying the two ends together.
+                  <div className="s110-card-context">
+                    {contextLines.map((line, index) => (
+                      <div className="s110-card-contextline" key={String(index)}>
+                        <span className="s110-card-contextwho">{line.who ?? '—'}</span>
+                        <span className="s110-card-contexttext" title={line.text}>{line.text}</span>
+                        <time className="s110-card-contextat">{clockOf(line.at ?? at)}</time>
+                      </div>
+                    ))}
+                    {primary !== '' && (
+                      <div
+                        className="s110-card-contextline"
+                        data-self=""
+                        data-openable={worthOpening(primary) ? '' : undefined}
+                        title={primary}
+                        onClick={worthOpening(primary) ? () => { setOpened({ title: title + ' · ' + clockOf(at), text: primary }) } : undefined}
+                      >
+                        <span className="s110-card-contextwho">{sender ?? '—'}</span>
+                        <span className="s110-card-contexttext" title={primary}>{primary}</span>
+                        <time className="s110-card-contextat">{clockOf(at)}</time>
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+                )
+              : (
+                  <div
+                    className="s110-card-text"
+                    data-openable={worthOpening(primary) ? '' : undefined}
+                    onClick={worthOpening(primary) ? () => { setOpened({ title: title + ' · ' + clockOf(at), text: primary }) } : undefined}
+                  >
+                    {primary === '' ? <span className="s110-card-empty">没有正文。</span> : primary}
+                  </div>
+                )}
             <div className="s110-card-facts">
               {mine && source.platform !== undefined && <Fact>{source.platform + '/' + (source.instance ?? 'default')}</Fact>}
               {mine && source.channel !== undefined && (

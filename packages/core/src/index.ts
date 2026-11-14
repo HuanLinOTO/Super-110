@@ -20,6 +20,7 @@ export * from './agent/message-source.ts'
 export * from './agent/default-route.ts'
 export * from './agent/super-session.ts'
 export * from './ingest/gate.ts'
+export * from './journal/ledger.ts'
 export * from './outbound/reply.ts'
 export * from './outbound/router.ts'
 export * from './tools/history.ts'
@@ -51,6 +52,8 @@ export interface Config {
    * so a shared repository never bakes in a machine-specific path.
    */
   stateDir: string
+  /** Days of message ledger the panel can read back. */
+  ledgerDays: number
   /** Worker slots. One extra reserved slot for a person is added on top. */
   maxWorkers: number
   /** Watchdog: a ticket whose heartbeat is older than this is stalled. */
@@ -166,6 +169,12 @@ export const Config: Schema<Config> = Schema.object({
     .description('状态目录')
     .comment('留空用 DSH_HOME/super110')
     .default(''),
+  ledgerDays: Schema.natural()
+    .min(1)
+    .max(90)
+    .description('流水保留')
+    .comment('面板能往前翻几天的消息流水')
+    .default(7),
   maxWorkers: Schema.natural()
     .min(1)
     .max(16)
@@ -292,7 +301,7 @@ export const Config: Schema<Config> = Schema.object({
  * thing at the cost of moving every `config.x` in this package.
  */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
-  { row: name, title: '存储', fields: ['stateDir'] },
+  { row: name, title: '存储', fields: ['stateDir', 'ledgerDays'] },
   { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens', 'workerWorkspace'] },
   {
     row: name,

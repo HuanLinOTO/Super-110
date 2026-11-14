@@ -31,6 +31,8 @@ import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
 import { landImages } from './inbound/land.ts'
+import { MessageLedger } from './journal/ledger.ts'
+import type { MessageRecord } from './journal/ledger.ts'
 import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
@@ -192,6 +194,8 @@ export class Orchestrator {
   private readonly stalls = new Map<string, string>()
   /** Packages watching every inbound event, including the ones nothing woke for. */
   private readonly observers = new Set<(trigger: Trigger, outcome: IngestOutcome) => void>()
+  /** Every message in and out, written by the two paths that see them all. */
+  private readonly ledger: MessageLedger
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
   /**
@@ -320,6 +324,38 @@ export class Orchestrator {
           resolveThread: (hint) => this.findThread(hint),
         }))
       },
+    })
+
+    // Both chokepoints write themselves down: admission for what came in, the
+    // source router for what left. Nothing reads the ledger to make a decision,
+    // which is what lets a lost line cost a row in the panel and nothing else.
+    this.ledger = new MessageLedger({
+      dir: join(options.stateDir, 'journal'),
+      keepDays: config.ledgerDays,
+    })
+    this.observe((trigger, outcome) => {
+      this.ledger.append({
+        at: trigger.receivedAt,
+        direction: 'in',
+        thread: trigger.thread,
+        sender: { id: trigger.sender.id, name: trigger.sender.name },
+        text: trigger.text,
+        attachments: trigger.attachments.length,
+        verdict: outcome,
+        messageId: trigger.id,
+      })
+    })
+    this.router.observe((event) => {
+      this.ledger.append({
+        at: event.at,
+        direction: 'out',
+        thread: event.thread,
+        text: event.message.text ?? '',
+        attachments: event.message.attachments?.length ?? 0,
+        verdict: event.ok ? 'sent' : 'failed',
+        ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+        ...(event.error === undefined ? {} : { note: event.error }),
+      })
     })
   }
 
@@ -1328,6 +1364,20 @@ export class Orchestrator {
     return this.router.deliver(thread, message)
   }
 
+  /**
+   * Read the message ledger: what came in, what went out, newest first.
+   *
+   * The only read access there is. The ledger has no consumer inside this
+   * process — it exists so a person can ask "did she answer that" without
+   * reading a session transcript.
+   *
+   * @param limit - how many records to return.
+   * @returns at most `limit` records, most recent first.
+   */
+  readMessages(limit: number = 200): Promise<readonly MessageRecord[]> {
+    return this.ledger.read(limit)
+  }
+
   /** Release every source route, every running ticket, and the resident session. */
   async dispose(): Promise<void> {
     for (const [key, unbind] of this.unbinds) {
@@ -1589,6 +1639,11 @@ export class Super110 extends Service {
   /** Local paths attached to the message currently being answered. */
   currentAttachments(): string[] {
     return this.core.currentAttachments()
+  }
+
+  /** What came in and what went out, newest first. */
+  readMessages(limit?: number): Promise<readonly MessageRecord[]> {
+    return this.core.readMessages(limit)
   }
 
   registerSource(factory: SourceFactory): () => Promise<void> {

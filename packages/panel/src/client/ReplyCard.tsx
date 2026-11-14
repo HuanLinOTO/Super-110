@@ -14,7 +14,7 @@
 
 import { useState } from 'react'
 import type { ReactElement } from 'react'
-import { clockOf, ContentDialog, Fact, worthOpening, type Opened } from './card-parts.tsx'
+import { argsOf, clockOf, ContentDialog, Fact, resultOf, worthOpening, type Opened, type ToolCall } from './card-parts.tsx'
 import { CARD_STYLES } from './styles.ts'
 
 /** What the tool was asked to do. */
@@ -42,72 +42,12 @@ interface ReplyResult {
   }
 }
 
-/** One tool call as the shell hands it to its keyed seat. */
-interface ToolCall {
-  readonly phase?: string
-  /** Present while the call is starting; the settled node keeps it under `call`. */
-  readonly argsRaw?: string
-  /** The settled node's backfilled head; null when the window cut the call away. */
-  readonly call?: { readonly name?: string; readonly argsRaw?: string } | null
-  readonly args?: unknown
-  readonly time?: number
-  readonly content?: readonly { readonly type?: string; readonly text?: string }[]
-  readonly isError?: boolean
-}
-
 /** What a source's channel is called in a sentence. */
 const CHANNEL: Readonly<Record<string, string>> = {
   group: '群',
   private: '私聊',
   issue: '议题',
   chat: '会话',
-}
-
-/**
- * The arguments, from whichever stage has them.
- *
- * Every shape check here guards a real stage rather than a hypothetical one: a
- * call whose arguments are still streaming parses as nothing, and one recovered
- * from a truncated window arrives without them at all. Throwing instead would
- * take the card out of the transcript entirely, which is a worse answer than a
- * card that admits it does not know yet.
- *
- * @param block - the call data of the current phase.
- * @returns the arguments, or an empty object when this phase has none.
- */
-function argsOf(block: ToolCall): ReplyArgs {
-  // Two places, because the two phases keep them differently: a running call has
-  // the raw string on itself, and a settled one has backfilled the head into
-  // `call`. Reading only the first is why every finished card said "no body".
-  for (const raw of [block.argsRaw, block.call?.argsRaw]) {
-    if (typeof raw !== 'string' || raw === '') continue
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (typeof parsed === 'object' && parsed !== null) return parsed as ReplyArgs
-    } catch {
-      // Still streaming; try the next source.
-    }
-  }
-  if (typeof block.args === 'object' && block.args !== null) return block.args as ReplyArgs
-  return {}
-}
-
-/** The tool's answer, flattened out of its text blocks. */
-function resultOf(block: ToolCall): ReplyResult {
-  const content: unknown = block.content
-  if (!Array.isArray(content)) return {}
-  const text = content
-    .filter((entry: unknown): entry is { type?: unknown; text?: unknown } => typeof entry === 'object' && entry !== null)
-    .filter((entry) => entry.type === 'text' && typeof entry.text === 'string')
-    .map((entry) => String(entry.text))
-    .join('')
-  if (text === '') return {}
-  try {
-    const parsed: unknown = JSON.parse(text)
-    return typeof parsed === 'object' && parsed !== null ? parsed as ReplyResult : { message: text }
-  } catch {
-    return { message: text }
-  }
 }
 
 /** Where a receipt says the message actually landed. */
@@ -155,8 +95,8 @@ function render(props: ToolCall & { readonly block?: ToolCall }): ReactElement {
   // the slot composes its owner; reading both costs one line and makes the card
   // indifferent to that.
   const block: ToolCall = props.block ?? props
-  const args = argsOf(block)
-  const result = (props.phase ?? block.phase) === 'result' ? resultOf(block) : undefined
+  const args = argsOf<ReplyArgs>(block)
+  const result = (props.phase ?? block.phase) === 'result' ? resultOf<ReplyResult>(block) : undefined
   const at = typeof block.time === 'number' ? block.time : Date.now()
   const text = typeof args.text === 'string' ? args.text : ''
   const sent = result?.ok === true

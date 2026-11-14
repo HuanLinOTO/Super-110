@@ -45,7 +45,10 @@ interface ReplyResult {
 /** One tool call as the shell hands it to its keyed seat. */
 interface ToolCall {
   readonly phase?: string
+  /** Present while the call is starting; the settled node keeps it under `call`. */
   readonly argsRaw?: string
+  /** The settled node's backfilled head; null when the window cut the call away. */
+  readonly call?: { readonly name?: string; readonly argsRaw?: string } | null
   readonly args?: unknown
   readonly time?: number
   readonly content?: readonly { readonly type?: string; readonly text?: string }[]
@@ -73,12 +76,16 @@ const CHANNEL: Readonly<Record<string, string>> = {
  * @returns the arguments, or an empty object when this phase has none.
  */
 function argsOf(block: ToolCall): ReplyArgs {
-  if (typeof block.argsRaw === 'string' && block.argsRaw !== '') {
+  // Two places, because the two phases keep them differently: a running call has
+  // the raw string on itself, and a settled one has backfilled the head into
+  // `call`. Reading only the first is why every finished card said "no body".
+  for (const raw of [block.argsRaw, block.call?.argsRaw]) {
+    if (typeof raw !== 'string' || raw === '') continue
     try {
-      const parsed: unknown = JSON.parse(block.argsRaw)
+      const parsed: unknown = JSON.parse(raw)
       if (typeof parsed === 'object' && parsed !== null) return parsed as ReplyArgs
     } catch {
-      // Still streaming; fall through to whatever else this phase carries.
+      // Still streaming; try the next source.
     }
   }
   if (typeof block.args === 'object' && block.args !== null) return block.args as ReplyArgs

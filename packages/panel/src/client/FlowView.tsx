@@ -22,8 +22,15 @@ import { FLOW_STYLES } from './styles.ts'
 /** How often the flow re-reads, in milliseconds. */
 const REFRESH_MS = 4000
 
-/** How many rows one read asks for. */
-const PAGE = 80
+/**
+ * How many rows one read asks for.
+ *
+ * Larger than it looks like it needs to be: a busy QQ group writes a few hundred
+ * messages an hour, so eighty rows is ten minutes of one group and none of the
+ * rest. This is the window a reader scrolls to find "what did she do about
+ * that", which is measured in hours, not minutes.
+ */
+const PAGE = 200
 
 /** What a source's write-side channel is called in a sentence. */
 const CHANNEL: Readonly<Record<string, string>> = {

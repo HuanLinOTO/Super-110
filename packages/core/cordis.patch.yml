@@ -37,8 +37,12 @@
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
+          # tool-fs is not mounted here. It cannot be: the deployment opens the
+          # global row (see deploy/profile/cordis.patch.yml for why), and a preset
+          # that mounts it again reaches the same scope twice — the worker then
+          # refuses to start with "prompt section tool:read is already registered".
+          # A worker inherits the global row, so it keeps every file tool without
+          # restating it here.
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -76,14 +80,9 @@
         description: 收消息的上级：只回话与派活，没有干活工具（PTC）
         order: 89
         plugins:
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              read: true
-              readImage: true
-              write: false
-              edit: false
-              applyPatch: false
+          # Read-only for this side is enforced by SUPERVISOR_ALLOW, not by the
+          # mount: the row is global, and a second mount in this scope is the same
+          # duplicate the worker refused to start over.
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:

@@ -271,6 +271,8 @@
   config:
     read: true
     readImage: true
-    write: false
-    edit: false
+    # write 与 edit 开着，因为工人靠继承这一行拿到文件工具；上级拿不到，
+    # 那是 SUPERVISOR_ALLOW 的事，不是挂载的事。
+    write: true
+    edit: true
     applyPatch: false

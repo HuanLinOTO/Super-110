@@ -330,6 +330,13 @@ export interface MessageRecordView {
   readonly origin?: string
 }
 
+/** One message from the conversation a trigger landed in, before the trigger. */
+export interface FlowContextView {
+  readonly at: number
+  readonly who: string
+  readonly text: string
+}
+
 /** One inbound message on the timeline. */
 export interface FlowInboundView {
   readonly kind: 'in'
@@ -342,6 +349,8 @@ export interface FlowInboundView {
   readonly messageId?: string
   readonly addressed?: boolean
   readonly origin?: string
+  /** The conversation that led up to this message, oldest first. */
+  readonly context?: readonly FlowContextView[]
 }
 
 /** One outbound message on the timeline. */

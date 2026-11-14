@@ -174,6 +174,14 @@ export interface MessageRecordView {
   readonly origin?: string
 }
 
+/** One message from the conversation a trigger landed in, before the trigger. */
+export interface FlowContextView {
+  readonly at: number
+  /** Display name of whoever said it. */
+  readonly who: string
+  readonly text: string
+}
+
 /** One inbound message on the timeline. */
 export interface FlowInboundView {
   readonly kind: 'in'
@@ -186,6 +194,15 @@ export interface FlowInboundView {
   readonly messageId?: string
   readonly addressed?: boolean
   readonly origin?: string
+  /**
+   * What was said in this conversation before this message, oldest first.
+   *
+   * Traffic the gate never woke anything for is not shown as its own row — a
+   * busy group would bury the three events worth reading under a hundred that
+   * are not — but it is exactly what makes a trigger legible, so it rides
+   * inside the card it led up to.
+   */
+  readonly context?: readonly FlowContextView[]
 }
 
 /** One outbound message on the timeline. */

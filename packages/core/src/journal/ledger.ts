@@ -44,6 +44,10 @@ export type LedgerDirection = 'in' | 'out'
  *   outbound: `sent` or `failed`. The reason the ledger is worth reading.
  * @property messageId - the platform's own id, when both ends know one.
  * @property note - why a delivery failed; absent when it did not.
+ * @property addressed - inbound only: whether the message named the bot. It is
+ *   the one condition a reader can check against the gate's verdict, so the
+ *   panel shows both rather than leaving "why did nothing answer" to prose.
+ * @property origin - inbound only: `person` or `bot` as the platform reported it.
  */
 export interface MessageRecord {
   readonly at: number
@@ -55,6 +59,8 @@ export interface MessageRecord {
   readonly verdict: string
   readonly messageId?: string
   readonly note?: string
+  readonly addressed?: boolean
+  readonly origin?: string
 }
 
 /** Where the ledger keeps its files, and how much of it stays readable. */

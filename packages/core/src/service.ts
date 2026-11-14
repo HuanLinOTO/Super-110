@@ -343,6 +343,8 @@ export class Orchestrator {
         attachments: trigger.attachments.length,
         verdict: outcome,
         messageId: trigger.id,
+        addressed: trigger.addressed,
+        origin: trigger.origin,
       })
     })
     this.router.observe((event) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ThreadRef } from '../src/domain/model.ts'
 import { CHAT_CHUNK_CHARS, ReplyOrchestrator, splitForChat } from '../src/outbound/reply.ts'
-import { SourceRouter } from '../src/outbound/router.ts'
+import { SourceRouter, type DeliveryEvent } from '../src/outbound/router.ts'
 import type { DeliverReceipt, OutboundMessage, SourceHost } from '../src/source/contract.ts'
 
 const thread: ThreadRef = {
@@ -74,6 +74,41 @@ describe('SourceRouter', () => {
     expect(w.router.list()).toContain('onebot/default')
     other()
     expect(w.router.list()).toEqual(['onebot/default'])
+  })
+
+  it('reports a delivery the source accepted, naming where it actually landed', async () => {
+    const w = wire()
+    const seen: DeliveryEvent[] = []
+    w.router.observe((event) => { seen.push(event) })
+    // A source may redirect — the receipt's thread is the truth, not the request.
+    const redirect: ThreadRef = { ...thread, channel: 'private', channelId: '3509949348' }
+    w.router.bind('onebot', 'redirect', {
+      ingest: async () => {},
+      deliver: async () => ({ thread: redirect, messageId: 'm-9' }),
+      log: () => {},
+    })
+    await w.router.deliver({ ...thread, instance: 'redirect' }, { text: '去私聊说' })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.ok).toBe(true)
+    expect(seen[0]?.messageId).toBe('m-9')
+    expect(seen[0]?.thread.channelId).toBe('3509949348')
+  })
+
+  it('reports a delivery that never left, and still refuses it', async () => {
+    const w = wire()
+    const seen: DeliveryEvent[] = []
+    w.router.observe((event) => { seen.push(event) })
+    await expect(w.router.deliver({ ...thread, instance: 'gone' }, { text: '在' })).rejects.toThrow(/no live source/)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.ok).toBe(false)
+    expect(seen[0]?.error).toMatch(/no live source/)
+  })
+
+  it('survives an observer that throws', async () => {
+    const w = wire()
+    w.router.observe(() => { throw new Error('observer boom') })
+    const receipt = await w.router.deliver(thread, { text: '在' })
+    expect(receipt.messageId).toBe('m-1')
   })
 })
 

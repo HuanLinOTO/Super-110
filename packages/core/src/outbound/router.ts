@@ -13,8 +13,56 @@ import type { ThreadRef } from '../domain/model.ts'
 import { threadOwner } from '../domain/model.ts'
 import type { DeliverReceipt, OutboundMessage, Source } from '../source/contract.ts'
 
+/**
+ * One delivery attempt, as an observer sees it.
+ *
+ * Reported for failures as well as successes: "she answered and nothing left"
+ * and "she answered and the socket refused it" look identical from the outside,
+ * and only one of them is the bot's fault.
+ */
+export interface DeliveryEvent {
+  /** Epoch milliseconds. */
+  readonly at: number
+  /** Where it went. Carries the receipt's thread on success, because a source may redirect. */
+  readonly thread: ThreadRef
+  readonly message: OutboundMessage
+  readonly ok: boolean
+  /** Platform message id, when the source returned one. */
+  readonly messageId?: string
+  /** Why it did not leave, on failure. */
+  readonly error?: string
+}
+
 export class SourceRouter {
   private readonly hosts = new Map<string, Source>()
+  private readonly observers = new Set<(event: DeliveryEvent) => void>()
+
+  /**
+   * Watch every delivery attempt.
+   *
+   * An observer cannot change the outcome — it runs after the attempt — and one
+   * that throws costs only its own recording, never the message.
+   *
+   * @param handler - called once per attempt.
+   * @returns a disposer.
+   */
+  observe(handler: (event: DeliveryEvent) => void): () => void {
+    this.observers.add(handler)
+    return () => {
+      this.observers.delete(handler)
+    }
+  }
+
+  private tell(event: DeliveryEvent): void {
+    for (const handler of this.observers) {
+      try {
+        handler(event)
+      } catch {
+        // A guest here, like the ingest observers: recording must not be able
+        // to break the thing it was watching.
+      }
+    }
+  }
 
   /**
    * Bind one source instance's host.
@@ -48,7 +96,32 @@ export class SourceRouter {
   async deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
     const key = threadOwner(thread)
     const host = this.hosts.get(key)
-    if (!host) throw new Error(`super110: no live source for "${key}"`)
-    return host.deliver(thread, message)
+    if (!host) {
+      this.tell({ at: Date.now(), thread, message, ok: false, error: `no live source for "${key}"` })
+      throw new Error(`super110: no live source for "${key}"`)
+    }
+    let receipt: DeliverReceipt
+    try {
+      receipt = await host.deliver(thread, message)
+    } catch (error: unknown) {
+      this.tell({
+        at: Date.now(),
+        thread,
+        message,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      throw error
+    }
+    this.tell({
+      at: Date.now(),
+      // The receipt's thread, not the requested one: a source may redirect, and
+      // the ledger has to name where the message actually landed.
+      thread: receipt.thread,
+      message,
+      ok: true,
+      ...(receipt.messageId === undefined ? {} : { messageId: receipt.messageId }),
+    })
+    return receipt
   }
 }

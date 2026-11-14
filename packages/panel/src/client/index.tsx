@@ -9,7 +9,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { MessagesView } from './MessagesView.tsx'
+import { FlowView } from './FlowView.tsx'
 import { MODEL_SECTION_ID } from './names.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { PanelIcon } from './PanelIcon.tsx'
@@ -20,7 +20,7 @@ import { SourceHealthCard } from './SourceHealth.tsx'
 /** One id, used for both the rail entry and the page it opens. */
 export const PANEL_ID = 'super110'
 
-/** The conversation tab id; unique across every plugin that adds one. */
+/** The conversation tab id; kept clear of the shell's own `chat`/`trajectory`/`stats`. */
 export const FEED_VIEW_ID = 'super110-messages'
 
 /** `slots` is all this half needs from the shell. */
@@ -87,7 +87,7 @@ export function apply(ctx: Context): void {
     slots.inject('conversation.view', () =>
       slots.register(
         { name: 'conversation.view', id: FEED_VIEW_ID, order: 20, label: () => '消息' },
-        MessagesView,
+        FlowView,
       ),
     ),
   )

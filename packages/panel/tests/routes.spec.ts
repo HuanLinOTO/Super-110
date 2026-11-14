@@ -41,7 +41,7 @@ describe('route table', () => {
   })
 })
 
-describe('GET /api/messages', () => {
+describe('GET /api/flow', () => {
   const line = (overrides: Partial<MessageRecordView> = {}): MessageRecordView => ({
     at: 1_700_000_000_000,
     direction: 'in',
@@ -53,13 +53,19 @@ describe('GET /api/messages', () => {
     ...overrides,
   })
 
-  it('serves the ledger the feed draws', async () => {
+  it('puts arrival, delegation and delivery on one timeline', async () => {
     const service = new FakeService()
-    service.messages = [line({ direction: 'out', verdict: 'sent', text: '在' }), line()]
+    service.messages = [
+      line({ at: 1_700_000_300_000, direction: 'out', verdict: 'sent', text: '在' }),
+      line({ at: 1_700_000_000_000 }),
+    ]
+    service.add(ticket({ id: 'tk-1', createdAt: 1_700_000_100_000, stage: 'working' }))
     const panel = panelOf(service)
-    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' })
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/flow' })
     expect(response.status).toBe(200)
-    expect(json).toEqual({ messages: service.messages })
+    const flow = (json as { flow: { kind: string; at: number }[] }).flow
+    expect(flow.map((entry) => entry.kind)).toEqual(['out', 'dispatch', 'in'])
+    expect(flow.map((entry) => entry.at)).toEqual([1_700_000_300_000, 1_700_000_100_000, 1_700_000_000_000])
     // No query means the page's own default, not "everything since boot".
     expect(service.messageLimits).toEqual([80])
   })
@@ -68,7 +74,7 @@ describe('GET /api/messages', () => {
     const service = new FakeService()
     const panel = panelOf(service)
     const ask = async (query: string): Promise<number> => {
-      await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' + query })
+      await call((req, res) => panel.handler(req, res), { url: BASE + '/api/flow' + query })
       return service.messageLimits.at(-1) ?? 0
     }
     expect(await ask('?limit=5')).toBe(5)
@@ -77,13 +83,13 @@ describe('GET /api/messages', () => {
     expect(await ask('?limit=0')).toBe(80)
   })
 
-  it('says so instead of answering an empty feed when this build keeps no ledger', async () => {
+  it('says so instead of answering an empty timeline when this build keeps no ledger', async () => {
     const service = new FakeService()
     // A test double that only implements what the board needs. Own property, so
     // it shadows the class method instead of leaving it on the prototype.
     Object.defineProperty(service, 'readMessages', { value: undefined, configurable: true })
     const panel = panelOf(service)
-    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/messages' })
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/flow' })
     expect(response.status).toBe(503)
     expect(json).toEqual({ error: 'this build keeps no message ledger' })
   })
@@ -91,13 +97,14 @@ describe('GET /api/messages', () => {
   it('refuses a write, because a record of what happened cannot be edited', async () => {
     const panel = panelOf(new FakeService())
     const { response } = await call((req, res) => panel.handler(req, res), {
-      url: BASE + '/api/messages',
+      url: BASE + '/api/flow',
       method: 'POST',
     })
     expect(response.status).toBe(405)
     expect(response.headers['Allow']).toBe('GET')
   })
 })
+
 
 describe('GET /api/choices', () => {
   it('serves the preset rosters a schema cannot spell out', async () => {

@@ -15,7 +15,7 @@
  * @module @super110/panel/client/MessagesView
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { fetchMessages, type MessageRecordView } from './api.ts'
 import { MESSAGES_STYLES } from './styles.ts'
@@ -121,6 +121,9 @@ function Bubble({ record }: { readonly record: MessageRecordView }): ReactElemen
 export function MessagesView(): ReactElement {
   const [messages, setMessages] = useState<readonly MessageRecordView[]>([])
   const [error, setError] = useState<string | undefined>(undefined)
+  /** Sentinel after the last bubble; scrolled to once, when the feed first fills. */
+  const tail = useRef<HTMLDivElement | null>(null)
+  const landed = useRef(false)
 
   useEffect(() => {
     let live = true
@@ -142,10 +145,13 @@ export function MessagesView(): ReactElement {
     }
   }, [])
 
+  // Oldest at the top, newest at the bottom: this looks like a conversation, so
+  // it has to read like one. The server answers newest-first because that is
+  // what a log wants; the feed is the one reader that turns it back round.
   const now = Date.now()
   let previousDay = ''
   const rows: ReactElement[] = []
-  for (const [index, record] of messages.entries()) {
+  for (const [index, record] of [...messages].reverse().entries()) {
     const day = dayOf(record.at, now)
     if (day !== previousDay) {
       previousDay = day
@@ -154,12 +160,21 @@ export function MessagesView(): ReactElement {
     rows.push(<Bubble key={'m-' + String(index)} record={record} />)
   }
 
+  // Only on the first fill: re-running this on every poll would yank a reader
+  // back to the bottom while they were reading something above it.
+  useEffect(() => {
+    if (landed.current || messages.length === 0) return
+    landed.current = true
+    tail.current?.scrollIntoView({ block: 'end' })
+  }, [messages])
+
   return (
     <div className="s110-feed">
       <style>{MESSAGES_STYLES}</style>
       {error !== undefined && <div className="s110-feed-error">{error}</div>}
       {rows.length === 0 && error === undefined && <div className="s110-feed-empty">还没有消息。</div>}
       {rows}
+      <div ref={tail} />
     </div>
   )
 }

@@ -104,11 +104,15 @@ function receiptPlace(result: ReplyResult): string {
  * @param props - the call the shell hands its `tool.call.toolview` occupant.
  * @returns the card.
  */
-export function ReplyCard(props: ToolCall): ReactElement {
+export function ReplyCard(props: ToolCall & { readonly block?: ToolCall }): ReactElement {
   const [opened, setOpened] = useState<Opened | null>(null)
-  const args = argsOf(props)
-  const result = props.phase === 'result' ? resultOf(props) : undefined
-  const at = typeof props.time === 'number' ? props.time : Date.now()
+  // The seat hands the call data either flat or under `block`, depending on how
+  // the slot composes its owner; reading both costs one line and makes the card
+  // indifferent to that.
+  const block: ToolCall = props.block ?? props
+  const args = argsOf(block)
+  const result = (props.phase ?? block.phase) === 'result' ? resultOf(block) : undefined
+  const at = typeof block.time === 'number' ? block.time : Date.now()
   const text = args.text ?? ''
   const sent = result?.ok === true
   const failed = result !== undefined && result.ok !== true
@@ -152,7 +156,7 @@ export function ReplyCard(props: ToolCall): ReactElement {
           <div className="s110-card-facts">
             {sent && <Fact tone="good">已送达</Fact>}
             {failed && <Fact tone="bad">{result?.reason === undefined ? '没发出去' : '没发出去 · ' + result.reason}</Fact>}
-            {props.phase !== 'result' && <Fact tone="warn">发送中</Fact>}
+            {(props.phase ?? block.phase) !== 'result' && <Fact tone="warn">发送中</Fact>}
             {result?.receipt?.messageId !== undefined && <Fact>{result.receipt.messageId}</Fact>}
             {args.attachments !== undefined && args.attachments.length > 0 && (
               <Fact>{'附件 ' + String(args.attachments.length)}</Fact>

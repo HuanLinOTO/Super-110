@@ -60,29 +60,44 @@ const CHANNEL: Readonly<Record<string, string>> = {
   chat: '会话',
 }
 
-/** The arguments, from whichever stage has them. */
+/**
+ * The arguments, from whichever stage has them.
+ *
+ * Every shape check here guards a real stage rather than a hypothetical one: a
+ * call whose arguments are still streaming parses as nothing, and one recovered
+ * from a truncated window arrives without them at all. Throwing instead would
+ * take the card out of the transcript entirely, which is a worse answer than a
+ * card that admits it does not know yet.
+ *
+ * @param block - the call data of the current phase.
+ * @returns the arguments, or an empty object when this phase has none.
+ */
 function argsOf(block: ToolCall): ReplyArgs {
   if (typeof block.argsRaw === 'string' && block.argsRaw !== '') {
     try {
-      return JSON.parse(block.argsRaw) as ReplyArgs
+      const parsed: unknown = JSON.parse(block.argsRaw)
+      if (typeof parsed === 'object' && parsed !== null) return parsed as ReplyArgs
     } catch {
-      // A call whose arguments are still streaming parses as nothing; the card
-      // then says so rather than showing half a JSON blob.
+      // Still streaming; fall through to whatever else this phase carries.
     }
   }
   if (typeof block.args === 'object' && block.args !== null) return block.args as ReplyArgs
   return {}
 }
 
-/** The tool's answer, flattened out of its single text block. */
+/** The tool's answer, flattened out of its text blocks. */
 function resultOf(block: ToolCall): ReplyResult {
-  const text = (block.content ?? [])
+  const content: unknown = block.content
+  if (!Array.isArray(content)) return {}
+  const text = content
+    .filter((entry: unknown): entry is { type?: unknown; text?: unknown } => typeof entry === 'object' && entry !== null)
     .filter((entry) => entry.type === 'text' && typeof entry.text === 'string')
-    .map((entry) => entry.text ?? '')
+    .map((entry) => String(entry.text))
     .join('')
   if (text === '') return {}
   try {
-    return JSON.parse(text) as ReplyResult
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'object' && parsed !== null ? parsed as ReplyResult : { message: text }
   } catch {
     return { message: text }
   }
@@ -105,6 +120,25 @@ function receiptPlace(result: ReplyResult): string {
  * @returns the card.
  */
 export function ReplyCard(props: ToolCall & { readonly block?: ToolCall }): ReactElement {
+  // A card that cannot read its own data must still take up its line. Vanishing
+  // is the one failure nobody can see: the row goes, the turn looks like it said
+  // nothing, and the evidence is a blank space.
+  try {
+    return render(props)
+  } catch {
+    return (
+      <article className="s110-card" data-kind="reply">
+        <style>{CARD_STYLES}</style>
+        <section className="s110-card-shell">
+          <div className="s110-card-body"><div className="s110-card-empty">这次调用读不出来。</div></div>
+        </section>
+      </article>
+    )
+  }
+}
+
+/** The card proper, kept separate so the guard above can wrap all of it. */
+function render(props: ToolCall & { readonly block?: ToolCall }): ReactElement {
   const [opened, setOpened] = useState<Opened | null>(null)
   // The seat hands the call data either flat or under `block`, depending on how
   // the slot composes its owner; reading both costs one line and makes the card
@@ -158,7 +192,7 @@ export function ReplyCard(props: ToolCall & { readonly block?: ToolCall }): Reac
             {failed && <Fact tone="bad">{result?.reason === undefined ? '没发出去' : '没发出去 · ' + result.reason}</Fact>}
             {(props.phase ?? block.phase) !== 'result' && <Fact tone="warn">发送中</Fact>}
             {result?.receipt?.messageId !== undefined && <Fact>{result.receipt.messageId}</Fact>}
-            {args.attachments !== undefined && args.attachments.length > 0 && (
+            {Array.isArray(args.attachments) && args.attachments.length > 0 && (
               <Fact>{'附件 ' + String(args.attachments.length)}</Fact>
             )}
             {failed && result?.message !== undefined && <Fact tone="bad">{result.message}</Fact>}

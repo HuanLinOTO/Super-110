@@ -55,6 +55,42 @@ const CHANNEL: Readonly<Record<string, string>> = {
   chat: '会话',
 }
 
+/**
+ * Split the envelope the model reads back into words and lead-up.
+ *
+ * Messages injected before this card existed carry their body, address and
+ * lead-up compressed into one self-describing line — good for a model, unreadable
+ * in a chat window. The structured fields on `source` are the fix going forward;
+ * this reads the same three things out of the old shape so a transcript from
+ * yesterday is not a wall of tags forever.
+ *
+ * @param wire - the message text as recorded.
+ * @returns the words alone, and the lead-up lines behind them.
+ */
+function parseEnvelope(wire: string): { body: string; context: Line[] } {
+  const tagged = /<msg\b[^>]*>([\s\S]*?)<\/msg>/.exec(wire)
+  const body = tagged === null ? wire : (tagged[1] ?? "")
+  const block = /<context>([\s\S]*?)<\/context>/.exec(wire)
+  const context: Line[] = []
+  if (block !== null) {
+    for (const row of (block[1] ?? "").split("\n")) {
+      if (row.trim() === "") continue
+      const line = /^(.*?)\((\d+)\):\s*([\s\S]*)$/.exec(row)
+      context.push(line === null
+        ? { text: row.trim() }
+        : { ...(line[1] === undefined ? {} : { who: line[1] }), text: (line[3] ?? "").trim() })
+    }
+  }
+  return { body: body.trim(), context }
+}
+
+/** One lead-up line, whichever shape it arrived in. */
+interface Line {
+  readonly at?: number
+  readonly who?: string
+  readonly text?: string
+}
+
 /** Every text block of one message, in order. */
 function textOf(data: TriggerData | undefined): string {
   const blocks = data?.content ?? []
@@ -113,9 +149,12 @@ function renderTrigger(props: { readonly node?: { readonly data?: TriggerData } 
   // format the model reads only when something else woke the agent, because a
   // card that shows nothing would be a regression from the notice it replaced.
   const at = typeof data?.time === 'number' ? data.time : Date.now()
-  const primary = mine && typeof source.text === 'string' ? source.text : textOf(data)
+  const wire = parseEnvelope(textOf(data))
+  const primary = mine && typeof source.text === 'string' ? source.text : wire.body
   const quoted = mine ? source.quoted : undefined
-  const contextLines = mine && Array.isArray(source.context) ? source.context : []
+  const contextLines: readonly Line[] = mine && Array.isArray(source.context)
+    ? source.context
+    : wire.context
 
   const title = mine ? (source.notice === true ? '下属回来了' : '收到消息') : (source.summary ?? '通知')
   // Structured address first; the summary line is what an older message carries,

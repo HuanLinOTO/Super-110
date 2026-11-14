@@ -84,6 +84,78 @@ export function Chevron({ open }: { readonly open: boolean }): ReactElement {
   )
 }
 
+/**
+ * One tool call as the shell hands it to a keyed `tool.call.toolview` seat.
+ *
+ * Every field is optional because a call passes through three states in this
+ * window: streaming (arguments arrive as a partial string on the call itself),
+ * settled (the head is backfilled into `call`), and truncated away (no
+ * arguments at all). A card reads what its phase has.
+ */
+export interface ToolCall {
+  readonly phase?: string
+  /** Present while the call is starting; the settled node keeps it under `call`. */
+  readonly argsRaw?: string
+  /** The settled node's backfilled head; null when the window cut the call away. */
+  readonly call?: { readonly name?: string; readonly argsRaw?: string } | null
+  readonly args?: unknown
+  readonly time?: number
+  readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+  readonly isError?: boolean
+}
+
+/**
+ * The arguments, from whichever stage has them.
+ *
+ * Every shape check here guards a real stage rather than a hypothetical one: a
+ * call whose arguments are still streaming parses as nothing, and one recovered
+ * from a truncated window arrives without them at all. Throwing instead would
+ * take the card out of the transcript entirely, which is a worse answer than a
+ * card that admits it does not know yet.
+ *
+ * @param block - the call data of the current phase.
+ * @returns the arguments, or an empty object when this phase has none.
+ */
+export function argsOf<T extends object = Record<string, unknown>>(block: ToolCall): T {
+  // Two places, because the two phases keep them differently: a running call has
+  // the raw string on itself, and a settled one has backfilled the head into
+  // `call`. Reading only the first is why every finished card once said "no body".
+  for (const raw of [block.argsRaw, block.call?.argsRaw]) {
+    if (typeof raw !== 'string' || raw === '') continue
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed === 'object' && parsed !== null) return parsed as T
+    } catch {
+      // Still streaming; try the next source.
+    }
+  }
+  if (typeof block.args === 'object' && block.args !== null) return block.args as T
+  return {} as unknown as T
+}
+
+/**
+ * The tool's answer, flattened out of its text blocks.
+ *
+ * @param block - the settled call.
+ * @returns the parsed answer, or `{ message }` when it was not JSON.
+ */
+export function resultOf<T extends object = Record<string, unknown>>(block: ToolCall): T {
+  const content: unknown = block.content
+  if (!Array.isArray(content)) return {} as unknown as T
+  const text = content
+    .filter((entry: unknown): entry is { type?: unknown; text?: unknown } => typeof entry === 'object' && entry !== null)
+    .filter((entry) => entry.type === 'text' && typeof entry.text === 'string')
+    .map((entry) => String(entry.text))
+    .join('')
+  if (text === '') return {} as unknown as T
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return (typeof parsed === 'object' && parsed !== null ? parsed : { message: text }) as unknown as T
+  } catch {
+    return { message: text } as unknown as T
+  }
+}
+
 /** One small fact drawn as a pill at the bottom of a card. */
 export function Fact({ children, tone }: { readonly children: ReactNode; readonly tone?: string }): ReactElement {
   return <span className="s110-card-fact" data-tone={tone}>{children}</span>

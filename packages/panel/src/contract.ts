@@ -268,12 +268,12 @@ export interface PanelService {
    */
   resetSession?(): Promise<{ sessionId: string; tickets: number }>
   /**
-   * Read the message ledger, newest first.
+   * Read the newest events, each with the traffic that led up to it.
    *
    * Optional for the same reason {@link resetSession} is: a test double only
    * implements the routes it exercises.
    */
-  readMessages?(limit?: number): Promise<readonly MessageRecordView[]>
+  readFlow?(limit?: number): Promise<readonly MessageRecordView[]>
   /** Where this deployment keeps its state; the debug view shows the path. */
   readonly stateDir?: string
   /** The conversation currently resident, which resetting replaces. */

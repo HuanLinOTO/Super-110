@@ -1367,17 +1367,21 @@ export class Orchestrator {
   }
 
   /**
-   * Read the message ledger: what came in, what went out, newest first.
+   * Read the flow: the newest events, each with the traffic that led up to it.
    *
-   * The only read access there is. The ledger has no consumer inside this
-   * process — it exists so a person can ask "did she answer that" without
+   * By event rather than by line, because that is the unit a person thinks in.
+   * "The last two hundred messages" of a busy group is ten minutes of chatter
+   * with nothing in it; "the last two hundred things that happened" is the day.
+   *
+   * The only read access there is. Nothing inside this process consumes the
+   * ledger — it exists so a person can ask "did she answer that" without
    * reading a session transcript.
    *
-   * @param limit - how many records to return.
-   * @returns at most `limit` records, most recent first.
+   * @param limit - how many events to return.
+   * @returns events and their lead-up, in no particular order.
    */
-  readMessages(limit: number = 200): Promise<readonly MessageRecord[]> {
-    return this.ledger.read(limit)
+  readFlow(limit: number = 200): Promise<readonly MessageRecord[]> {
+    return this.ledger.readFlow(limit)
   }
 
   /** Release every source route, every running ticket, and the resident session. */
@@ -1643,9 +1647,9 @@ export class Super110 extends Service {
     return this.core.currentAttachments()
   }
 
-  /** What came in and what went out, newest first. */
-  readMessages(limit?: number): Promise<readonly MessageRecord[]> {
-    return this.core.readMessages(limit)
+  /** The newest events, each with the traffic that led up to it. */
+  readFlow(limit?: number): Promise<readonly MessageRecord[]> {
+    return this.core.readFlow(limit)
   }
 
   registerSource(factory: SourceFactory): () => Promise<void> {

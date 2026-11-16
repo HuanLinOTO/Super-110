@@ -28,3 +28,14 @@
           host: 127.0.0.1
           port: 3002
           path: /onebot
+        # Written out rather than left to the schema default: the settings page
+        # shows the value in the patch file, so a default that only exists in
+        # the schema reads as "nothing is denied" — and saving an empty box then
+        # writes that emptiness back. A guard nobody can see is a guard that
+        # disappears the first time somebody looks at it.
+        deniedActions:
+          - bot_exit
+          - set_restart
+          - clean_cache
+          - delete_friend
+          - set_group_leave

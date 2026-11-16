@@ -117,6 +117,13 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // local.patch.yml, which holds every credential this deployment has. A
   // picture is what the channel needs; arbitrary file text is not.
   'read_image',
+  // The platform's whole interface, as one call. This is the one place the
+  // router is trusted with an outward action that cannot be taken back, and the
+  // reason is that the alternative is worse: without it, "把那个刷屏的禁言了"
+  // wakes a worker to run one action for the router that is standing right
+  // there. What keeps it honest is the adapter's `deniedActions` list, not this
+  // line — that is where the actions with no way back are named.
+  'super110_onebot',
 ]
 
 /**

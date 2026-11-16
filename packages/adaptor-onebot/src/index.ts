@@ -14,8 +14,9 @@ import Schema from '@deepseek-ai/schemastery'
 import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import type { SourceFactory } from '@super110/core'
 import { OneBotSource } from './source.ts'
-import { groupFilesTool } from './tools.ts'
+import { groupFilesTool, onebotTool } from './tools.ts'
 
+export * from './actions.ts'
 export * from './client.ts'
 export * from './cq.ts'
 export * from './normalize.ts'
@@ -59,6 +60,16 @@ export interface Config {
     port: number
     path: string
   }
+  /**
+   * Actions the gateway tool refuses.
+   *
+   * The gateway is the account's whole permission set, so the handful of
+   * actions with no way back — the bot leaving, restarting, dropping its cache,
+   * deleting a friend — are refused by name rather than left to judgement.
+   * Everything else is allowed: it is read-only, reversible, or visible enough
+   * that its own result explains it.
+   */
+  deniedActions: string[]
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -106,6 +117,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('反向监听')
     .comment('只在连接方向为 reverse 时使用')
     .default({ host: '127.0.0.1', port: 3002, path: '/onebot' }),
+  deniedActions: Schema.array(Schema.string())
+    .description('拒绝的动作')
+    .comment('这些写给模型的工具不给调：做了就没法从外面撤销')
+    .default(['bot_exit', 'set_restart', 'clean_cache', 'delete_friend', 'set_group_leave']),
 })
 
 /** The instance name a single configured connection reports as. */
@@ -121,6 +136,7 @@ export const INSTANCE = 'default'
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
   { row: name, title: '连接', fields: ['mode', 'endpoint', 'token', 'selfId'] },
   { row: name, title: '重连与限流', fields: ['reconnectDelayMs', 'requestTimeoutMs', 'minSendIntervalMs'] },
+  { row: name, title: '权限', fields: ['deniedActions'] },
 ]
 
 export function apply(ctx: Context, config: Config): void {
@@ -184,6 +200,7 @@ export function apply(ctx: Context, config: Config): void {
   // agent the same view, so the router and each worker get this without either
   // knowing that OneBot exists. Per-session installs reached the router only.
   ctx.effect(() => ctx.tools.register(groupFilesTool({ source: () => live })))
+  ctx.effect(() => ctx.tools.register(onebotTool({ source: () => live, denied: config.deniedActions })))
 
   ctx.effect(() => {
     let disposed = false

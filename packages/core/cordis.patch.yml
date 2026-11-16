@@ -108,12 +108,13 @@
           # side *speaks*, not work it delegates.
           #
           # Same shape for the platform's own interface: `super110_onebot` is
-          # registered globally by the OneBot adapter and `skill` by
-          # dsh-base, and SUPERVISOR_ALLOW names both. Muting somebody in the
-          # group being talked to is part of answering, and delegating it would
-          # wake a worker to run one action for the agent that is standing
-          # right there. What it may not do is in the adapter's
-          # `deniedActions`, not in this list.
+          # registered globally by the OneBot adapter, and `skill` comes from
+          # dsh-base's global tool-skill row, which the deployment reopens
+          # (web-app switches it off — see deploy/profile/cordis.patch.yml).
+          # SUPERVISOR_ALLOW names both. Muting somebody in the group being
+          # talked to is part of answering, and delegating it would wake a
+          # worker to run one action for the agent standing right there. What
+          # it may not do lives in the adapter's `deniedActions`, not here.
 
 
     - id: super110-core

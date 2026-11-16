@@ -60,7 +60,9 @@ export function replyTool(options: ReplyToolOptions) {
       },
       to: {
         type: 'string',
-        description: '可选。要发到哪个会话：channel_id，或完整的 platform:instance:channel:channel_id。省略则发回最近说话的地方。',
+        description:
+          '可选。要发到哪个会话：channel_id，或完整的 platform:instance:channel:channel_id。'
+          + '只有唯一一个会话在等你回话时才能省略；要主动发给别处，必须点名。',
       },
     },
     output: {
@@ -80,7 +82,7 @@ export function replyTool(options: ReplyToolOptions) {
             (known.length === 0
               ? '（一个都没有：名单是空的，也没见过任何会话）'
               : known.map(threadLabel).join('、')) +
-            '。省略 to 就发回最近说话的地方。',
+            '。省略 to 只会发回唯一在等你回话的那个会话。',
         }
       }
       // No `to` is only safe when exactly one conversation is waiting. With two

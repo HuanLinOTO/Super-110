@@ -73,9 +73,29 @@ PASS: send_group_msg → {"message_id":1856942927}
 
 24KB 这个数是这次第一次真撞上：1946 人 ≈ 610 KB，裁剪后 60 行——按计划「第一次真撞上时按实际情况调」，暂时不动。
 
-装配侧（`dsh --profile prod --dump-config`）：全局层有 `skill` / `skill-filesystem` / `tool-skill` 三行，所以适配器里那句 `ctx.inject(['skills'])` 有服务可挂。
+### skill 工具：被 web-app 关掉的全局行，六天后又踩一次
 
-**还没验的一件事**：router 会话里出现那 5 条 skill catalog。catalog 是 **turn 级**的 context 消息，部署后还没有任何 turn——要等一次真实唤醒（群里 @ 一次）才会写进会话。生产会话目录里此前从没出现过 `skill-catalog`，所以它一出现就是新东西。
+部署后第一轮实测就暴露了真问题：`super110_onebot` 可用（router 调它，拿回 `get_login_info` 的真返回），**`skill` 不可用**——它自己说「没有 skill 这个工具，只有 github、md2img、read_image 和 super110 那一组」。
+
+原因不是白名单，是挂载：web-app bundle 把 base 的全局 `tool-skill` 改成了 `disabled: true`（standard preset 自己挂一份，而那一行用的是同一个 id，撞上 disabled 记录之后谁都没挂上）。这和六天前 `tool-fs` 那次是同一个坑。
+
+**判据也错了，记下来**：`tools.restrict` 的 deny 集合是「全局层 − 白名单」，所以一个根本不在全局层的工具既不会出现在 `super cannot use:` 里，也不会对任何 agent 可见。**「不在 deny 列表里」不等于「可见」**——上一轮我把日志里没出现 `skill` 当成了「已放行」。
+
+修法和 `tool-fs` 那次一样：`deploy/profile/cordis.patch.yml` 末尾把全局那行重新打开（`- id: tool-skill` + `disabled: false`）。生产上是手工追加到卷里的 profile——`SUPER110_RESET_PROFILE=1` 会把既有的 `listenMode: denylist` 等状态一起冲掉，不能用。
+
+重启后在**同一条会话**里再问一次，它回：
+
+```
+已添加工具：skill
+思考: Now there IS a skill tool with catalog. Load onebot-group.
+加载技能 onebot-group
+→ 有，skill 工具在，刚用它加载了 onebot-group 喵
+→ set_group_ban 参数是 group_id、user_id、duration，单位秒，上限 2592000；解禁传 duration 0 喵
+```
+
+三件事一起成立：工具在（界面标了「已添加工具：skill」）、catalog 有内容（不是列名字，是直接挑了一份）、正文真读到了（参数名、秒、2592000、解禁传 0 全部出自 `onebot-group/SKILL.md`）。
+
+顺带确认 `ctx.skills` 服务本身一直是好的：`- id: skill`（dsh-skill）在全局层没被关，所以适配器那句 `ctx.inject(['skills'])` 一直挂着，5 份文档也一直在 catalog 里等着——缺的只是把 catalog 读出来的那个工具。
 
 ### 关于 `super boundary: none of the work tools are present`
 
@@ -117,8 +137,10 @@ Super 一个会话承载所有群，所以「回给谁」不能靠猜。规则�
 |---|---|
 | 1 | 发给那一个 |
 | ≥2 | **拒绝**，返回 `ambiguous-target` 并列出候选（`group:100`、`private:900`…） |
-| 0（例如从 Web UI 戳它） | 发给最后说话的那个 |
+| 0（例如从 Web UI 戳它） | **拒绝**（`no-thread`），并列出能发的会话——没有任何地方在等这一轮，答复留在面板里 |
 
+
+**2026-11-16 的事故与修法**：第三态原本是「发给最后说话的那个会话」，理由是「从面板戳它总得回个地方」。实测把它变成了事故：部署验证时从面板发了两句测试指令，答案被投进了**两个真实群**（憨憨的猫窝、幻灵的科研猫咖 - 1群，共四条）——每个 turn 的「最后说话的会话」都是当时刚冒过一句的那个群，其中一个还是陌生人的群。没有任何地方在等那一轮，答复就不该落到任何会话里。`currentReplyThread()` 现在零等待直接返回 `undefined`，`super110_reply` 回 `no-thread` 并列出能发的目标；要主动发到别处必须点名。
 每条入站消息都带 `reply_to="channel:channel_id"` 属性，模型直接抄进 `to`。`progress` 不清账（「还在查」不算回答），只有 `conclusion` 才把一个会话从待回复里移走。`to` 指向一个它没见过的会话时返回 `unknown-target`，**绝不回落到最新那条**。
 
 ## 一处与计划的诚实偏差：`super110_wait`
@@ -243,13 +265,3 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 60. **一张名单胜过多张名单，代价是「猜」必须换成「写清楚」**：`listenGroups` / `listenPrivate` / `listenIssues` 曾按会话种类分三张表。三张表是同一个问题的三个副本——「这个会话是不是我的」——而这个问题跟种类无关。后果是每来一种新的会话形态就要加一个配置字段，`chat` 那一档干脆没有字段可进，永远进不了名单。合成一张 `listen` 之后条目本身就是会话地址 `source:instance:channel:channelId`，种类写在地址里，不必再靠「它在哪张表里」表达。
 
     代价落在 `addressable()`：裸 id 条目推不出会话地址（它既不说实例也不说种类），旧代码拿「上一个说话的来源」来补，那正是 QQ 群号变成 Telegram 私聊的路子。所以裸 id 只参与准入判断，不建可发送目标——没人写过话的会话必须写全地址才发得出去，见过话的本来就在表里。半截地址（两段、三段）一律丢弃而不是按最长前缀猜：读它就得猜省掉的是哪一段，而这个猜测决定机器人在哪些房间里说话。
-
-61. **同名工具只能有一个注册者，撞名要删掉而不是关掉**：`@super110/tool-image-gen` 和 `dsh-neartoken` 都注册 `generate_image`，于是各关一边——自建那行 `disabled: true`、neartoken 的 `imageGeneration.enabled: false`——整个部署一个画图工具都没有，而两边都「看起来配好了」。更隐蔽的是白名单：`SUPERVISOR_ALLOW` 里写的是 `image_gen`，真名是 `generate_image`，从不匹配，router 从来没有过这个工具，日志里也不会有一行。判据：**白名单里出现别人注册的名字时，去核对方的注册名，别凭记忆**；撞名也不要靠两个开关拼出一个「正好」的状态——关掉一个、删掉另一个是两件事，只做前一件就是把自己骗过去。
-
-62. **有状态没有出口，那个状态就是一口枯井**：`deriveStage` 为「最新报告是 ready」留了 `person/review` 一行，面板把它画成「等人」，`needsPerson` 把它算进「有你处理的事」——而全仓结束票据的地方只有两处：人取消、进程关闭。于是 worker 交了活、结果发出去了，票永远挂在「等人」；看板天天喊「等人 1」而实际上没有。修法是把票的生死绑在交付上：结论一发出，该会话最新那张 ready 的票 `end(id, 'super', '结论已发出')`。判据：**每个 stage 都要能指出「谁把它推出去」**；指不出来，它就是个终点，那它不该长得像「等人」。
-
-    放行与否还有一条判据，这次拿它验过：**看产出的是一句话还是一样东西**。md2img 产出的就是这句话本身，只是换了个格式，所以归 router；`generate_image` 产出的是一样东西，所以归 worker。按「都是图片相关工具」归类会得出反的结论——一度就是这么把它加进白名单的。
-
-63. **「这条消息是不是在跟我说话」不能由内核回答**：一半平台把「回复了机器人发的那条」当作叫它，而哪几条是机器人发的，只有那个 source 自己记着——slack 的线程回复只带根消息的 `ts`、不带作者，唯一的证据是进程自己发过那一条。判定写在内核里，这些平台就永远只能在归一化那一刻算一个布尔，答案依赖运行期状态的平台（slack）干脆算不出来：那条回复被当作 ambient 丢掉，人在线程里回机器人，机器人一声不响。
-
-    所以它是契约上的 `Source.admits(trigger)`，不是 `decideIngest` 里的一条规则。多数 source 归一化时就把 `addressed` 算好了（telegram 的 `reply_to_message.from.id`、discord 的 `referenced_message`、feishu 的 `parent_id`、matrix 的 `quotedFromSelf`、onebot 的 `replyTo` 命中自己发过的 id），内核在没人回答时读那个字段；只有真要运行期状态的实现 `admits`。判据：**一个问题如果需要平台侧的证据才能回答，它就不该在内核里问**——问的是一个统一的名字，答的是唯一知道答案的那一层。

@@ -181,6 +181,20 @@ describe('reply routing when several conversations wait', () => {
     expect(h.delivered).toHaveLength(0)
   })
 
+  it('has no default target once nothing is waiting, so a poke from the panel cannot land in a group', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.reply.execute({ text: '在的' })
+
+    // Nothing is owed an answer now. A turn started from the Web UI used to fall
+    // back to "the last thread seen" and speak into whichever group had spoken
+    // most recently — which is how one test message reached two real groups.
+    const result = await h.reply.execute({ text: '面板里的一句话' })
+    expect(result['ok']).toBe(false)
+    expect(result['reason']).toBe('no-thread')
+    expect(h.delivered).toHaveLength(1)
+  })
+
   it('still answers a single waiting conversation without a target', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))

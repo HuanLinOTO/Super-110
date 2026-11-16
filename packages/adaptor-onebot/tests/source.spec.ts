@@ -377,3 +377,87 @@ describe('OneBotSource group files', () => {
     await expect(source.groupFiles('20001')).rejects.toThrow(/get_group_root_files failed \(1404\)/)
   })
 })
+
+describe('OneBotSource gateway', () => {
+  it('sends an action this class has no word for, with its parameters', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    const response = await source.call('get_group_member_list', { group_id: '20001' })
+    expect(response.retcode).toBe(0)
+    expect(fake.sent[0]?.action).toBe('get_group_member_list')
+    expect(fake.sent[0]?.params).toEqual({ group_id: '20001' })
+  })
+
+  it('remembers a message it sent through the gateway, so a reply to it is addressed to the bot', async () => {
+    const fake = fakeServer()
+    const { host: sink, ingested } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    await source.call('send_group_msg', { group_id: '20001', message: '在' })
+    fake.emitEvent({
+      post_type: 'message',
+      message_type: 'group',
+      self_id: 10002,
+      message_id: 9003,
+      group_id: 20001,
+      user_id: 10001,
+      raw_message: '[CQ:reply,id=7001] 怎么样了',
+      sender: { user_id: 10001, nickname: '某甲' },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ingested[0]?.addressed).toBe(true)
+  })
+
+  it('does not mistake the message a read returned for one it sent', async () => {
+    const fake = fakeServer()
+    const { host: sink, ingested } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    // The fake answers every other action with an id, exactly like a read of a
+    // message nobody here wrote.
+    await source.call('get_msg', { message_id: 4242 })
+    fake.emitEvent({
+      post_type: 'message',
+      message_type: 'group',
+      self_id: 10002,
+      message_id: 9004,
+      group_id: 20001,
+      user_id: 10001,
+      raw_message: '[CQ:reply,id=7001] 我说的是这个',
+      sender: { user_id: 10001, nickname: '某甲' },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ingested[0]?.addressed).toBe(false)
+  })
+
+  it('inlines a local file a hand-built segment points at', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    const image = await tempFile('shot.png', PNG)
+    await source.call('send_group_msg', {
+      group_id: '20001',
+      message: [{ type: 'image', data: { file: image } }],
+    })
+    const segments = sentSegments(fake)
+    expect(segments[0]?.data.file).toBe('base64://' + Buffer.from(PNG).toString('base64'))
+  })
+
+  it('leaves an address the implementation can open exactly as it was written', async () => {
+    const fake = fakeServer()
+    const { host: sink } = host()
+    const source = sourceOf(fake, sink)
+    await source.start()
+    await source.call('send_group_msg', {
+      group_id: '20001',
+      message: [{ type: 'image', data: { file: 'https://x/a.png' } }, { type: 'text', data: { text: '看' } }],
+    })
+    expect(sentSegments(fake)).toEqual([
+      { type: 'image', data: { file: 'https://x/a.png' } },
+      { type: 'text', data: { text: '看' } },
+    ])
+  })
+})

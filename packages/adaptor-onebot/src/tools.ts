@@ -1,18 +1,27 @@
 /**
- * `super110_group_files` — what one QQ group keeps in its 群文件.
+ * The platform-shaped tools: what QQ can do that no other platform can.
  *
- * A platform-shaped tool, and deliberately not a core one: 群文件 has no
- * analogue on the next adapter, so it lives where the platform does. It is
- * registered globally (`ctx.tools.register`), which is what puts it in front of
- * both the router and every worker without either being told about OneBot.
+ * @remarks
+ * Two of them, and the split is the answer to "why not one":
  *
- * Read-only. It lists file names and sizes and never fetches the bytes.
+ * - `super110_group_files` is the list a person reads — names, sizes, uploaders.
+ * - `super110_onebot` is the whole interface, as one call: everything the
+ *   formatted wrapper does not cover, plus everything the wrapper covers and
+ *   filters away.
+ *
+ * Both are registered globally (`ctx.tools.register`), which is what puts them
+ * in front of the router and every worker without either being told about
+ * OneBot. Neither is part of the core `Source` contract: 群文件 and 禁言 have no
+ * analogue on the next adapter.
  *
  * @module @super110/adaptor-onebot/tools
  */
 
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { ONEBOT_ACTIONS, suggestActions } from './actions.ts'
 import type { GroupFileEntry, OneBotSource } from './source.ts'
+import type { OneBotResponse } from './transport.ts'
 
 export interface GroupFilesToolOptions {
   /** The configured instance, or undefined while the adapter is not running. */
@@ -98,6 +107,160 @@ export function groupFilesTool(options: GroupFilesToolOptions) {
         }),
         ...(files.length === 0 ? { note: '这个群的群文件是空的。' } : {}),
       }
+    },
+  })
+}
+
+export interface OnebotToolOptions {
+  /** The configured instance, or undefined while the adapter is not running. */
+  readonly source: () => OneBotSource | undefined
+  /**
+   * Actions this deployment refuses outright.
+   *
+   * A gateway is the QQ account's whole permission set, so the few things that
+   * cannot be undone from the outside — the bot leaving, the bot restarting, a
+   * friend deleted — are named here instead of being left to judgement. The
+   * rest of the list is allowed because it is either read-only, reversible
+   * (a mute can be lifted, a kicked member re-invited), or visible enough that
+   * its own result explains it.
+   */
+  readonly denied: readonly string[]
+}
+
+/**
+ * How much of one response body reaches the model.
+ *
+ * `get_group_member_list` on a busy group answers with hundreds of kilobytes,
+ * and a context is the wrong place to find that out. 24 KB holds a few hundred
+ * rows of anything this tool returns.
+ */
+const MAX_DATA_CHARS = 24 * 1024
+
+/** A response body that fits, or a prefix of it that does, plus why. */
+interface Clipped {
+  readonly data: JsonValue
+  readonly note?: string
+}
+
+/**
+ * Shrink an oversized body to something a context can hold.
+ *
+ * A list is cut to a prefix and says how many rows it held, because "312 个
+ * 成员，这是前 40 个" is an answer while a bare list of 40 reads as the whole
+ * group. Anything else is cut to a text prefix: guessing which field of an
+ * arbitrary object matters would be worse than showing the shape and saying
+ * where it stopped.
+ *
+ * @param data - the action's `data`.
+ * @returns the body, and a note when it is not the whole thing.
+ */
+function clipData(data: unknown): Clipped {
+  if (data === undefined || data === null) return { data: null }
+  const text = JSON.stringify(data)
+  const size = text.length
+  if (size <= MAX_DATA_CHARS) return { data: data as JsonValue }
+  if (Array.isArray(data)) {
+    let kept = data as JsonValue[]
+    while (kept.length > 1 && JSON.stringify(kept).length > MAX_DATA_CHARS) {
+      kept = kept.slice(0, Math.max(1, Math.floor(kept.length / 2)))
+    }
+    return {
+      data: kept,
+      note: '返回 ' + String(data.length) + ' 条，共 ' + size + ' 字节，超过单次上限，只给了前 ' + String(kept.length) + ' 条；要更多就用更具体的参数把范围缩小。',
+    }
+  }
+  return {
+    data: text.slice(0, MAX_DATA_CHARS),
+    note: '返回 ' + size + ' 字节，超过单次上限，这是前 ' + String(MAX_DATA_CHARS) + ' 字节的原文；用更具体的参数把范围缩小。',
+  }
+}
+
+/** The one sentence a failed call deserves, whichever field carries it. */
+function failureOf(response: OneBotResponse): string {
+  return response.wording ?? response.message ?? response.status
+}
+
+/**
+ * The QQ interface as a single tool.
+ *
+ * The description carries the boundary rather than the parameter list: a model
+ * choosing between this and `super110_reply` needs to know that answering a
+ * person goes through reply (which splits, renders and audits), while a platform
+ * action nobody wrapped goes here.
+ *
+ * @param options - the live instance, and the actions this deployment refuses.
+ */
+export function onebotTool(options: OnebotToolOptions) {
+  return defineTool({
+    name: 'super110_onebot',
+    description:
+      '调 QQ 平台（OneBot v11 / NapCat）的原生接口：禁言、踢人、改群名片、撤回、贴表情、审批加群、查群成员、管群文件……'
+      + '凡是 super110_reply / super110_history / super110_forward / super110_group_files 覆盖不到的 QQ 动作，都用它。'
+      + '给群里或某个人发聊天内容仍然用 super110_reply —— 它负责拆段、长文转图与审计。'
+      + '动作名是小写下划线，如 set_group_ban；参数原样传给实现。',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        description: 'OneBot 动作名，例如 set_group_ban、get_group_member_list、send_group_msg。',
+      },
+      params: {
+        type: 'json',
+        description:
+          '该动作自己的参数对象，原样传给实现，例如 { group_id: "20001", user_id: "1234567", duration: 60 }。没有参数就省略。',
+      },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      const source = options.source()
+      if (source === undefined) {
+        return { ok: false, reason: 'offline', message: 'OneBot 适配器没在跑（端点或机器人 QQ 没配），调不到平台接口。' } as unknown as JsonValue
+      }
+      const action = String(args.action ?? '').trim()
+      if (action === '') {
+        return { ok: false, reason: 'bad-action', message: 'action 不能是空的；动作名是小写下划线，例如 get_group_list。' } as unknown as JsonValue
+      }
+      if (options.denied.includes(action)) {
+        return {
+          ok: false,
+          reason: 'denied',
+          message: action + ' 在 deniedActions 里：这个动作做了就没法从外面撤销，要放行得改配置。',
+        } as unknown as JsonValue
+      }
+      const raw = args.params
+      if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) {
+        return { ok: false, reason: 'bad-params', message: 'params 要是一个对象（键值对），不是字符串也不是数组。' } as unknown as JsonValue
+      }
+      const params = (raw ?? {}) as Record<string, unknown>
+
+      let response: OneBotResponse
+      try {
+        response = await source.call(action, params)
+      } catch (error: unknown) {
+        return {
+          ok: false,
+          reason: 'failed',
+          message: error instanceof Error ? error.message : String(error),
+        } as unknown as JsonValue
+      }
+
+      const ok = response.retcode === 0
+      const clipped = clipData(response.data)
+      // A typo is the one failure worth a suggestion: the action is right there
+      // in the request, and "retcode 1404" tells nobody which name it meant.
+      const suggestions = ok || ONEBOT_ACTIONS.includes(action) ? [] : suggestActions(action)
+      const failure = ok ? undefined : failureOf(response)
+      return {
+        ok,
+        retcode: response.retcode,
+        data: clipped.data,
+        ...(clipped.note === undefined ? {} : { note: clipped.note }),
+        ...(failure === undefined ? {} : { error: failure }),
+        ...(suggestions.length === 0 ? {} : { suggestion: action + ' 不在已知动作清单里，是不是 ' + suggestions.join(' 或 ') + '？' }),
+      } as unknown as JsonValue
     },
   })
 }

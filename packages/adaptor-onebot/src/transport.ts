@@ -31,7 +31,10 @@ export interface OneBotResponse {
   status: string
   retcode: number
   data?: unknown
+  /** Human-readable failure text; implementations disagree on the field name. */
   wording?: string
+  /** The same sentence under the name NapCat and go-cqhttp use. */
+  message?: string
   echo?: unknown
 }
 

@@ -16,6 +16,7 @@
 import { readFile } from 'node:fs/promises'
 import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceHost, SourceStatus, ThreadRef } from '@super110/core'
 import { RecentTraffic } from '@super110/core'
+import { sendsOutbound } from './actions.ts'
 import { OneBotClient } from './client.ts'
 import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
@@ -237,6 +238,36 @@ export class OneBotSource implements Source {
   }
 
   /**
+   * Send one arbitrary action to the implementation.
+   *
+   * The gateway the platform-shaped tools are built on: `get_*` reads, `set_*`
+   * writes, and whatever else the implementation answers. It belongs here
+   * rather than in a tool because two things only this class knows apply to it:
+   * an outbound message waits behind {@link throttle} like every other one, and
+   * a message this call produced has to be remembered as our own — otherwise a
+   * reply to it reads as somebody talking to the bot.
+   *
+   * @param action - OneBot action name, e.g. `set_group_ban`.
+   * @param params - the action's own parameters, passed through as given except
+   *   for local file paths inside message segments, which are inlined.
+   * @returns the response envelope; a non-zero `retcode` is an answer, not a fault.
+   */
+  async call(action: string, params: Record<string, unknown> = {}): Promise<OneBotResponse> {
+    const outbound = sendsOutbound(action)
+    const resolved = await inlineFiles(params)
+    const response = outbound
+      ? await this.throttle(() => this.transport.call(action, resolved))
+      : await this.transport.call(action, resolved)
+    if (!outbound || response.retcode !== 0) return response
+    this.outbound.hit()
+    // Only a send's id is ours. `get_msg` also answers with a message_id, and
+    // remembering that one would make somebody else's quote look like our own.
+    const messageId = extractMessageId(response)
+    if (messageId !== undefined) this.rememberOwnMessage(messageId)
+    return response
+  }
+
+  /**
    * Read one message back by id.
    *
    * A reply segment carries only the id, so this is the only way a quote
@@ -423,6 +454,45 @@ async function payloadOf(path: string): Promise<string> {
     )
   }
   return 'base64://' + bytes.toString('base64')
+}
+
+/** Segment types whose `data.file` names a file the other side has to open. */
+const FILE_SEGMENTS = new Set(['image', 'file', 'record', 'video'])
+
+/** What this process can open and the other side cannot: an absolute path. */
+const LOCAL_PATH = /^(?:[a-zA-Z]:[\\/]|[\\/])/
+
+/**
+ * Inline the files a hand-built action refers to.
+ *
+ * `deliver` has done this since the first day it sent a card, for the reason
+ * spelled out on {@link payloadOf}; a tool that builds its own segments reopens
+ * the same hole, so the substitution happens on the way out of the source
+ * rather than in each caller. Values that are not local paths — a URL, an
+ * already-inlined `base64://`, a file name the implementation resolves itself —
+ * are left exactly as the caller wrote them.
+ *
+ * @param params - the action parameters as the caller wrote them.
+ * @returns the parameters with readable files replaced by their bytes.
+ */
+async function inlineFiles(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const message = params['message']
+  if (!Array.isArray(message)) return params
+  const segments = await Promise.all(message.map(async (segment: unknown) => await inlineSegment(segment)))
+  return { ...params, message: segments }
+}
+
+/** Inline one message segment's `data.file`, when it is a local path. */
+async function inlineSegment(segment: unknown): Promise<unknown> {
+  if (typeof segment !== 'object' || segment === null) return segment
+  const record = segment as Record<string, unknown>
+  const type = record['type']
+  const data = record['data']
+  if (typeof type !== 'string' || !FILE_SEGMENTS.has(type)) return segment
+  if (typeof data !== 'object' || data === null) return segment
+  const file = (data as Record<string, unknown>)['file']
+  if (typeof file !== 'string' || !LOCAL_PATH.test(file)) return segment
+  return { ...record, data: { ...(data as Record<string, unknown>), file: await payloadOf(file) } }
 }
 
 /** Turn one attachment into the OneBot segment that carries it. */

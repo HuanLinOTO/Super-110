@@ -197,7 +197,7 @@ export function onebotTool(options: OnebotToolOptions) {
       '调 QQ 平台（OneBot v11 / NapCat）的原生接口：禁言、踢人、改群名片、撤回、贴表情、审批加群、查群成员、管群文件……'
       + '凡是 super110_reply / super110_history / super110_forward / super110_group_files 覆盖不到的 QQ 动作，都用它。'
       + '给群里或某个人发聊天内容仍然用 super110_reply —— 它负责拆段、长文转图与审计。'
-      + '动作名是小写下划线，如 set_group_ban；参数原样传给实现。',
+      + '动作名是小写下划线，如 set_group_ban；参数原样传给实现。动作清单与参数见 skill onebot。',
     parameters: {
       action: {
         type: 'string',

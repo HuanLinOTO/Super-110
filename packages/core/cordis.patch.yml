@@ -106,6 +106,14 @@
           # in the worker preset above. The router still reaches it through
           # SUPERVISOR_ALLOW: turning an answer into one picture is how this
           # side *speaks*, not work it delegates.
+          #
+          # Same shape for the platform's own interface: `super110_onebot` is
+          # registered globally by the OneBot adapter and `skill` by
+          # dsh-base, and SUPERVISOR_ALLOW names both. Muting somebody in the
+          # group being talked to is part of answering, and delegating it would
+          # wake a worker to run one action for the agent that is standing
+          # right there. What it may not do is in the adapter's
+          # `deniedActions`, not in this list.
 
 
     - id: super110-core

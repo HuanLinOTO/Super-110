@@ -13,6 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
 import type { SourceFactory } from '@super110/core'
+import { SKILLS_DIR, onebotSkillProvider } from './skills.ts'
 import { OneBotSource } from './source.ts'
 import { groupFilesTool, onebotTool } from './tools.ts'
 
@@ -21,6 +22,7 @@ export * from './client.ts'
 export * from './cq.ts'
 export * from './normalize.ts'
 export * from './reverse.ts'
+export * from './skills.ts'
 export * from './source.ts'
 export * from './tools.ts'
 
@@ -152,6 +154,14 @@ export function apply(ctx: Context, config: Config): void {
     group: '适配器',
     entries: [name],
     groups: CONFIG_GROUPS,
+  })
+
+  // The NapCat reference ships with this package, so it is registered before
+  // the connection guard below: what it explains is the platform, not this
+  // deployment's socket. Optional on purpose — a host without the skills
+  // service loses a catalog, not the adapter.
+  ctx.inject(['skills'], (scope: Context) => {
+    scope.effect(() => scope.skills.registerProvider(() => onebotSkillProvider({ dir: SKILLS_DIR })))
   })
 
   const listening = config.mode === 'reverse'

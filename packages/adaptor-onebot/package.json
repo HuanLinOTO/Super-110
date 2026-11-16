@@ -20,6 +20,7 @@
   "files": [
     "lib/**/*.js",
     "lib/**/*.d.ts",
+    "skills/**/*.md",
     "cordis.patch.yml"
   ],
   "dsh": {
@@ -32,6 +33,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-skill": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1",
     "@deepseek-ai/schemastery": "~3.19.0",
@@ -39,6 +41,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-skill": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
     "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1",
     "@deepseek-ai/schemastery": "~3.19.0",
@@ -46,6 +49,7 @@
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-skill": { "optional": true },
     "@deepseek-ai/dsh-tools": { "optional": true },
     "@deepseek-ai/dsh-util-values": { "optional": true },
     "@deepseek-ai/schemastery": { "optional": true },

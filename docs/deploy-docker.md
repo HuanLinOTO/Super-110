@@ -109,9 +109,15 @@ acme.sh --install-cert -d s110.pko.svcfusion.com --ecc \
 ```sh
 git pull && git archive --format=tar.gz -o /tmp/src.tar.gz HEAD
 scp /tmp/src.tar.gz <host>:/root/super110/src.tar.gz
-ssh <host> 'cd /root/super110 && rm -rf src && mkdir src && tar -xzf src.tar.gz -C src \
+ssh <host> 'cd /root/super110 && cp -a src src.prev && rm -rf src && mkdir src \
+  && tar -xzf src.tar.gz -C src && cp -a src.prev/deploy/.env src/deploy/.env \
   && cd src/deploy && docker compose up -d --build'
 ```
+
+**`deploy/.env` 不在仓库里**（gitignore），所以 `rm -rf src` 会把它一起删掉，而
+compose 第一时间报的是 `env file /root/super110/src/deploy/.env not found`——看起来像
+「新版本坏了」，其实只是凭据文件没了。上面那条命令先留一份 `src.prev` 再拷回来；
+`SUPER110_LLM_API_KEY` 与 `NEARTOKEN_API_KEY` 就在那个文件里，丢了要去 New API 重新取。
 
 改了 `deploy/profile/` 想让它生效，重建时带一次 `SUPER110_RESET_PROFILE=1`：它
 会删掉卷里的 profile 再复制一份新的。**会话与会话历史不在 profile 里**，在

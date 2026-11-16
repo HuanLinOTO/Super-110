@@ -106,6 +106,15 @@
       host: 127.0.0.1
       port: 3002
       path: /onebot
+    # 显式写出来，不用 schema 默认值兜底：设置页显示的是 patch 文件里的值，
+    # 只存在于 schema 的默认值在页面上就是「什么都没拒」，而把空框保存一次
+    # 就真的把这份保护写没了。看不见的护栏，第一次被人看一眼就会消失。
+    deniedActions:
+      - bot_exit
+      - set_restart
+      - clean_cache
+      - delete_friend
+      - set_group_leave
 
 # --------------------------------------------------------- 其余适配器 ------
 # 全部 disabled: false 但凭据留空。这样它们的设置分区在 WebUI 里存在、可以填，

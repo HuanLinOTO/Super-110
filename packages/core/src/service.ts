@@ -124,6 +124,10 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // there. What keeps it honest is the adapter's `deniedActions` list, not this
   // line — that is where the actions with no way back are named.
   'super110_onebot',
+  // The catalog of how to call it. A gateway without its reference is a tool
+  // the router cannot use correctly, so the loader comes with it: naming
+  // `skill` here is also what makes the session receive the catalog at all.
+  'skill',
 ]
 
 /**

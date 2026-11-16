@@ -45,6 +45,38 @@ PASS: send_group_msg → {"message_id":1000000001}
 
 这六行各证明一件事：面板真的挂上了；OneBot 真的连上了；**票据域真的开了**（storage domain 在这个 profile 里可用）；**能力边界检查真的跑了**；真实群消息走完了 source → 归一化 → 闸门 → 丢弃的全程。
 
+### 网关工具与那 5 份 skill（2026-11-16 生产部署实测）
+
+生产容器（`s110.example.com`，NapCat 4.18.9 / OneBot v11）重建后：
+
+```
+[super110] profile 'prod' already exists; not reseeding
+[super110] local overlay: /srv/super110-dsh/local.patch.yml
+[super110/onebot/default] info: connected to ws://127.0.0.1:3001
+[super110] super cannot use: generate_image, exa_search, exa_fetch, read, write, edit, working_directory, super110_group_files
+```
+
+最后一行是这次要的证据：被禁的名单里**没有** `super110_onebot`、也**没有** `skill`——工具注册在全局层，白名单两条都生效了。
+
+在容器里对真 NapCat 跑同一个工具（只读动作，不发送、不改群）：
+
+| 调用 | 结果 |
+|---|---|
+| `get_login_info` | `{ user_id: 10003, nickname: 灵灵灵… }` |
+| `get_version_info` | `NapCat.Onebot / v11 / 4.18.9` |
+| `get_group_list` | 真实群列表，7129 字符（未到 24KB，原样返回） |
+| `get_group_member_list`（9 人群） | 9 条真实成员记录，65 ms |
+| `get_group_member_list`（1946 人群） | `ok=true`，**610522 字节 → 只给前 60 条**，`note` 明说「返回 1946 条，共 610522 字节」 |
+| `get_group_member_lists`（拼错） | `retcode 1404` + `不支持的API` + `suggestion: 是不是 get_group_member_list？` |
+| `bot_exit` | `reason: denied`，**没有发出去** |
+| `params: 'x'` | `reason: bad-params` |
+
+24KB 这个数是这次第一次真撞上：1946 人 ≈ 610 KB，裁剪后 60 行——按计划「第一次真撞上时按实际情况调」，暂时不动。
+
+装配侧（`dsh --profile prod --dump-config`）：全局层有 `skill` / `skill-filesystem` / `tool-skill` 三行，所以适配器里那句 `ctx.inject(['skills'])` 有服务可挂。
+
+**还没验的一件事**：router 会话里出现那 5 条 skill catalog。catalog 是 **turn 级**的 context 消息，部署后还没有任何 turn——要等一次真实唤醒（群里 @ 一次）才会写进会话。生产会话目录里此前从没出现过 `skill-catalog`，所以它一出现就是新东西。
+
 ### 关于 `super boundary: none of the work tools are present`
 
 这不是「边界没生效」，而是**这个瘦 profile 里没有可禁的工具**。DSH 的工具来自 **agent preset** 而不是 bundle：一个新建的 `DSH_HOME` 没有默认 preset，所以默认组装只带 `md2img`（我们装的）与 `working_directory`（DSH 内置）。

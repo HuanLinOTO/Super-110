@@ -276,3 +276,16 @@
     write: true
     edit: true
     applyPatch: false
+
+# ------------------------------------------------------------ 技能文档 --------
+# 同一个坑，第二个包：web-app 又把 base 的全局 tool-skill 改成了 disabled
+# （standard preset 自己挂一份，而那一行用的是同一个 id，撞上 disabled 记录之后
+# 谁都没挂上）。没有它，会话就没有 `skill` 工具，也就没有 skill catalog——
+# OneBot 适配器随包带来的 5 份 NapCat 文档永远进不了模型的视野，
+# super110_onebot 的动作清单与参数只能靠猜。
+#
+# 打开的是全局那份：工人靠继承拿到，上级靠 SUPERVISOR_ALLOW 放行——
+# 白名单里那条 'skill' 就是为这个。
+- id: tool-skill
+  name: "@deepseek-ai/dsh-tool-skill"
+  disabled: false

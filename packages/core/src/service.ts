@@ -125,8 +125,9 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // line — that is where the actions with no way back are named.
   'super110_onebot',
   // The catalog of how to call it. A gateway without its reference is a tool
-  // the router cannot use correctly, so the loader comes with it: naming
-  // `skill` here is also what makes the session receive the catalog at all.
+  // the router cannot use correctly, so the loader comes with it: tool-skill
+  // publishes the catalog only to an agent that resolves its registration, so
+  // naming `skill` here is what makes the session receive one at all.
   'skill',
 ]
 
@@ -1448,15 +1449,19 @@ export class Orchestrator {
   /**
    * Where a reply with no explicit `to` should go.
    *
-   * One waiting conversation: that one. Several: undefined, so the tool refuses
-   * and names them instead of picking. None (a session that was poked from the
-   * Web UI, say): the last thread seen.
+   * One waiting conversation: that one. Several or none: undefined, so the tool
+   * refuses and names what it would accept instead of picking.
+   *
+   * None used to fall back to the last thread seen, on the reasoning that a
+   * session poked from the Web UI has to answer *somewhere*. It does not have
+   * to, and on 2026-11-16 it answered into two real groups instead — one of
+   * them a stranger's — because "the last thread" was whatever had spoken five
+   * minutes earlier. Nothing was waiting on that turn, so nowhere was owed an
+   * answer: the answer belongs in the panel that asked.
    */
   private currentReplyThread(): ThreadRef | undefined {
     const waiting = [...this.awaitingReply.values()]
-    if (waiting.length === 1) return waiting[0]
-    if (waiting.length > 1) return undefined
-    return this.lastThread
+    return waiting.length === 1 ? waiting[0] : undefined
   }
 
   private remember(thread: ThreadRef): void {

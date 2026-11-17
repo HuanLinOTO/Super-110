@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
@@ -41,8 +44,22 @@ const quoted: HistoryEntry = {
   attachments: [],
 }
 
+/** A one-pixel PNG, enough for the landing step to recognize the bytes. */
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/** The same quoted message, with a screenshot in it. */
+const quotedPicture: HistoryEntry = {
+  ...quoted,
+  text: '[图片]',
+  attachments: [{ kind: 'image', url: 'https://cdn.example/a.png', name: 'a.png' }],
+}
+
 /** One read-capable source whose `message` behaves as the case needs. */
-function harness(read: 'quote' | 'absent' | 'throws' = 'quote') {
+function harness(
+  read: 'quote' | 'absent' | 'throws' = 'quote',
+  options: { quoted?: HistoryEntry; stateDir?: string } = {},
+) {
+  const quotedEntry = options.quoted ?? quoted
   const prompts: string[] = []
   const agent = {
     status: 'idle' as 'idle' | 'running',
@@ -85,13 +102,13 @@ function harness(read: 'quote' | 'absent' | 'throws' = 'quote') {
         : {
             message: async (_thread: ThreadRef, _messageId: string): Promise<HistoryEntry | undefined> => {
               if (read === 'throws') throw new Error('platform said no')
-              return quoted
+              return quotedEntry
             },
           }),
     }),
   }
 
-  const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
+  const service = new Orchestrator({ ctx, config: config(), stateDir: options.stateDir ?? '/tmp/super110' })
   return { service, prompts, source }
 }
 
@@ -109,8 +126,11 @@ function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
   }
 }
 
-async function ready(read: 'quote' | 'absent' | 'throws' = 'quote') {
-  const h = harness(read)
+async function ready(
+  read: 'quote' | 'absent' | 'throws' = 'quote',
+  options: { quoted?: HistoryEntry; stateDir?: string } = {},
+) {
+  const h = harness(read, options)
   await h.service.start()
   h.service.registerSource(h.source)
   await h.service.startSource('mem', 'default', {}, h.source)
@@ -142,6 +162,25 @@ describe('a quoted message', () => {
     expect(h.prompts).toHaveLength(1)
     expect(h.prompts[0]).toContain('这个')
     expect(h.prompts[0]).toContain('引用了一条我读不到的消息')
+  })
+
+  it('lands a quoted picture, so 「你去看看怎么个事」 comes with something to look at', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'super110-quote-'))
+    vi.stubGlobal('fetch', async () => new Response(PNG))
+    try {
+      const h = await ready('quote', { quoted: quotedPicture, stateDir: dir })
+      await h.service.ingest('mem', 'default', event())
+      const prompt = h.prompts[0] ?? ''
+      const tag = prompt.match(/<image path="([^"]+)" name="a\.png"\/>/)
+      // A quote that carries only 「[图片]」 is a bot pretending not to see; the
+      // path inside the quote is what makes the screenshot answerable.
+      expect(tag).not.toBeNull()
+      expect(prompt.indexOf('<image path=')).toBeLessThan(prompt.indexOf('</msg>'))
+      // The world, not the sentence: the bytes are on disk where the prompt says.
+      expect(new Uint8Array(await readFile(tag?.[1] ?? ''))).toEqual(PNG)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('costs nothing when the message does not quote anything', async () => {

@@ -25,7 +25,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
-import type { Report, ThreadRef, Trigger } from './domain/model.ts'
+import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey, threadLabel } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
@@ -712,7 +712,7 @@ export class Orchestrator {
     this.remember(trigger.thread)
     // Pictures are stored here, before either consumer sees them: the model is
     // the only one that can read one, and it reads them by path.
-    const attachments = await landImages(trigger.attachments, { dir: join(this.options.stateDir, 'inbox') })
+    const attachments = await this.land(trigger.attachments)
     // "The picture they just sent" is the most common reference a person means,
     // and asking them for a path instead would be a bot pretending not to see.
     this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
@@ -1031,6 +1031,21 @@ export class Orchestrator {
   }
 
   /**
+   * Land every picture of one message on disk, in one place.
+   *
+   * Two callers need it — the message being answered and the message it quotes —
+   * and they must agree on the directory: the model reads both by path, in the
+   * same turn.
+   *
+   * @param attachments - what the source delivered.
+   * @returns one entry per input; anything that could not be fetched is unchanged.
+   */
+  private async land(attachments: readonly AttachmentRef[]): Promise<readonly AttachmentRef[]> {
+    if (attachments.length === 0) return []
+    return landImages(attachments, { dir: join(this.options.stateDir, 'inbox') })
+  }
+
+  /**
    * Resolve the message a trigger quotes, if it quotes one.
    *
    * A failure becomes `'unavailable'` rather than an error: a quote the
@@ -1048,7 +1063,11 @@ export class Orchestrator {
     try {
       const entry = await source.message(trigger.thread, trigger.replyTo)
       if (entry === undefined) return 'unavailable'
-      return { sender: entry.sender, text: entry.text, at: entry.at }
+      // The quoted message's pictures are landed beside the words: quoting a
+      // screenshot is how a person points at one, and a quote that carries only
+      // 「[图片]」 leaves the model saying it cannot see what it was asked about.
+      const attachments = await this.land(entry.attachments)
+      return { sender: entry.sender, text: entry.text, at: entry.at, attachments }
     } catch (error: unknown) {
       this.hostLog('warn', 'quote lookup failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
       return 'unavailable'

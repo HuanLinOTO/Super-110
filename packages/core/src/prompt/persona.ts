@@ -285,6 +285,26 @@ function clip(text: string, limit = 200): string {
   return letters.length <= limit ? flat : letters.slice(0, limit).join('') + '…'
 }
 
+/**
+ * The prompt form of landed attachments.
+ *
+ * A placeholder in the text says a picture exists; this says where, in the shape
+ * `read_image` accepts. Nothing is said about a picture that did not land — a
+ * path that does not exist is a worse lie than the placeholder it stands for.
+ *
+ * @param attachments - already landed by the caller, in message order.
+ * @returns the tags back to back, or an empty string.
+ */
+function attachmentTags(attachments: readonly InboundAttachment[] | undefined): string {
+  return (attachments ?? [])
+    .flatMap((entry) =>
+      entry.path === undefined
+        ? []
+        : [`<${entry.kind} path="${entry.path}"${entry.name === undefined ? '' : ` name="${entry.name}"`}/>`],
+    )
+    .join('')
+}
+
 /** Non-text content of one inbound message, as much as the prompt needs. */
 export interface InboundAttachment {
   readonly kind: string
@@ -298,6 +318,15 @@ export interface QuotedMessage {
   readonly sender: { readonly id: string; readonly name: string }
   readonly text: string
   readonly at: number
+  /**
+   * The quoted message's own pictures, landed on disk.
+   *
+   * Quoting a screenshot is how a person says "this one": the words arrive as
+   * 「[图片]」 and, without this, that is all the model ever gets — which is why
+   * it answered 「看不到图」 to 「你去看看怎么个事」. Same rule as the message
+   * being answered: only a landed path is worth saying.
+   */
+  readonly attachments?: readonly InboundAttachment[] | undefined
 }
 
 export function renderInbound(input: {
@@ -349,21 +378,20 @@ export function renderInbound(input: {
     `addressed="${input.addressed}"`,
     `time="${localTimestamp(input.at)}"`,
   ]
+  const quotedTags = input.quoted === undefined || input.quoted === 'unavailable'
+    ? ''
+    : attachmentTags(input.quoted.attachments)
   const quote =
     input.quoted === undefined
       ? ''
       : input.quoted === 'unavailable'
         ? ' [引用了一条我读不到的消息]'
-        : ` [引用 ${input.quoted.sender.name}(${input.quoted.sender.id})：${input.quoted.text}]`
+        : ` [引用 ${input.quoted.sender.name}(${input.quoted.sender.id})：${input.quoted.text}${quotedTags === '' ? '' : ' ' + quotedTags}]`
   const lead =
     input.context === undefined || input.context.length === 0
       ? ''
       : `<context>${input.context.map((line) => `${line.sender.name}(${line.sender.id}): ${clip(line.text)}`).join(' | ')}</context>`
-  const landed = (input.attachments ?? []).flatMap((entry) =>
-    entry.path === undefined
-      ? []
-      : [`<${entry.kind} path="${entry.path}"${entry.name === undefined ? '' : ` name="${entry.name}"`}/>`],
-  )
-  const files = landed.length === 0 ? '' : `<attachments>${landed.join('')}</attachments>`
+  const landed = attachmentTags(input.attachments)
+  const files = landed === '' ? '' : `<attachments>${landed}</attachments>`
   return `<msg ${attrs.join(' ')}>${input.text}${quote}</msg>${files}${lead}`
 }

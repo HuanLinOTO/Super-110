@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-16 · `pnpm check` = **1358 tests passed / 2 skipped / 103 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-17 · `pnpm check` = **1361 tests passed / 2 skipped / 103 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -98,6 +98,33 @@ PASS: send_group_msg → {"message_id":1856942927}
 三件事一起成立：工具在（界面标了「已添加工具：skill」）、catalog 有内容（不是列名字，是直接挑了一份）、正文真读到了（参数名、秒、2592000、解禁传 0 全部出自 `onebot-group/SKILL.md`）。
 
 顺带确认 `ctx.skills` 服务本身一直是好的：`- id: skill`（dsh-skill）在全局层没被关，所以适配器那句 `ctx.inject(['skills'])` 一直挂着，5 份文档也一直在 catalog 里等着——缺的只是把 catalog 读出来的那个工具。
+
+### 引用的图从来没落地（2026-11-17 生产，连着投诉三次）
+
+11:20 / 11:26 / 11:34 三轮都在同一件事上卡住，它三次回的都是「引用那张图我看不到内容」：
+
+```
+turn 325: They quote an image from 大 and ask me to look into it. I can't see the quoted image.
+          → 引用那张图我看不到内容，让他把报错截图直接发出来喵
+turn 331: They keep asking me to read a quoted image. I can't see.
+```
+
+**不是工具缺了，也不是下载不出去。** 两层证据：
+
+- 直接发的图一直在落地：`/srv/super110-dsh/super110/inbox` 里 73 个文件，最新几个和入站时间对得上；真实 QQ 图 URL（`multimedia.nt.qq.com.cn/download?...&rkey=…`）在容器里实测能下、能认出 PNG（81KB / 417KB 两个文件）。
+- 但会话里 `<msg>` 正文提到 `[图片]` 的 10 条报文中，带 `<image path=…>` 的只有 3 条，而没带的**每一条都是** `[引用 某人：\[图片\]]`。
+
+根因在 `resolveQuote`：`source.message()` 返回的 `HistoryEntry` 带着 `attachments`，取的时候只要了 `text`，附件拿到手就丢了。于是引用一条截图，报文里只剩七个字符的占位符——`read_image` 无路可走，模型说「看不到」是照实回答。
+
+修法（`fix(core): 引用的图片也落地`）：落地那段抽成 `Orchestrator.land()`，被引用的附件走同一份（同目录，模型在同一轮里按路径读）；`renderInbound` 把已落地的标签写进引用的方括号里：
+
+```
+[引用 大(3859096696)：[图片] <image path="/srv/super110-dsh/super110/inbox/….jpg" name="….jpg"/>]
+```
+
+没落地的不写——一个不存在的路径比占位符更难查。用例 `lands a quoted picture` 断言的是磁盘上的字节，不是那句话本身。
+
+**同一类漏还留着两处，按 YAGNI 先不动**：上文（`<context>`）里的 `[图片]` 和 `super110_forward` 展开出来的图同样没有路径。前者要按 `leadUpCount` × 每条下载，后者是把一整段转发全落一遍；等真有人那么用再说。
 
 ### 关于 `super boundary: none of the work tools are present`
 

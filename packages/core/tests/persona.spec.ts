@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CHAT_NEGATIVE_RULES,
   IDENTITY_RULE,
   PERSONA,
   SEND_RULES,
@@ -92,6 +93,42 @@ describe('renderChannelStyle', () => {
     const chat = renderChannelStyle('onebot')
     expect(chat).toContain('不能没有')
     expect(chat).toContain('自己断句')
+  })
+
+  it('names every line the operator called out, instead of asking for "natural"', () => {
+    // These were lifted verbatim from the bot's own replies: the short verdicts,
+    // the compared weights, the pretended ledger, the pretended concessions. A
+    // ban that names the shape but drops the example is a ban the model reads as
+    // advice; the operator's list is the acceptance criteria.
+    const calledOut = [
+      '这句话稳', '很平', '稳', '很直', '说的比谁都响', '这句话接的漂亮', '什么心思都写着',
+      '比之前的都重', '比之前的都轻', '比之前的都强',
+      '比刚才重', '比刚才轻', '比刚才稳', '比刚才平', '声音没抖，但比刚才稳',
+      'A 比 B 沉', 'A 比 B 重', 'A 比 B 稳', 'A 比 B 轻',
+      '我记下了', '我记得了', '我记住了', '这个账我记住了', '他记得这事',
+      '这话我留着', '这话我收下了', '这话我记下了', '你这句话我记着',
+      '行，我认', '我认', '认你', '认下来', '认这个', '认得实', '就是认了', '行，XXX',
+      '我不拦', '我不催你', '不催', '你掂量', '你自己掂量', '收不回去',
+      '回去睡', '睡吧，我守着', '你去，我跟', '我跟',
+      '这句话我不接', '没接你那句', '问别人还是问自己', '还是你自己想明白的',
+    ]
+    for (const line of calledOut) expect(CHAT_NEGATIVE_RULES).toContain(line)
+  })
+
+  it('says what those lines have in common, not only that they are banned', () => {
+    // Forty quotes with no diagnosis is a list the model will paraphrase around.
+    // The habit underneath — three words of composure in place of an answer —
+    // is what it has to recognise in the sentence it is about to type.
+    expect(CHAT_NEGATIVE_RULES).toContain('装出')
+    expect(CHAT_NEGATIVE_RULES).toContain('直接说内容')
+  })
+
+  it('carries the ban into chats and keeps it out of the review lane', () => {
+    expect(renderChannelStyle('onebot')).toContain('这句话稳')
+    expect(renderChannelStyle(undefined)).toContain('这句话稳')
+    // A code review does not talk like this and already forbids the voice that
+    // does; forty quoted lines there would be weight spent on nothing.
+    expect(renderChannelStyle('github')).not.toContain('禁句')
   })
 
   it('leaves the code channel free to be long', () => {

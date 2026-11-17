@@ -181,6 +181,37 @@ function failureOf(response: OneBotResponse): string {
 }
 
 /**
+ * Read the `params` argument as an object, whatever shape the model sent.
+ *
+ * Models serialize a nested argument surprisingly often — literally
+ * `"{\"group_id\": \"1\"}"` — and every one of those calls used to bounce as
+ * `bad-params` with the parameters sitting in plain sight inside the string. The
+ * intent is unambiguous there, so it is parsed instead of refused; a string that
+ * is not JSON still gets a sentence explaining what was expected.
+ *
+ * @param raw - whatever arrived in `params`.
+ * @returns the parameters, or the message to answer with when it is not one.
+ */
+function paramsOf(raw: unknown): Record<string, unknown> | string {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed === '') return {}
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      // Falls through to the sentence below.
+    }
+    return 'params 要是一个对象：例如 { "group_id": "747348481" }。传进来的那段字符串不是 JSON 对象。'
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>
+  return 'params 要是一个对象（键值对），不是数组也不是数字。'
+}
+
+/**
  * The QQ interface as a single tool.
  *
  * The description carries the boundary rather than the parameter list: a model
@@ -205,9 +236,15 @@ export function onebotTool(options: OnebotToolOptions) {
         description: 'OneBot 动作名，例如 set_group_ban、get_group_member_list、send_group_msg。',
       },
       params: {
+        // Free-form JSON, not `type: 'object'`, and the difference matters: an
+        // object schema is validated before `execute` runs, so a model that
+        // serializes the object into a string never reaches the code that could
+        // accept it — it gets the framework's "must be an object" instead. Here
+        // the shape is handled below, where the intent is still readable.
         type: 'json',
         description:
-          '该动作自己的参数对象，原样传给实现，例如 { group_id: "747348481", user_id: "1234567", duration: 60 }。没有参数就省略。',
+          '该动作自己的参数对象，直接给对象（不要把对象序列化成字符串），例如'
+          + ' { group_id: "747348481", user_id: "1234567", duration: 60 }。没有参数就省略。',
       },
     },
     output: {
@@ -230,11 +267,10 @@ export function onebotTool(options: OnebotToolOptions) {
           message: action + ' 在 deniedActions 里：这个动作做了就没法从外面撤销，要放行得改配置。',
         } as unknown as JsonValue
       }
-      const raw = args.params
-      if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) {
-        return { ok: false, reason: 'bad-params', message: 'params 要是一个对象（键值对），不是字符串也不是数组。' } as unknown as JsonValue
+      const params = paramsOf(args.params as unknown)
+      if (typeof params === 'string') {
+        return { ok: false, reason: 'bad-params', message: params } as unknown as JsonValue
       }
-      const params = (raw ?? {}) as Record<string, unknown>
 
       let response: OneBotResponse
       try {

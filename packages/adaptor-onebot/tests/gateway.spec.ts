@@ -79,10 +79,23 @@ describe('super110_onebot', () => {
     expect(sent).toEqual([])
   })
 
-  it('refuses parameters that are not an object', async () => {
+  it('parses parameters that arrived as a JSON string', async () => {
+    // GLM5.2N sends `"{\"user_id\": \"1\"}"` often enough that refusing it
+    // rejected every call that carried parameters at all.
+    const { tool, sent } = toolOf({ status: 'ok', retcode: 0, data: null })
+    const result = (await tool.execute({
+      action: 'send_poke',
+      params: '{"user_id": "3942560366"}',
+    } as unknown as { action: string })) as Record<string, unknown>
+    expect(result['ok']).toBe(true)
+    expect(sent).toEqual([{ action: 'send_poke', params: { user_id: '3942560366' } }])
+  })
+
+  it('refuses a parameters string that is not JSON, and says what it wanted', async () => {
     const { tool, sent } = toolOf({ status: 'ok', retcode: 0 })
-    const result = (await tool.execute({ action: 'get_group_list', params: 'group_id=1' })) as Record<string, unknown>
+    const result = (await tool.execute({ action: 'get_group_list', params: 'group_id=1' } as unknown as { action: string })) as Record<string, unknown>
     expect(result['reason']).toBe('bad-params')
+    expect(String(result['message'])).toContain('JSON')
     expect(sent).toEqual([])
   })
 

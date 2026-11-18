@@ -195,6 +195,42 @@ describe('reply routing when several conversations wait', () => {
     expect(h.delivered).toHaveLength(1)
   })
 
+  it('does not answer into a waiting group when the wake came from another one', async () => {
+    const h = await ready()
+    // Group A asked, was answered, and its work went out to a worker.
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.reply.execute({ text: '在的', to: 'group:100' })
+    // Group B is now the one waiting.
+    await h.service.ingest('mem', 'default', event(groupB, { eventId: 'm-2' }))
+    // The wake that follows belongs to A's ticket, not to B's question. This is
+    // the shape that used to misfire: "the only conversation waiting" was B, so
+    // A's finished work was delivered to B and B was retired as answered.
+    h.service.notify('下属已经干完 tk-1', '下属完成 tk-1', groupA)
+
+    const result = await h.reply.execute({ text: '甲群那件事做完了' })
+    expect(result['ok']).toBe(false)
+    expect(result['reason']).toBe('ambiguous-target')
+    expect(h.delivered).toHaveLength(1)
+
+    // Named, it goes to A.
+    const named = await h.reply.execute({ text: '甲群那件事做完了', to: 'mem:default:group:100' })
+    expect(named['ok']).toBe(true)
+    expect(h.delivered.at(-1)?.thread.channelId).toBe('100')
+  })
+
+  it('answers the conversation a notice names even when nobody is owed a reply', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    await h.reply.execute({ text: '在的' })
+    // Nothing is waiting now, but this turn was woken by a notice that says
+    // which conversation it is about — that is enough to speak there.
+    h.service.notify('票据 tk-1 有结果', '票据 tk-1', groupA)
+
+    const result = await h.reply.execute({ text: '甲群那件事做完了' })
+    expect(result['ok']).toBe(true)
+    expect(h.delivered.at(-1)?.thread.channelId).toBe('100')
+  })
+
   it('still answers a single waiting conversation without a target', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
@@ -224,6 +260,22 @@ describe('reply targets come from the listening lists, not from history', () => 
     const message = String(result['message'])
     expect(message).toContain('group:100')
     expect(message).toContain('private:900')
+  })
+
+  it('refuses a short address that fits two conversations', async () => {
+    // The same id on two platforms: a bare `group:100` names neither, and
+    // picking the first one remembered is how a QQ group number becomes a
+    // Telegram chat.
+    const h = await readyWith({ listen: ['mem:default:group:100', 'other:default:group:100'] })
+    await h.service.ingest('mem', 'default', event(groupA))
+
+    const short = await h.reply.execute({ text: '好', to: 'group:100' })
+    expect(short['reason']).toBe('unknown-target')
+    expect(h.delivered).toHaveLength(0)
+
+    const full = await h.reply.execute({ text: '好', to: 'mem:default:group:100' })
+    expect(full['ok']).toBe(true)
+    expect(h.delivered[0]?.thread.source).toBe('mem')
   })
 
   it('says the deployment can speak nowhere instead of naming a format', async () => {

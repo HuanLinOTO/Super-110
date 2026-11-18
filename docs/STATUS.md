@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-17 · `pnpm check` = **1361 tests passed / 2 skipped / 103 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-18 · `pnpm check` = **1367 tests passed / 2 skipped / 103 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -158,19 +158,24 @@ turn 331: They keep asking me to read a quoted image. I can't see.
 | 召回（`session_search` 等 5 个工具） | 装 `@deepseek-ai/dsh-session-query` + `-sqlite` + `tool-session-query`，并在 profile 里用 `- insert:` 新增行。真机工具面已出现 `session_search / session_event_search / session_trace / session_event_trace / session_event_read` |
 | 压缩与 spill | 用现成的：`dsh-compaction-basic`（默认 bundle 启用）+ `dsh-output-retention`。`dsh-spill-policy` 在 0.2.2-rc.1 里不存在，plan 的包名是记错了 |
 
-## 回话发到哪个群：三个状态
+## 回话发到哪个群：默认目标跟着唤醒走
 
-Super 一个会话承载所有群，所以「回给谁」不能靠猜。规则是**只在安全时给默认值**：
+Super 一个会话承载所有群，所以「回给谁」不能靠猜。默认值只有一个来源：**这一轮是为哪个会话被叫起来的**（`Orchestrator.turnThread`）。入站消息带着自己的会话，下属完工的 notice 带着票所属的会话，面板戳什么都不带。
 
-| 待回复的会话数 | 省略 `to` 的行为 |
-|---|---|
-| 1 | 发给那一个 |
-| ≥2 | **拒绝**，返回 `ambiguous-target` 并列出候选（`group:100`、`private:900`…） |
-| 0（例如从 Web UI 戳它） | **拒绝**（`no-thread`），并列出能发的会话——没有任何地方在等这一轮，答复留在面板里 |
+| 这一轮怎么来的 | 还有别的会话在等回话吗 | 省略 `to` 的行为 |
+|---|---|---|
+| 某个会话的消息叫起来的 | 没有 | 发给它 |
+| 下属完工的 notice，票只属于一个会话 | 没有 | 发给它 |
+| notice 跨多个会话 / 面板戳 / 主题 | — | **拒绝**（`no-thread`），列出能发的地址 |
+| 上面任一种 | 有 | **拒绝**（`ambiguous-target`），列出本轮来源与全部等待者，让人点名 |
+
+**2026-11-18：「老是发错群」——默认目标盯的是队列，不是这一轮。** 旧规则是「唯一在等回话的那个会话」。它把两件不同的事当成一件：谁欠着答复，和这一轮在说谁。A 群的活派下去了、A 还欠着答复，B 群这时问了句话；A 的票完工，notice 进来，模型省略 `to` ——「唯一等待者」只有 B，于是 A 的完工汇报落进了 B，而那条是 conclusion，B 还被从欠账里划掉：问过的那个群没等到答复，干完的那个群也没收到结果。修法不是再挑一遍，而是让默认值有出处：唤醒自带会话，省略 `to` 只在这个会话上成立，只要还有别人在等就必须点名。
+
+同一条改动的另一半是候选与 hint 的一致性：入站报文的 `reply_to` 以前写成 `channel:channel_id`（`persona.ts` 里还写着「这是唯一一处猜错就发错群的地方」），而工具的候选列表印的是四段全地址——同一个字段两种格式，短的那种还恰好能解析成功。现在两边都只写四段全地址；`findThread` 对 `group:100` 和裸 id 这类短地址**只在唯一命中时**才算地址，两处同号一律 `unknown-target`（一个 QQ 群号可以正好是别人的 Telegram 私聊 id）。
 
 
 **2026-11-16 的事故与修法**：第三态原本是「发给最后说话的那个会话」，理由是「从面板戳它总得回个地方」。实测把它变成了事故：部署验证时从面板发了两句测试指令，答案被投进了**两个真实群**（憨憨的猫窝、小明的科研猫咖 - 1群，共四条）——每个 turn 的「最后说话的会话」都是当时刚冒过一句的那个群，其中一个还是陌生人的群。没有任何地方在等那一轮，答复就不该落到任何会话里。`currentReplyThread()` 现在零等待直接返回 `undefined`，`super110_reply` 回 `no-thread` 并列出能发的目标；要主动发到别处必须点名。
-每条入站消息都带 `reply_to="channel:channel_id"` 属性，模型直接抄进 `to`。`progress` 不清账（「还在查」不算回答），只有 `conclusion` 才把一个会话从待回复里移走。`to` 指向一个它没见过的会话时返回 `unknown-target`，**绝不回落到最新那条**。
+每条入站消息都带 `reply_to="source:instance:channel:channel_id"` 全地址，模型直接抄进 `to`。`progress` 不清账（「还在查」不算回答），只有 `conclusion` 才把一个会话从待回复里移走。`to` 指向一个它没见过的会话时返回 `unknown-target`，**绝不回落到最新那条**。
 
 ## 一处与计划的诚实偏差：`super110_wait`
 

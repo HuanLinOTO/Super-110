@@ -143,7 +143,7 @@ describe('Telegram update end to end', () => {
     await until(() => h.followups.length === 1)
     const prompt = h.followups[0] ?? ''
     expect(prompt).toContain('channel_id="' + String(GROUP) + '"')
-    expect(prompt).toContain('reply_to="group:' + String(GROUP) + '"')
+    expect(prompt).toContain('reply_to="telegram:default:group:' + String(GROUP) + '"')
     expect(prompt).toContain('channel_name="sharepoint"')
     expect(prompt).toContain('sender="某甲(10001)"')
     expect(prompt).toContain('白屏了')

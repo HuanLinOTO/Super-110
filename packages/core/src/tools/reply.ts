@@ -11,13 +11,22 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { threadLabel, type ThreadRef } from '../domain/model.ts'
+import { threadKey, threadLabel, type ThreadRef } from '../domain/model.ts'
 import { attachmentOf } from '../outbound/reply.ts'
 import type { ReplyKind, ReplyOrchestrator } from '../outbound/reply.ts'
 
 export interface ReplyToolOptions {
   readonly orchestrator: ReplyOrchestrator
-  /** The thread the last wake came from — where a reply goes when none is named. */
+  /**
+   * The conversation the current turn was woken for — where a reply goes when
+   * none is named.
+   *
+   * Not "the conversation that happens to be waiting": a turn can be woken by a
+   * worker reporting back about one group while another group is the one
+   * standing in the queue, and that is exactly how an answer ends up in the
+   * wrong chat. Undefined when the turn belongs to no single conversation (a
+   * panel poke, several tickets at once).
+   */
   readonly currentThread: () => ThreadRef | undefined
   /** Resolve an explicit `to` hint against the addressable conversations. */
   readonly resolveThread: (hint: string) => ThreadRef | undefined
@@ -61,8 +70,8 @@ export function replyTool(options: ReplyToolOptions) {
       to: {
         type: 'string',
         description:
-          '可选。要发到哪个会话：channel_id，或完整的 platform:instance:channel:channel_id。'
-          + '只有唯一一个会话在等你回话时才能省略；要主动发给别处，必须点名。',
+          '可选。要发到哪个会话：完整的 platform:instance:channel:channel_id（就是 reply_to 那个字符串）。'
+          + '省略它只表示回给这一轮叫你的那个会话，而且没有别的会话在等；要主动发给别处，必须点名。',
       },
     },
     output: {
@@ -85,32 +94,43 @@ export function replyTool(options: ReplyToolOptions) {
             '。省略 to 只会发回唯一在等你回话的那个会话。',
         }
       }
-      // No `to` is only safe when exactly one conversation is waiting. With two
-      // groups in flight, "the most recent thread" is a coin flip, and a reply
-      // in the wrong group is unrecoverable — the bot has already spoken there.
-      const thread = explicit ?? (args.to === undefined ? options.currentThread() : undefined)
+      // No `to` means "the conversation this turn is about", which the wake
+      // names. It does *not* mean "whoever is waiting": with one group in the
+      // queue and a worker reporting from another, those are two different
+      // rooms, and a reply in the wrong one is unrecoverable — the bot has
+      // already spoken there.
+      const turn = options.currentThread()
+      const thread = explicit ?? turn
       if (!thread) {
-        if (waiting.length > 1) {
-          return {
-            ok: false,
-            reason: 'ambiguous-target',
-            message:
-              '现在有 ' + String(waiting.length) + ' 个会话在等你回话，必须用 to 指定其中一个（就是那条用户消息里的 reply_to）：' +
-              waiting.map(threadLabel).join('、'),
-            candidates: waiting.map((entry) => ({
-              reply_to: threadLabel(entry),
-              ...(entry.channelName === undefined ? {} : { channel_name: entry.channelName }),
-            })),
-          }
-        }
         const known = options.addressable()
         return {
           ok: false,
           reason: 'no-thread',
           message: known.length === 0
             ? '没有可发送的会话：名单是空的，也没见过任何会话。'
-            : '现在没有人在等你回话，用 to 指定发给谁：' +
+            : '这一轮不是某个会话叫起来的（比如从面板戳它），省略 to 无处可回，要发给谁就在 to 里点名：' +
               known.map(threadLabel).join('、'),
+        }
+      }
+      // The turn's own conversation is the default, but only while it is the
+      // only one owed an answer. Anything else waiting has to be named: the
+      // default is a fact about this turn, not permission to pick a room.
+      if (args.to === undefined) {
+        const others = waiting.filter((entry) => threadKey(entry) !== threadKey(thread))
+        if (others.length > 0) {
+          const candidates = [thread, ...others]
+          return {
+            ok: false,
+            reason: 'ambiguous-target',
+            message:
+              '这一轮是 ' + threadLabel(thread) + ' 叫的，但还有别的会话在等你回话：' +
+              others.map(threadLabel).join('、') +
+              '。要发到哪儿必须用 to 点名（就是那条用户消息里的 reply_to）。',
+            candidates: candidates.map((entry) => ({
+              reply_to: threadLabel(entry),
+              ...(entry.channelName === undefined ? {} : { channel_name: entry.channelName }),
+            })),
+          }
         }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind

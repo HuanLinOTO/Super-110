@@ -184,6 +184,26 @@ export class Orchestrator {
   /** What each instance was started with, so {@link reconnectSource} can replay it. */
   private readonly sourceConfigs = new Map<string, unknown>()
   private lastThread: ThreadRef | undefined
+  /**
+   * The conversation this turn was woken *for*, as opposed to the one that
+   * happens to be waiting.
+   *
+   * These are two different questions and only one of them can be answered by
+   * looking at the queue: with one group waiting and a worker reporting back
+   * from another, "the only conversation waiting" is the wrong room. Every wake
+   * names its own source — a person's message names its thread, a finished
+   * ticket names the threads it was filed for, a panel poke names none — so the
+   * default target is a fact carried by the wake rather than a guess about the
+   * queue. Cleared when its conclusion goes out, and undefined when the wake
+   * covers several conversations: then nothing may be assumed.
+   *
+   * The queue was the wrong oracle twice over. On 2026-11-16 "the last thread
+   * seen" answered a panel poke into two real groups, one of them a stranger's;
+   * the harder case was quieter — one group waiting while a worker reported
+   * back from another, where "the only conversation waiting" is a room that
+   * asked nothing and the group that did is left reading silence.
+   */
+  private turnThread: ThreadRef | undefined
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -300,7 +320,7 @@ export class Orchestrator {
         agentCtx.tools.register(
           replyTool({
             orchestrator: this.replies,
-            currentThread: () => this.currentReplyThread(),
+            currentThread: () => this.turnThread,
             resolveThread: (hint) => this.findThread(hint),
             awaiting: () => [...this.awaitingReply.values()],
             addressable: () => this.addressable(),
@@ -308,6 +328,12 @@ export class Orchestrator {
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind !== 'conclusion') return
               this.awaitingReply.delete(threadKey(thread))
+              // The turn's question is answered, so the next wake has to name
+              // its own source instead of inheriting this one: a panel poke
+              // after a delivery must not speak into the last answered group.
+              if (this.turnThread !== undefined && threadKey(this.turnThread) === threadKey(thread)) {
+                this.turnThread = undefined
+              }
               this.closeDelivered(thread)
             },
           }),
@@ -825,7 +851,13 @@ export class Orchestrator {
         },
       }),
     )
+    // This turn was woken by a message from exactly this conversation, so it is
+    // what a reply without a target means. Recorded beside the debt, not
+    // derived from it: what is owed and what this turn is about are two facts,
+    // and reading the second off the first is how one group's answer landed in
+    // another's chat.
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
+    this.turnThread = trigger.thread
     this.lastWakeAt = Date.now()
     this.watchForSilence(agent, trigger.thread)
     return this.finish(trigger, 'woken')
@@ -952,10 +984,20 @@ export class Orchestrator {
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
     const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
+    // The ticket knows who asked, so the nudge says where the answer belongs.
+    // One conversation among them and it is the default target; several, and
+    // the wake names no room at all — a turn that covers two groups cannot pick
+    // one of them to speak in.
+    const threads = new Map<string, ThreadRef>()
+    for (const ticket of tickets) {
+      for (const entry of ticket.threads) threads.set(entry.key, entry.thread)
+    }
+    const only = threads.size === 1 ? [...threads.values()][0] : undefined
     this.notify(
       '<notice>下属已经干完，结果还没交给人：' + lines +
         '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
+      only,
     )
   }
 
@@ -967,10 +1009,15 @@ export class Orchestrator {
    *
    * @param text - the notice, already phrased for the model.
    * @param summary - one line for the transcript row; defaults to the text.
+   * @param thread - the conversation this notice is about, when it is about
+   * one. A notice that names its room makes a reply without a target mean that
+   * room; one that names none (a panel poke, a topic nobody wrote in) leaves
+   * the default empty, which is the only honest answer for "say it somewhere".
    */
-  notify(text: string, summary?: string): void {
+  notify(text: string, summary?: string, thread?: ThreadRef): void {
     const agent = this.superSession.peek()
     if (agent === undefined) return
+    this.turnThread = thread
     agent.followup(
       createUserMessage({
         content: [{ type: 'text', text }],
@@ -1154,6 +1201,7 @@ export class Orchestrator {
     this.awaitingReply.clear()
     this.lastAttachments = []
     this.lastThread = undefined
+    this.turnThread = undefined
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -1465,24 +1513,6 @@ export class Orchestrator {
     else console.log(line)
   }
 
-  /**
-   * Where a reply with no explicit `to` should go.
-   *
-   * One waiting conversation: that one. Several or none: undefined, so the tool
-   * refuses and names what it would accept instead of picking.
-   *
-   * None used to fall back to the last thread seen, on the reasoning that a
-   * session poked from the Web UI has to answer *somewhere*. It does not have
-   * to, and on 2026-11-16 it answered into two real groups instead — one of
-   * them a stranger's — because "the last thread" was whatever had spoken five
-   * minutes earlier. Nothing was waiting on that turn, so nowhere was owed an
-   * answer: the answer belongs in the panel that asked.
-   */
-  private currentReplyThread(): ThreadRef | undefined {
-    const waiting = [...this.awaitingReply.values()]
-    return waiting.length === 1 ? waiting[0] : undefined
-  }
-
   private remember(thread: ThreadRef): void {
     this.lastThread = thread
     this.threads.set(threadKey(thread), thread)
@@ -1552,17 +1582,26 @@ export class Orchestrator {
     return [...out.values()]
   }
 
-  /** Resolve a model-supplied hint: the full key, `channel:id`, or a bare id. */
+  /**
+   * Resolve a model-supplied hint: the full address, or a short one it copied
+   * from somewhere older.
+   *
+   * The short forms (`group:100`, a bare `100`) are only an address when they
+   * point at exactly one conversation. A channel id is unique within a platform
+   * and nowhere else — a QQ group number is a number a Telegram private chat
+   * can also be — so two matches mean the hint names no room at all, and the
+   * honest answer is "unknown target, here is the list" rather than the room
+   * that happened to be remembered first.
+   */
   private findThread(hint: string): ThreadRef | undefined {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
+    const short: ThreadRef[] = []
     for (const thread of this.addressable()) {
-      if (threadLabel(thread) === trimmed) return thread
-      if (threadKey(thread) === trimmed) return thread
-      if (`${thread.channel}:${thread.channelId}` === trimmed) return thread
-      if (thread.channelId === trimmed) return thread
+      if (threadLabel(thread) === trimmed || threadKey(thread) === trimmed) return thread
+      if (`${thread.channel}:${thread.channelId}` === trimmed || thread.channelId === trimmed) short.push(thread)
     }
-    return undefined
+    return short.length === 1 ? short[0] : undefined
   }
 }
 
@@ -1671,8 +1710,8 @@ export class Super110 extends Service {
   }
 
   /** Put one notice into the resident session's inbox. */
-  notify(text: string, summary?: string): void {
-    this.core.notify(text, summary)
+  notify(text: string, summary?: string, thread?: ThreadRef): void {
+    this.core.notify(text, summary, thread)
   }
 
   /** Run one worker with no ticket behind it. */

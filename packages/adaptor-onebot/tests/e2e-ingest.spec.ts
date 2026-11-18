@@ -131,7 +131,7 @@ describe('OneBot event end to end', () => {
     expect(text).toContain('channel_id="747348481"')
     // The address the model copies into super110_reply's to: without it a reply
     // in a busy session is a guess.
-    expect(text).toContain('reply_to="group:747348481"')
+    expect(text).toContain('reply_to="onebot:default:group:747348481"')
     expect(text).toContain('channel_name="sharepoint"')
     expect(text).toContain('sender="某甲(10001)"')
     expect(text).toContain('白屏了')

@@ -150,7 +150,7 @@ describe('Slack events end to end', () => {
     expect(prompt).toContain('source="slack"')
     expect(prompt).toContain('channel="group"')
     expect(prompt).toContain('channel_id="' + GROUP + '"')
-    expect(prompt).toContain('reply_to="group:' + GROUP + '"')
+    expect(prompt).toContain('reply_to="slack:default:group:' + GROUP + '"')
     expect(prompt).toContain('sender="' + ALICE + '(' + ALICE + ')"')
     expect(prompt).toContain('addressed="true"')
     expect(prompt).toContain('白屏了')

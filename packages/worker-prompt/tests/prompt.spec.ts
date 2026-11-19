@@ -66,7 +66,10 @@ describe('worker prompt', () => {
   // reuse, so per-ticket copies paid the prefill again on every dispatch.
   it('carries the delivery contract, so no task message has to', () => {
     expect(WORK_RULES).toContain('不要反问')
-    expect(WORK_RULES).toContain('要人做决定就写清要人做什么')
+    expect(WORK_RULES).toContain('要人拍板就说清要他决定什么')
+    // The one tool a worker may reach its superior with. Without it the rule
+    // above is advice a worker cannot follow: it has no mouth to ask with.
+    expect(WORK_RULES).toContain('super110_report')
     expect(WORK_RULES).toContain('读者是另一个 AI 代理')
   })
 

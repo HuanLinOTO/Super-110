@@ -6,12 +6,12 @@ import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source
 import { Orchestrator } from '../src/service.ts'
 
 /**
- * The floor under the outbound tool, and its one dangerous neighbour.
+ * What happens to a turn that ends without using the only exit.
  *
- * A turn that answers in prose and stops used to leave a person watching a chat
- * window that never moves, so a turn that ends with the conversation still
- * waiting sends its last words out. The failure this file is about is the same
- * floor firing on a turn that had already answered — elsewhere, on purpose.
+ * It used to be answered for: the model's own prose went out as the conclusion.
+ * That guess spoke into a real group on 2026-11-19, so the loop no longer
+ * speaks — it tells the model the turn went silent and leaves the judgement to
+ * the one party that can make it.
  */
 
 function config(): Config {
@@ -48,11 +48,9 @@ interface ToolLike {
   execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-/** What the model wrote in prose this turn, as the session log would show it. */
-const PROSE = '查完了，私聊发你了：那个号近 24 小时 157 次请求，82% 在 copilot 那条'
-
 function harness() {
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
+  const inbox: string[] = []
   const definitions = new Map<string, ToolLike>()
   let goIdle: () => void = () => {}
   const idle = new Promise<void>((resolve) => {
@@ -61,7 +59,10 @@ function harness() {
   const agent = {
     status: 'idle' as 'idle' | 'running',
     session: { id: 'super110-super', header: { createdAt: 0 } },
-    followup: () => {},
+    followup: (message: { content?: { type: string; text?: string }[] }) => {
+      const text = (message.content ?? []).map((part) => part.text ?? '').join(' ')
+      inbox.push(text)
+    },
     cancel: () => {},
     whenIdle: () => idle,
   }
@@ -88,12 +89,7 @@ function harness() {
       restrict: () => () => {},
     },
     subagents: { startActivation: async () => ({ childId: 'w', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
-    get: (name: string) =>
-      name === 'sessionQuery'
-        ? {
-            filterEvents: async () => [{ type: 'assistant/message', text: PROSE }],
-          }
-        : undefined,
+    get: () => undefined,
   } as unknown as Context
 
   const source: SourceFactory = {
@@ -111,7 +107,7 @@ function harness() {
   }
 
   const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
-  return { service, definitions, delivered, source, goIdle }
+  return { service, definitions, delivered, inbox, source, goIdle }
 }
 
 const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
@@ -144,49 +140,39 @@ async function ready() {
   return { ...h, reply }
 }
 
-describe('the silence floor', () => {
-  it('sends the leftover prose when the turn never found the tool', async () => {
+describe('a turn that ends without using the tool', () => {
+  it('tells the model it said nothing, and names who is waiting', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
+    expect(h.inbox).toHaveLength(1)
     h.goIdle()
     await settle()
 
-    expect(h.delivered).toHaveLength(1)
-    expect(h.delivered[0]?.thread.channelId).toBe('100')
-    expect(String(h.delivered[0]?.message.text)).toContain('私聊发你了')
+    // Nothing was spoken into the conversation on the model's behalf — that is
+    // the whole point of removing the floor.
+    expect(h.delivered).toHaveLength(0)
+    // The model itself is told, with the address it would answer to.
+    expect(h.inbox).toHaveLength(2)
+    const reminder = h.inbox[1] ?? ''
+    expect(reminder).toContain('一条消息都没发')
+    expect(reminder).toContain('mem:default:group:100')
   })
 
-  it('leaves the prose alone when the turn already answered somewhere else', async () => {
+  it('says nothing when the turn used the tool, even for another conversation', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
-    // The owner asked for the details in a private chat, so the answer goes
-    // there and the group is still owed an acknowledgement.
-    const sent = await h.reply.execute({ text: '那个号 157 次请求，82% 在 copilot 那条', to: 'mem:default:group:200' })
+    const sent = await h.reply.execute({ text: '那个号 157 次请求', to: 'mem:default:group:200' })
     expect(sent['ok']).toBe(true)
     h.goIdle()
     await settle()
 
-    // The aside names channels the owner asked to keep out of the group. The
-    // floor must not decide the group is owed it just because the group is
-    // still waiting.
+    // The model found the exit. Whether the group that asked is content with
+    // what it did is not this loop's decision to make.
     expect(h.delivered).toHaveLength(1)
-    expect(h.delivered[0]?.thread.channelId).toBe('200')
+    expect(h.inbox).toHaveLength(1)
   })
 
-  it('still sends the prose when the turn only said "still looking"', async () => {
-    const h = await ready()
-    await h.service.ingest('mem', 'default', event(groupA))
-    // A progress line is not an answer, and a turn that ends on one leaves the
-    // person waiting exactly as a silent turn would.
-    await h.reply.execute({ text: '查着呢', kind: 'progress', to: 'mem:default:group:200' })
-    h.goIdle()
-    await settle()
-
-    expect(h.delivered).toHaveLength(2)
-    expect(h.delivered.at(-1)?.thread.channelId).toBe('100')
-  })
-
-  it('stays quiet once a conclusion has closed the conversation', async () => {
+  it('says nothing once the conversation has been answered', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
     await h.reply.execute({ text: '在的' })
@@ -194,6 +180,19 @@ describe('the silence floor', () => {
     await settle()
 
     expect(h.delivered).toHaveLength(1)
-    expect(h.delivered[0]?.thread.channelId).toBe('100')
+    expect(h.inbox).toHaveLength(1)
+  })
+
+  it('does not arm itself on the reminder it just sent', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    h.goIdle()
+    await settle()
+    // The reminder starts a turn of its own. If that turn armed another check,
+    // a model that stays silent would be nagged forever; only an inbound wake
+    // arms this, so the inbox stops at the reminder.
+    await settle()
+    expect(h.inbox).toHaveLength(2)
+    expect(h.delivered).toHaveLength(0)
   })
 })

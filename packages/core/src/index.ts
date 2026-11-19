@@ -27,6 +27,7 @@ export * from './outbound/router.ts'
 export * from './tools/history.ts'
 export * from './tools/reply.ts'
 export * from './tools/report.ts'
+export * from './tools/tell.ts'
 export * from './tools/wait.ts'
 export * from './domain/model.ts'
 export * from './domain/stage.ts'
@@ -383,7 +384,11 @@ export function apply(ctx: Context, config: Config): void {
   // boundary (SUPERVISOR_ALLOW) keeps it away from the side that must not have
   // it. A per-session registration would reach the router and nothing else —
   // see AGENTS.md, "工具放哪一层".
-  ctx.tools.register(reportTool({ reportFromWorker: (input) => service.reportFromWorker(input) }))
+  //
+  // Inside `effect`, like every other global registration in this repository: a
+  // reloaded plugin that left its old registration behind would hand the model
+  // two tools with one name.
+  ctx.effect(() => ctx.tools.register(reportTool({ reportFromWorker: (input) => service.reportFromWorker(input) })))
 
   // Open the resident session eagerly: it is the address every inbound message
   // goes to, so a failed open must be visible at startup rather than on the

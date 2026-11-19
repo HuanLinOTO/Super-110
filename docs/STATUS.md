@@ -1,6 +1,6 @@
 # 实现状态
 
-> 最后更新：2026-11-18 · `pnpm check` = **1367 tests passed / 2 skipped / 103 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
+> 最后更新：2026-11-19 · `pnpm check` = **1371 tests passed / 2 skipped / 104 spec files**，typecheck 覆盖 **16 个包**（core + 十个 adaptor + tool-md2img / panel / preset / worker-prompt / bundle）。
 
 ## DoD 对照
 
@@ -170,6 +170,12 @@ Super 一个会话承载所有群，所以「回给谁」不能靠猜。默认�
 | 上面任一种 | 有 | **拒绝**（`ambiguous-target`），列出本轮来源与全部等待者，让人点名 |
 
 **2026-11-18：「老是发错群」——默认目标盯的是队列，不是这一轮。** 旧规则是「唯一在等回话的那个会话」。它把两件不同的事当成一件：谁欠着答复，和这一轮在说谁。A 群的活派下去了、A 还欠着答复，B 群这时问了句话；A 的票完工，notice 进来，模型省略 `to` ——「唯一等待者」只有 B，于是 A 的完工汇报落进了 B，而那条是 conclusion，B 还被从欠账里划掉：问过的那个群没等到答复，干完的那个群也没收到结果。修法不是再挑一遍，而是让默认值有出处：唤醒自带会话，省略 `to` 只在这个会话上成立，只要还有别人在等就必须点名。
+
+**2026-11-19：「还是发错群」——兜底把模型的正文当成群发内容。** 上一节修完当天早上又错发一次，是另一条路：主人让「查下他最近 3.8 flash 模型响应渠道私聊发我」，模型做得很对——三条结论全部 `to=private:3509949348`——然后又在正文里写了一句「查完了，私聊发你了：那个号（站点 uid 240）近 24 小时 157 次……」。这句话没有走工具，于是 turn 结束时会话仍在等，`watchForSilence` 的兜底把它当作「模型忘了出口」的遗言，**发进了那个群**，渠道名和数字全部曝光。它在 07:59 自己翻群历史发现，撤回了其中两条，第三条撤回接口超时。
+
+修法：兜底只服务「这一轮根本没找到工具」的 turn。本轮已经发出过 conclusion（无论发去哪），exit 就是通的，正文是模型给自己的备注，不是没人能发的回答。`conclusionsSent` 计数在每次唤醒时记基线，turn 结束时相等才兜底；只发过 progress 的 turn 仍然兜底（「还在查」没有回答任何人）。另外 `notify` 也更新 `lastWakeAt`，兜底读的正文窗口才对得上这一轮。
+
+**这条路径此前没有任何测试覆盖**：测试 harness 的 agent 从不提供 `whenIdle`，`watchForSilence` 在测试里从第一行就 return 了。新文件 `packages/core/tests/silence-floor.spec.ts` 补上 harness 与四条用例，其中「本轮已在别处答复」那条在关掉修复后必然失败——它复现的就是 07:56 那次。
 
 同一条改动的另一半是候选与 hint 的一致性：入站报文的 `reply_to` 以前写成 `channel:channel_id`（`persona.ts` 里还写着「这是唯一一处猜错就发错群的地方」），而工具的候选列表印的是四段全地址——同一个字段两种格式，短的那种还恰好能解析成功。现在两边都只写四段全地址；`findThread` 对 `group:100` 和裸 id 这类短地址**只在唯一命中时**才算地址，两处同号一律 `unknown-target`（一个 QQ 群号可以正好是别人的 Telegram 私聊 id）。
 

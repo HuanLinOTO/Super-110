@@ -204,6 +204,16 @@ export class Orchestrator {
    * asked nothing and the group that did is left reading silence.
    */
   private turnThread: ThreadRef | undefined
+  /**
+   * How many conclusions the model has sent through the tool, ever.
+   *
+   * A counter rather than a flag, so a turn can remember where it started and
+   * ask "did anything go out since". Conclusions only: a progress line says
+   * "still looking", which is exactly the state the silence floor exists to end
+   * if the turn then stops. Read only by that floor, which has to tell "the
+   * model answered in prose" apart from "the model answered, just not here".
+   */
+  private conclusionsSent = 0
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -325,6 +335,7 @@ export class Orchestrator {
             awaiting: () => [...this.awaitingReply.values()],
             addressable: () => this.addressable(),
             onReplied: (thread, kind) => {
+              if (kind === 'conclusion') this.conclusionsSent += 1
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind !== 'conclusion') return
               this.awaitingReply.delete(threadKey(thread))
@@ -878,15 +889,28 @@ export class Orchestrator {
    * a turn that ends with the conversation still waiting sends its last words
    * out as the conclusion.
    *
+   * The floor is for the turn that *never found the tool*. On 2026-11-19 a
+   * turn did everything right — three replies to the owner's private chat, as
+   * asked — and then said "查完了，私聊发你了：…" in prose as an aside. The
+   * floor could not tell that apart from a model that had answered nowhere, so
+   * it delivered the aside to the group the wake came from, channel names and
+   * all. A turn that has already sent something has a working exit; its prose
+   * is a note to itself, not a message nobody could send.
+   *
    * @param agent - the resident agent, whose idleness marks the end of the turn.
    * @param thread - the conversation that wake was for.
    */
   private watchForSilence(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
     // A host without the seam (or a test double) simply has no floor under it.
     if (typeof agent.whenIdle !== 'function') return
+    const concludedAtWake = this.conclusionsSent
     void agent
       .whenIdle()
       .then(async () => {
+        // This turn already ended somewhere with a conclusion, so its prose is
+        // not an answer that failed to leave. A turn that only sent progress has
+        // not answered anybody and still gets the floor.
+        if (this.conclusionsSent !== concludedAtWake) return
         const key = threadKey(thread)
         // A conclusion already closed this conversation. With more than one
         // waiting, the leftover sentence does not say which of them it belongs
@@ -1018,6 +1042,9 @@ export class Orchestrator {
     const agent = this.superSession.peek()
     if (agent === undefined) return
     this.turnThread = thread
+    // A notice starts a turn too, so the floor below reads the words of this
+    // turn rather than the last thing said before the ticket finished.
+    this.lastWakeAt = Date.now()
     agent.followup(
       createUserMessage({
         content: [{ type: 'text', text }],

@@ -203,3 +203,25 @@ describe('buildWorkerTask', () => {
     expect(buildWorkerTask(ticket)).toContain('（未提供）')
   })
 })
+
+describe('ofWorker', () => {
+  it('finds the open ticket whose worker is this session', () => {
+    const board = new TicketBoard()
+    const ticket = board.create(draft({ workerSessionId: 'w-1' }), 1)
+    expect(board.ofWorker('w-1')?.id).toBe(ticket.id)
+  })
+
+  it('ignores an ended ticket, because a finished worker may not report', () => {
+    const board = new TicketBoard()
+    const ticket = board.create(draft({ workerSessionId: 'w-1' }), 1)
+    board.end(ticket.id, 'person', 'done', 2)
+    expect(board.ofWorker('w-1')).toBeUndefined()
+  })
+
+  it('answers with the newest ticket when a session id was reused', () => {
+    const board = new TicketBoard()
+    board.create(draft({ id: 'tk-1', workerSessionId: 'w-1' }), 1)
+    board.create(draft({ id: 'tk-2', workerSessionId: 'w-1' }), 5)
+    expect(board.ofWorker('w-1')?.id).toBe('tk-2')
+  })
+})

@@ -205,15 +205,13 @@ export class Orchestrator {
    */
   private turnThread: ThreadRef | undefined
   /**
-   * How many conclusions the model has sent through the tool, ever.
+   * How many replies the model has sent through the tool, ever.
    *
    * A counter rather than a flag, so a turn can remember where it started and
-   * ask "did anything go out since". Conclusions only: a progress line says
-   * "still looking", which is exactly the state the silence floor exists to end
-   * if the turn then stops. Read only by that floor, which has to tell "the
-   * model answered in prose" apart from "the model answered, just not here".
+   * ask "did anything go out since". Read only by the reminder below, whose
+   * whole question is "did this turn use the one exit at all".
    */
-  private conclusionsSent = 0
+  private repliesSent = 0
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -335,7 +333,7 @@ export class Orchestrator {
             awaiting: () => [...this.awaitingReply.values()],
             addressable: () => this.addressable(),
             onReplied: (thread, kind) => {
-              if (kind === 'conclusion') this.conclusionsSent += 1
+              this.repliesSent += 1
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind !== 'conclusion') return
               this.awaitingReply.delete(threadKey(thread))
@@ -870,7 +868,7 @@ export class Orchestrator {
     this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
     this.turnThread = trigger.thread
     this.lastWakeAt = Date.now()
-    this.watchForSilence(agent, trigger.thread)
+    this.remindUnansweredTurn(agent, trigger.thread)
     return this.finish(trigger, 'woken')
   }
 
@@ -885,83 +883,51 @@ export class Orchestrator {
    * chat window that never moves — and from their side that is not "the model
    * chose prose", it is "she stopped talking".
    *
-   * So the tool stays the only *intended* exit, and this is the floor under it:
-   * a turn that ends with the conversation still waiting sends its last words
-   * out as the conclusion.
+   * This used to deliver the model's own prose as the answer — a "floor" under
+   * the one exit, for a session too fresh to know the habit. On 2026-11-19 that
+   * floor spoke into a real group: a turn answered the owner's private chat
+   * three times as asked, then mentioned "查完了，私聊发你了：…渠道名…" in prose,
+   * and the floor delivered that aside to the group the wake came from. The
+   * prose was a note to itself; the guess that made it a message was this code.
    *
-   * The floor is for the turn that *never found the tool*. On 2026-11-19 a
-   * turn did everything right — three replies to the owner's private chat, as
-   * asked — and then said "查完了，私聊发你了：…" in prose as an aside. The
-   * floor could not tell that apart from a model that had answered nowhere, so
-   * it delivered the aside to the group the wake came from, channel names and
-   * all. A turn that has already sent something has a working exit; its prose
-   * is a note to itself, not a message nobody could send.
+   * So it no longer speaks. A turn that ends without using the tool gets told
+   * that it did, and decides for itself whether a person is owed anything —
+   * which is the one judgement the model can make and this loop cannot. The
+   * reminder names the conversations still waiting, addresses included, so
+   * answering it is one copy rather than a lookup.
+   *
+   * Only an inbound wake arms this (see {@link admit}), and the reminder starts
+   * a turn that arms nothing: a model that stays silent after being told once
+   * is not nagged in a loop.
    *
    * @param agent - the resident agent, whose idleness marks the end of the turn.
    * @param thread - the conversation that wake was for.
    */
-  private watchForSilence(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
-    // A host without the seam (or a test double) simply has no floor under it.
+  private remindUnansweredTurn(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
+    // A host without the seam (or a test double) simply has no reminder.
     if (typeof agent.whenIdle !== 'function') return
-    const concludedAtWake = this.conclusionsSent
+    const sentAtWake = this.repliesSent
     void agent
       .whenIdle()
-      .then(async () => {
-        // This turn already ended somewhere with a conclusion, so its prose is
-        // not an answer that failed to leave. A turn that only sent progress has
-        // not answered anybody and still gets the floor.
-        if (this.conclusionsSent !== concludedAtWake) return
-        const key = threadKey(thread)
-        // A conclusion already closed this conversation. With more than one
-        // waiting, the leftover sentence does not say which of them it belongs
-        // to, and guessing sends a private answer into the wrong room.
-        if (!this.awaitingReply.has(key) || this.awaitingReply.size > 1) return
-        const text = await this.lastAssistantText()
-        if (text === undefined) return
-        this.hostLog('warn', 'super answered without the reply tool; sending its last words')
-        const result = await this.replies.send({ thread, kind: 'conclusion', text })
-        if (!result.ok) {
-          this.hostLog('warn', 'the leftover answer could not be sent: ' + result.message)
-          return
-        }
-        this.awaitingReply.delete(key)
-        this.closeDelivered(thread)
+      .then(() => {
+        // The exit was used, somewhere, for something. Whether that was enough
+        // is the model's call, not a rule about which thread got the words.
+        if (this.repliesSent !== sentAtWake) return
+        // Answered or retired by other means: there is nothing to remind about.
+        if (!this.awaitingReply.has(threadKey(thread))) return
+        const waiting = [...this.awaitingReply.values()]
+        this.hostLog('warn', 'super ended a turn without replying; reminding it (' + String(waiting.length) + ' waiting)')
+        this.notify(
+          '<notice>这一轮你一条消息都没发。' +
+            '还在等你回话的是：' + waiting.map(threadLabel).join('、') + '。' +
+            '该回就用 super110_reply 发（to 直接抄上面的地址）；这一轮本来就不需要说话，就忽略这条。</notice>',
+          '这一轮没有回话',
+          thread,
+        )
       })
       .catch((error: unknown) => {
-        this.hostLog('warn', 'silence watch failed: ' + (error instanceof Error ? error.message : String(error)))
+        this.hostLog('warn', 'unanswered-turn check failed: ' + (error instanceof Error ? error.message : String(error)))
       })
-  }
-
-  /**
-   * The last thing Super actually wrote, read back from the session log.
-   *
-   * Read rather than captured: the event log is already the record of what was
-   * said, and a second copy maintained in memory would be one more thing that
-   * can disagree with it.
-   *
-   * @returns the text, or undefined when the deployment cannot read its own log.
-   */
-  private async lastAssistantText(): Promise<string | undefined> {
-    const query = this.options.ctx.get?.('sessionQuery') as
-      | {
-          filterEvents?: (
-            id: string,
-            filters: readonly { kind: 'time'; from?: number | undefined; to?: number | undefined }[],
-          ) => Promise<readonly { type: string; text: string }[]>
-        }
-      | undefined
-    if (typeof query?.filterEvents !== 'function') return undefined
-    try {
-      const documents = await query.filterEvents(this.superSession.sessionId, [
-        { kind: 'time', from: this.lastWakeAt },
-      ])
-      const said = documents.filter((doc) => doc.type === 'assistant/message' && doc.text.trim() !== '')
-      const last = said[said.length - 1]
-      return last === undefined ? undefined : last.text.trim()
-    } catch (error: unknown) {
-      this.hostLog('warn', 'could not read what super said: ' + (error instanceof Error ? error.message : String(error)))
-      return undefined
-    }
   }
 
   /**
@@ -1042,8 +1008,9 @@ export class Orchestrator {
     const agent = this.superSession.peek()
     if (agent === undefined) return
     this.turnThread = thread
-    // A notice starts a turn too, so the floor below reads the words of this
-    // turn rather than the last thing said before the ticket finished.
+    // A notice starts a turn too, so the watchdog's clock for "how long has
+    // this turn been running" starts here rather than inheriting the age of the
+    // turn that finished before it.
     this.lastWakeAt = Date.now()
     agent.followup(
       createUserMessage({

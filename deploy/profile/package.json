@@ -2,6 +2,9 @@
   "name": "dsh-profile-prod",
   "private": true,
   "dependencies": {
+    "@deepseek-ai/dsh-command-compact": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-compaction-basic": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-compaction-tool-result-pruner": "0.2.2-rc.1",
     "@deepseek-ai/dsh-session-query": "0.2.2-rc.1",
     "@deepseek-ai/dsh-session-query-sqlite": "0.2.2-rc.1",
     "@deepseek-ai/dsh-tool-session-query": "0.2.2-rc.1",

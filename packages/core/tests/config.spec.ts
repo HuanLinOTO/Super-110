@@ -23,7 +23,7 @@ describe('plugin identity', () => {
 
   it('injects exactly the seams the resident session needs, so a profile lacking them skips the plugin instead of half-starting', () => {
     expect([...inject].sort()).toEqual(
-      ['agents', 'subagents', 'permissionPresets', 'sessionTitle', 'systemPrompt', 'workspaceRegistry'].sort(),
+      ['agents', 'subagents', 'permissionPresets', 'sessionTitle', 'systemPrompt', 'workspaceRegistry', 'tools'].sort(),
     )
   })
 })

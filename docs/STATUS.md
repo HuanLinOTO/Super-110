@@ -24,6 +24,7 @@
 
 配套 5 份随包 skill（`onebot` / `onebot-message` / `onebot-group` / `onebot-member` / `onebot-file`），其中 `onebot` 带 156 个动作的参数速查表（从 NapCat 自己的 payloadSchema 生成）；provider 装进真的 `SkillRegistry` 有测试。**没连真机**：本机没有可连的 NapCat，待部署后验一次 `get_group_member_list`、一次 `set_group_ban` 再解、以及 router 会话里出现 catalog |
 | 12 | 注释语言与用例名统一 | **达成** | 五个新包起步时按「中文注释」写（那是错的指示），后来全部转英文——仓库既有风格是英文注释 + 中文 `Config.description/comment` + 中文文档。用例名也统一英文（唯一保留的中文是 `[图片]` 这类断言对象本身） |
+| 14 | worker 与 Super 双向通信 | **达成** | `super110_report` 全局注册（worker 继承、router 被白名单挡掉）、`super110_tell` 走 `sendMessage`、`super110_peek` 走 `sessionQuery`。两种汇报都 `notify` 唤醒——没人叫醒 Super，worker 中途说的话就等于没说过；唤醒不等于必须回话，`remindUnansweredTurn` 只由真人消息 arm。 |
 
 ## 真机证据（独立 `DSH_HOME` = `.dsh-dev`）
 

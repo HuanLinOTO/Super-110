@@ -116,6 +116,22 @@ export class TicketBoard {
   }
 
   /**
+   * The open ticket whose worker is this session.
+   *
+   * A worker knows one thing about itself — its own session id — and this is the
+   * only place that id is mapped back onto a ticket. Newest wins when a retried
+   * ticket reused an id: the live worker is the one that just started.
+   *
+   * @param sessionId - the worker's session id.
+   * @returns the ticket, or undefined when this session is nobody's worker.
+   */
+  ofWorker(sessionId: string): Ticket | undefined {
+    return [...this.tickets.values()]
+      .filter((ticket) => ticket.status === 'open' && ticket.workerSessionId === sessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  }
+
+  /**
    * Apply one mutation.
    *
    * @param id - ticket id.

@@ -509,3 +509,44 @@ describe('service surface', () => {
   })
 
 })
+
+describe('reportFromWorker', () => {
+  /** A service with one dispatched ticket whose worker is still running. */
+  async function working() {
+    const h = harness({ workerPending: true })
+    await h.service.start()
+    await h.service['dispatcher'].dispatch({
+      goal: '查清楚白屏原因',
+      threads: [{ key: 'onebot/default/group:20001', thread: group }],
+      originTriggerId: 'super110/tool',
+    })
+    return h
+  }
+
+  it('files progress on the ticket and still wakes Super', async () => {
+    const h = await working()
+    const before = h.record.followups.length
+    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '读完了三个文件', needReply: false })
+    expect(outcome).toEqual({ ok: true, ticketId: 'tk-1', kind: 'progress' })
+    expect(h.service.listTicketReports('tk-1').at(-1)).toMatchObject({ kind: 'progress', text: '读完了三个文件' })
+    // A worker that says something to nobody is a worker talking to itself.
+    expect(h.record.followups).toHaveLength(before + 1)
+  })
+
+  it('wakes Super when the worker says it is waiting', async () => {
+    const h = await working()
+    const before = h.record.followups.length
+    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '要删库还是重建', needReply: true })
+    expect(outcome).toEqual({ ok: true, ticketId: 'tk-1', kind: 'blocked' })
+    expect(h.service.listTicketReports('tk-1').at(-1)?.kind).toBe('blocked')
+    expect(h.record.followups).toHaveLength(before + 1)
+  })
+
+  it('ignores a session that is nobody worker', async () => {
+    const h = await working()
+    expect(h.service.reportFromWorker({ sessionId: 'ghost', text: 'hi', needReply: true })).toEqual({
+      ok: false,
+      reason: 'no-ticket',
+    })
+  })
+})

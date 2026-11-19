@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { Super110 } from './service.ts'
+import { reportTool } from './tools/report.ts'
 import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.ts'
 
 export * from './agent/message-source.ts'
@@ -25,6 +26,7 @@ export * from './outbound/reply.ts'
 export * from './outbound/router.ts'
 export * from './tools/history.ts'
 export * from './tools/reply.ts'
+export * from './tools/report.ts'
 export * from './tools/wait.ts'
 export * from './domain/model.ts'
 export * from './domain/stage.ts'
@@ -44,7 +46,7 @@ export const name = 'super110-core'
  * Every seam the resident session needs. Declaring them means the plugin simply
  * does not activate in a profile that lacks them, instead of half-starting.
  */
-export const inject = ['agents', 'subagents', 'workspaceRegistry', 'permissionPresets', 'sessionTitle', 'systemPrompt']
+export const inject = ['agents', 'subagents', 'workspaceRegistry', 'permissionPresets', 'sessionTitle', 'systemPrompt', 'tools']
 
 export interface Config {
   /**
@@ -375,6 +377,13 @@ export function apply(ctx: Context, config: Config): void {
     entries: [name],
     groups: CONFIG_GROUPS,
   })
+
+  // The worker's mouth. Global on purpose: the global layer is the only one a
+  // worker inherits without configuration, and the resident session's own
+  // boundary (SUPERVISOR_ALLOW) keeps it away from the side that must not have
+  // it. A per-session registration would reach the router and nothing else —
+  // see AGENTS.md, "工具放哪一层".
+  ctx.tools.register(reportTool({ reportFromWorker: (input) => service.reportFromWorker(input) }))
 
   // Open the resident session eagerly: it is the address every inbound message
   // goes to, so a failed open must be visible at startup rather than on the

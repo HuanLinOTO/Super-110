@@ -992,6 +992,58 @@ export class Orchestrator {
   }
 
   /**
+   * One line from a running worker.
+   *
+   * The line always lands on the ticket — the board, the panel and the next
+   * prompt all read it from there — and it *also* wakes Super, both kinds.
+   * Waking only on `blocked` was the first design and it was wrong: Super is the
+   * one part of this system that speaks, and a worker that talks to nobody is a
+   * worker talking to itself.
+   *
+   * Waking is not the same as owing an answer: `remindUnansweredTurn` is armed
+   * by a message from a person and never by `notify`, so a turn woken here can
+   * end in silence without being chased. The notice says that out loud, because
+   * a model that reads "your worker reported" and feels obliged to tell somebody
+   * turns every progress line into a message to a group.
+   *
+   * `blocked` rather than a new report kind for the waiting case: it already
+   * means "stopped until somebody answers", it is what `super110_wait` treats as
+   * settled, and it needs no migration for tickets already on disk.
+   *
+   * @param input - the calling worker session, what it said, whether it waits.
+   * @returns the ticket it landed on and how the line was filed.
+   */
+  reportFromWorker(input: {
+    readonly sessionId: string
+    readonly text: string
+    readonly needReply: boolean
+  }): { ok: true; ticketId: string; kind: 'progress' | 'blocked' } | { ok: false; reason: 'no-ticket' } {
+    const ticket = this.board.ofWorker(input.sessionId)
+    if (ticket === undefined) return { ok: false, reason: 'no-ticket' }
+    const now = Date.now()
+    const kind = input.needReply ? 'blocked' : 'progress'
+    this.board.report(
+      ticket.id,
+      { kind, text: input.needReply ? '下属在等答复：' + input.text : input.text, at: now },
+      now,
+    )
+    // One conversation among the ticket threads makes that conversation the
+    // default target; several, and the wake names no room at all.
+    const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
+    const head = '下属 ' + ticket.id + '（' + ticket.goal.slice(0, 40) + '）'
+    this.notify(
+      input.needReply
+        ? '<notice>' + head + '停下来等答复：' + input.text +
+          '。要回它就 super110_tell；答案要给人看就 super110_reply。</notice>'
+        : '<notice>' + head + '报了一句进展：' + input.text +
+          '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
+      (input.needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
+      only,
+    )
+    return { ok: true, ticketId: ticket.id, kind }
+  }
+
+  /**
    * Put one notice into the resident session's inbox.
    *
    * The seam a package needs to say something Super cannot learn from the
@@ -1706,6 +1758,15 @@ export class Super110 extends Service {
   /** Put one notice into the resident session's inbox. */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
     this.core.notify(text, summary, thread)
+  }
+
+  /** One line from a running worker: filed on its ticket and Super woken for it. */
+  reportFromWorker(input: {
+    readonly sessionId: string
+    readonly text: string
+    readonly needReply: boolean
+  }): ReturnType<Orchestrator['reportFromWorker']> {
+    return this.core.reportFromWorker(input)
   }
 
   /** Run one worker with no ticket behind it. */

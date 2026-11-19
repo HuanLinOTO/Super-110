@@ -176,9 +176,11 @@ Super 与 worker 是**两套预设组装**，不是两段提示。两个预设�
 | 检索 | `tool-fs-search` / `tool-web` | 同左 |
 | 召回 | `tool-session-query` | — |
 | 呈现 | `md2img`、`generate_image` | `generate_image`（产出，不呈现） |
-| 发信 | `super110_reply`（scoped，由 core 注册） | **没有任何发送工具** |
-| 编排 | `super110_dispatch/status/cancel/retry/wait` | — |
+| 发信 | `super110_reply`（scoped） | `super110_report`（**全局注册**，唯一能跟上级说话的工具） |
+| 编排 | `super110_dispatch/status/cancel/retry/wait/tell/peek` | — |
 | 读平台 | `super110_history` / `super110_forward`（翻聊天记录、展开合并转发） | — |
+
+**双向通道**：worker 用 `super110_report` 往票据上追加一行（`need_reply=true` 时记为 `blocked` 并用 `notify` 叫醒 Super）；Super 用 `super110_tell` 把话投进运行中 worker 的 inbox（`ctx.subagents.sendMessage`，下一个步骤边界生效）；`super110_peek` 读 worker 自己的会话日志（`ctx.sessionQuery.listEvents` + `readEvent`），把最近几条动作交给 Super 的模型去总结。三条都不新增配置。
 
 **边界现在靠「装配里没有」而不是「运行期禁掉」**：router 预设根本没有 shell 插件，`tool-fs` 也关掉了写。这比 `tools.restrict` 硬，因为不需要模型配合、也不依赖工具名的字符串匹配。
 

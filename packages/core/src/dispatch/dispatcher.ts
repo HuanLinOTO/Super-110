@@ -151,6 +151,41 @@ export class Dispatcher {
     return this.controllers.get(ticketId)?.signal
   }
 
+  /**
+   * Hand one message to a ticket's running worker.
+   *
+   * The signal is the ticket's own controller, never a turn's: sendMessage owns
+   * the caller only until inbox acceptance, and a turn's signal would tie a
+   * worker's inbox to the length of the turn that steered it.
+   *
+   * @param id - ticket id.
+   * @param message - what to say to the worker.
+   * @returns whether a live worker took it.
+   */
+  async tell(
+    id: string,
+    message: string,
+  ): Promise<{ ok: true } | { ok: false; reason: 'not-found' | 'closed' | 'no-worker' }> {
+    const { board } = this.deps
+    const ticket = board.get(id)
+    if (ticket === undefined) return { ok: false, reason: 'not-found' }
+    if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
+    const sessionId = ticket.workerSessionId
+    const signal = this.controllers.get(id)?.signal
+    if (sessionId === undefined || signal === undefined) return { ok: false, reason: 'no-worker' }
+    try {
+      await this.deps.spawner.send(sessionId, message, signal)
+    } catch {
+      // A worker that vanished between the lookup and the send is not a live
+      // target; the caller's next move (retry) is the same either way.
+      return { ok: false, reason: 'no-worker' }
+    }
+    // Written down, and it moves the heartbeat: somebody is steering this ticket
+    // right now, so the watchdog must not read the silence as a wedge.
+    board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
+    return { ok: true }
+  }
+
   /** The stage of one ticket, derived from live facts. */
   stageOf(id: string): ReturnType<typeof deriveStage> {
     const ticket = this.deps.board.get(id)

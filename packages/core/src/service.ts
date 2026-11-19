@@ -47,6 +47,7 @@ import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
+import { tellTool } from './tools/tell.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import type { Ticket } from './domain/model.ts'
 
@@ -356,6 +357,7 @@ export class Orchestrator {
         agentCtx.tools.register(dispatchTool(shared))
         agentCtx.tools.register(statusTool(shared))
         agentCtx.tools.register(cancelTool(shared))
+        agentCtx.tools.register(tellTool({ dispatcher: this.dispatcher }))
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         agentCtx.tools.register(historyTool({
@@ -1041,6 +1043,11 @@ export class Orchestrator {
       only,
     )
     return { ok: true, ticketId: ticket.id, kind }
+  }
+
+  /** Steer one running worker. */
+  tellWorker(id: string, message: string): ReturnType<Dispatcher['tell']> {
+    return this.dispatcher.tell(id, message)
   }
 
   /**

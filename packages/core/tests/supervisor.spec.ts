@@ -395,13 +395,16 @@ describe('admission follows the source', () => {
 
 describe('Super ability boundary', () => {
   it('denies the whole global layer, not a list somebody has to keep in sync', async () => {
-    const h = harness({ toolNames: ['bash', 'write', 'read', 'super110_group_files'] })
+    const h = harness({ toolNames: ['bash', 'write', 'read', 'super110_group_files', 'super110_report'] })
     await h.service.start()
     const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
     // `read` and `super110_group_files` are the point: neither was ever on a
     // deny list, and both are denied because the set now comes from the
     // registry. A new global tool cannot arrive allowed.
-    expect(denied).toEqual(['bash', 'write', 'read', 'super110_group_files'])
+    expect(denied).toEqual(['bash', 'write', 'read', 'super110_group_files', 'super110_report'])
+    // The worker's mouth is global, so the router's whitelist boundary must take
+    // it away: Super speaks through super110_reply, never as a worker.
+    expect(h.record.restricts.at(-1)?.deny).toContain('super110_report')
   })
 
   it('leaves the PTC transport alone, because restrict refuses to name it', async () => {

@@ -48,6 +48,8 @@ import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
+import { peekTool } from './tools/peek.ts'
+import { extractSessionEventText } from '@deepseek-ai/dsh-session-query'
 import { BoardPersistence } from './persistence/board-store.ts'
 import type { Ticket } from './domain/model.ts'
 
@@ -77,6 +79,20 @@ export interface TicketView {
   readonly createdAt: number
   readonly updatedAt: number
   readonly ended?: { at: number; by: string; reason: string }
+}
+
+/** What one worker has been doing, projected for the model that has to say it. */
+export interface WorkerPeekView {
+  readonly ticketId: string
+  readonly goal: string
+  readonly stage: string
+  /** Whether the ticket's assignment is running right now. */
+  readonly running: boolean
+  /** Milliseconds since the ticket last heard anything from the worker. */
+  readonly quietMs: number
+  readonly latestReport?: { readonly kind: string; readonly text: string; readonly at: number }
+  /** Recent session events, oldest first, each already trimmed. Empty when unreadable. */
+  readonly recent: readonly string[]
 }
 
 /**
@@ -356,6 +372,7 @@ export class Orchestrator {
         }
         agentCtx.tools.register(dispatchTool(shared))
         agentCtx.tools.register(statusTool(shared))
+        agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
         agentCtx.tools.register(cancelTool(shared))
         agentCtx.tools.register(tellTool({ dispatcher: this.dispatcher }))
         agentCtx.tools.register(retryTool(shared))
@@ -1048,6 +1065,101 @@ export class Orchestrator {
   /** Steer one running worker. */
   tellWorker(id: string, message: string): ReturnType<Dispatcher['tell']> {
     return this.dispatcher.tell(id, message)
+  }
+
+  /**
+   * What a ticket's worker has been doing, as evidence for Super to summarise.
+   *
+   * The rows are deliberately raw: who is talking to a person is Super's model,
+   * and a second summarising call would add latency, cost and a prompt that
+   * drifts. This only bounds the evidence — how many rows, how long each.
+   *
+   * @param id - ticket id.
+   * @param limit - how many recent session events to describe.
+   * @returns the view, or undefined when there is no such ticket.
+   */
+  async peekWorker(id: string, limit = 10): Promise<WorkerPeekView | undefined> {
+    const ticket = this.board.get(id)
+    if (ticket === undefined) return undefined
+    const latest = ticket.reports.at(-1)
+    return {
+      ticketId: ticket.id,
+      goal: ticket.goal,
+      stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
+      running: ticket.assignment?.status === 'running',
+      quietMs: Math.max(0, Date.now() - ticket.heartbeatAt),
+      ...(latest === undefined ? {} : { latestReport: { kind: latest.kind, text: latest.text, at: latest.at } }),
+      recent: await this.workerLastEvents(ticket.workerSessionId, limit),
+    }
+  }
+
+  /**
+   * The last few things a worker's own session did.
+   *
+   * `sessionQuery` is optional — a deployment without it keeps working, it just
+   * cannot answer this question, and saying nothing is better than inventing
+   * "it is idle".
+   */
+  private async workerLastEvents(sessionId: string | undefined, limit: number): Promise<readonly string[]> {
+    if (sessionId === undefined) return []
+    const query = this.options.ctx.get?.('sessionQuery') as
+      | {
+          listEvents?: (id: string) => Promise<readonly { seq: number }[]>
+          readEvent?: (request: {
+            sessionId: string
+            seq: number
+            before?: number
+          }) => Promise<{ events: readonly unknown[] }>
+        }
+      | undefined
+    if (typeof query?.listEvents !== 'function' || typeof query.readEvent !== 'function') return []
+    try {
+      const events = await query.listEvents(sessionId)
+      const last = events.at(-1)
+      if (last === undefined) return []
+      const window = await query.readEvent({ sessionId, seq: last.seq, before: Math.max(0, limit - 1) })
+      const rows: string[] = []
+      for (const event of window.events) {
+        const type = (event as { type?: string }).type ?? 'event'
+        // extractSessionEventText knows the first-party semantic events and
+        // returns '' for anything else, so an unknown event would silently
+        // drop out of the evidence. The data snapshot is the fallback: less
+        // pretty, never empty when there is something to see. It also throws on
+        // an event it half-recognizes (a tool/call without the parts it expects),
+        // and one such event must not cost us the whole window.
+        const semantic = this.semanticTextOf(event).replace(/\s+/g, ' ').trim()
+        const text =
+          semantic !== ''
+            ? semantic
+            : JSON.stringify((event as { data?: unknown }).data ?? '')
+                .replace(/\s+/g, ' ')
+                .replace(/["{}]/g, '')
+                .trim()
+        if (text === '') continue
+        rows.push(type + ': ' + text.slice(0, 160))
+      }
+      return rows
+    } catch (error: unknown) {
+      this.hostLog(
+        'warn',
+        'could not read worker session ' + sessionId + ': ' + (error instanceof Error ? error.message : String(error)),
+      )
+      return []
+    }
+  }
+
+  /**
+   * The extractor's answer for one event, or '' when it gives none.
+   *
+   * @param event - one session event, of any vintage.
+   * @returns semantic text; empty when this build does not know this event.
+   */
+  private semanticTextOf(event: unknown): string {
+    try {
+      return extractSessionEventText(event as never)
+    } catch {
+      return ''
+    }
   }
 
   /**

@@ -60,6 +60,8 @@ interface HarnessOptions {
   readonly withRestrict?: boolean
   /** Keep the worker running forever, so a test can talk to a live one. */
   readonly workerPending?: boolean
+  /** Mount the session log reader; false is a deployment that cannot answer. */
+  readonly withSessionQuery?: boolean
 }
 
 function ticket(overrides: Partial<Ticket> = {}): Ticket {
@@ -224,10 +226,22 @@ function harness(options: HarnessOptions = {}): Harness {
       },
       interrupt: () => {},
     },
-    get: (name: string) =>
-      name === 'storageDomain' && options.withStorage !== false
+    get: (name: string) => {
+      if (name === 'sessionQuery' && options.withSessionQuery !== false) {
+        return {
+          listEvents: async () => [{ seq: 1 }, { seq: 2 }],
+          readEvent: async () => ({
+            events: [
+              { type: 'tool/call', data: { name: 'read', arguments: { path: 'src/main.ts' } } },
+              { type: 'assistant', data: { text: '入口在 build/serve.ts' } },
+            ],
+          }),
+        }
+      }
+      return name === 'storageDomain' && options.withStorage !== false
         ? { open: async (spec: { name: string }) => domains[spec.name] }
-        : undefined,
+        : undefined
+    },
   } as unknown as Context
 
   const service = new Orchestrator({ ctx, config: config(options.config), stateDir: '/tmp/super110' })
@@ -550,3 +564,32 @@ describe('reportFromWorker', () => {
     })
   })
 })
+
+describe('peekWorker', () => {
+  it("describes the last few session events of the worker", async () => {
+    const h = harness({ workerPending: true })
+    await h.service.start()
+    await h.service['dispatcher'].dispatch({
+      goal: '查清楚白屏原因',
+      threads: [{ key: 'onebot/default/group:747348481', thread: group }],
+      originTriggerId: 'super110/tool',
+    })
+    const view = await h.service.peekWorker('tk-1', 2)
+    expect(view?.recent).toHaveLength(2)
+    expect(view?.recent.at(-1)).toContain('build/serve.ts')
+    expect(view?.running).toBe(true)
+  })
+
+  it("says nothing rather than guessing when the log cannot be read", async () => {
+    const h = harness({ workerPending: true, withSessionQuery: false })
+    await h.service.start()
+    await h.service['dispatcher'].dispatch({
+      goal: '查清楚白屏原因',
+      threads: [{ key: 'onebot/default/group:747348481', thread: group }],
+      originTriggerId: 'super110/tool',
+    })
+    const view = await h.service.peekWorker('tk-1')
+    expect(view?.recent).toEqual([])
+  })
+})
+

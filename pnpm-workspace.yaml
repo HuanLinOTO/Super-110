@@ -5,6 +5,18 @@ autoInstallPeers: false
 trustLockfile: true
 
 # pnpm >= 10 blocks install-time build scripts until allowed.
+# 全仓只装一份 util-values。
+#
+# It is a pure type-and-helper package, so a second copy costs nothing at
+# runtime — but it costs the lockfile: without this pin, every install re-resolved
+# the `^0.2.2-rc.1` range to whatever the newest rc was, so one install bumped it
+# to 0.2.2-rc.3 while the runtime this repository is pinned to stayed 0.2.2-rc.1,
+# and the next install bumped it again. The rule in AGENTS.md is "pin to the
+# runtime version"; this is that rule for the one package we only consume
+# transitively and therefore never got to write a specifier for.
+overrides:
+  '@deepseek-ai/dsh-util-values': 0.2.2-rc.1
+
 allowBuilds:
   esbuild: true
   # Reached through @larksuiteoapi/node-sdk: its postinstall generates the

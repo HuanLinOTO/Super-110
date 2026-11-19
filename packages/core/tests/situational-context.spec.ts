@@ -138,6 +138,21 @@ describe('situational context', () => {
     expect(text).toContain('super110_reply')
   })
 
+  // Reply and cancel can only end a ticket; naming the other two is what makes
+  // "it is still working" something Super can do instead of guess.
+  it('names the two tools that reach a running worker', async () => {
+    const { service } = orchestrator()
+    await service.start()
+    await service['dispatcher'].dispatch({
+      goal: '找到移动端白屏的根因',
+      threads: [{ key: 'onebot/default/group:747348481', thread }],
+      originTriggerId: 'super110/tool',
+    })
+    const text = service.situationalContext()
+    expect(text).toContain('super110_tell')
+    expect(text).toContain('super110_peek')
+  })
+
   it('is re-evaluated per request rather than frozen at session open', async () => {
     const { service, contexts } = orchestrator()
     await service.start()

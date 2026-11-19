@@ -1461,7 +1461,7 @@ export class Orchestrator {
       ...(hidden > 0 ? ['（还有 ' + hidden + ' 件未列出）'] : []),
       ...(waiting.length > 0 ? ['', '【卡在等人回答】', ...waiting] : []),
       '',
-      '这些活是下属代理在做，你不用自己动手。要用结果就用 super110_reply 说给人听，要停就 super110_cancel。',
+      '这些活是下属代理在做，你不用自己动手。要用结果就用 super110_reply 说给人听，要停就 super110_cancel，要知道它现在在干什么就用 super110_peek，要它改方向就用 super110_tell。',
     ].join('\n')
   }
 

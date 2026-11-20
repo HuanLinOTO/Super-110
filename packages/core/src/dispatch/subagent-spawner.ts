@@ -172,4 +172,52 @@ export class SubagentSpawner implements WorkerSpawner {
     if (!parent) return
     this.options.ctx.subagents.interrupt(sessionId as SessionId, { kind: 'ancestor', agent: parent })
   }
+
+  /**
+   * Watch the resumed turn of a worker that had already handed in a result.
+   *
+   * Two waits, not one. The agent appears asynchronously after the message is
+   * accepted, and `whenIdle()` on an agent that has not started yet resolves
+   * immediately — the first version of this reported every wake as finished
+   * before the worker had read the message. So: wait for the agent, wait for it
+   * to be running, then wait for it to stop.
+   *
+   * @param sessionId - the worker's session.
+   * @param signal - the ticket's cancellation; aborting ends the wait, nothing else.
+   * @returns whether a turn was seen start and finish.
+   */
+  async waitIdle(sessionId: string, signal: AbortSignal): Promise<boolean> {
+    const agents = this.options.ctx.agents
+    const deadline = Date.now() + WAKE_APPEAR_MS
+    let agent = agents.get(sessionId as SessionId)
+    while (agent === undefined && Date.now() < deadline) {
+      if (signal.aborted) return false
+      await pause(WAKE_POLL_MS)
+      agent = agents.get(sessionId as SessionId)
+    }
+    if (agent === undefined) return false
+    while (agent.status !== 'running' && Date.now() < deadline) {
+      if (signal.aborted) return false
+      await pause(WAKE_POLL_MS)
+    }
+    if (signal.aborted) return false
+    try {
+      await agent.whenIdle()
+      return true
+    } catch {
+      // The agent itself broke, which is not "the turn ended". Saying so would
+      // settle the ticket on no evidence; the watchdog owns this one.
+      return false
+    }
+  }
+}
+
+/** How long a resumed worker may take to appear and to start moving. */
+const WAKE_APPEAR_MS = 15_000
+/** Poll interval while waiting for that. */
+const WAKE_POLL_MS = 200
+
+/** Sleep that a cancellation cuts short. */
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }

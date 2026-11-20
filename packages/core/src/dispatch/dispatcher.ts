@@ -32,6 +32,23 @@ export type DispatchResult =
   | { readonly ok: true; readonly ticket: Ticket; readonly slot: 'normal' | 'reserved' }
   | { readonly ok: false; readonly ticket: Ticket; readonly reason: 'queued' }
 
+/** What one {@link Dispatcher.tell} did. */
+export type TellOutcome =
+  /**
+   * The message reached the worker. `woken` is true when its turn had already
+   * ended, so this delivery started a new one.
+   */
+  | { readonly ok: true; readonly woken: boolean }
+  | {
+      readonly ok: false
+      /**
+       * Why nothing was delivered. `unresumable` is the one a caller must not
+       * retry with the same ticket: its session has no continuation state, so no
+       * amount of waiting will make the same worker answer again.
+       */
+      readonly reason: 'not-found' | 'closed' | 'no-worker' | 'no-slot' | 'unresumable'
+    }
+
 export interface DispatcherDeps {
   readonly board: TicketBoard
   readonly pool: WorkerPool
@@ -40,6 +57,22 @@ export interface DispatcherDeps {
   readonly onSettled?: (ticket: Ticket) => void
   /** Clock injection point. */
   readonly now?: () => number
+}
+
+/**
+ * Whether a failed delivery is worth trying again with a different ticket.
+ *
+ * DSH reports a session it cannot rebuild as `NOT_RESUMABLE`; every other
+ * failure (a vanished agent, a full pool) is a state that can change. Read by
+ * shape rather than by class so this module does not import the subagent
+ * runtime's error type just to compare a string.
+ *
+ * @param error - what `send` threw.
+ * @returns true when the same ticket may be tried later.
+ */
+function resumable(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return code !== 'NOT_RESUMABLE'
 }
 
 export class Dispatcher {
@@ -113,6 +146,14 @@ export class Dispatcher {
     const handle = this.handles.get(id)
     this.handles.delete(id)
     if (handle) await handle.dispose().catch(() => undefined)
+    // A woken turn has no handle to dispose: the activation settled with the
+    // first result, and the turn was started by a message. Without this, cancel
+    // would end the ticket while its worker kept working — the one lie this
+    // board must never tell.
+    if (handle === undefined) {
+      const woken = board.get(id)?.workerSessionId
+      if (woken !== undefined) this.deps.spawner.interrupt(woken)
+    }
     return board.end(id, 'person', reason, this.now)
   }
 
@@ -152,38 +193,130 @@ export class Dispatcher {
   }
 
   /**
-   * Hand one message to a ticket's running worker.
+   * Hand one message to a ticket's worker, waking it if its turn had ended.
    *
-   * The signal is the ticket's own controller, never a turn's: sendMessage owns
-   * the caller only until inbox acceptance, and a turn's signal would tie a
-   * worker's inbox to the length of the turn that steered it.
+   * Two cases that look alike from the outside and are not:
+   *
+   * - **still running** — steer it. The message is admitted at its next step
+   *   boundary and the activation that is already producing a result will report
+   *   when it is done.
+   * - **already reported** — the activation settled, the ticket moved to review,
+   *   and the *session* is still on disk. The message cold-resumes it, so the
+   *   same worker continues with everything it had already read. Handing out a
+   *   new ticket instead throws that away, which is what the first version did.
+   *
+   * The signal is always the ticket's own controller, never a turn's:
+   * `sendMessage` owns the caller only until inbox acceptance, and a turn's signal
+   * would tie a worker's inbox to the length of the turn that steered it.
    *
    * @param id - ticket id.
    * @param message - what to say to the worker.
-   * @returns whether a live worker took it.
+   * @returns whether it was delivered, and whether the delivery woke the worker.
    */
-  async tell(
-    id: string,
-    message: string,
-  ): Promise<{ ok: true } | { ok: false; reason: 'not-found' | 'closed' | 'no-worker' }> {
-    const { board } = this.deps
+  async tell(id: string, message: string): Promise<TellOutcome> {
+    const { board, pool } = this.deps
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
     const sessionId = ticket.workerSessionId
-    const signal = this.controllers.get(id)?.signal
-    if (sessionId === undefined || signal === undefined) return { ok: false, reason: 'no-worker' }
-    try {
-      await this.deps.spawner.send(sessionId, message, signal)
-    } catch {
-      // A worker that vanished between the lookup and the send is not a live
-      // target; the caller's next move (retry) is the same either way.
-      return { ok: false, reason: 'no-worker' }
+    if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
+
+    const live = this.controllers.get(id)
+    if (live !== undefined) {
+      try {
+        await this.deps.spawner.send(sessionId, message, live.signal)
+      } catch {
+        return { ok: false, reason: 'no-worker' }
+      }
+      // Written down, and it moves the heartbeat: somebody is steering this
+      // ticket right now, so the watchdog must not read the silence as a wedge.
+      board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
+      return { ok: true, woken: false }
     }
-    // Written down, and it moves the heartbeat: somebody is steering this ticket
-    // right now, so the watchdog must not read the silence as a wedge.
-    board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
-    return { ok: true }
+
+    const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false })
+    if (!grant.ok) return { ok: false, reason: 'no-slot' }
+    const controller = new AbortController()
+    this.controllers.set(id, controller)
+    // Counted before the wake line lands, so the watcher can tell what the worker
+    // itself said from what this method wrote.
+    const before = ticket.reports.length
+    try {
+      await this.deps.spawner.send(
+        sessionId,
+        '上级让它接着干：' + message + '\n（干完用 super110_report 写一句结果，然后可以继续待命。）',
+        controller.signal,
+      )
+    } catch (error: unknown) {
+      this.controllers.delete(id)
+      const admitted = pool.release(id)
+      if (admitted !== undefined) void this.launch(admitted.id)
+      return { ok: false, reason: resumable(error) ? 'no-worker' : 'unresumable' }
+    }
+    board.update(
+      id,
+      (current) => ({ ...current, assignment: { status: 'running', startedAt: this.now, slot: true } }),
+      undefined,
+      this.now,
+    )
+    board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
+    void this.followup(id, sessionId, controller, before + 1)
+    return { ok: true, woken: true }
+  }
+
+  /**
+   * Settle a ticket whose worker was woken after its first result.
+   *
+   * Nothing hands back a result for this turn, so the end is observed on the
+   * agent. What the worker said through `super110_report` is on the ticket
+   * already; when it said nothing, one honest line says the turn ended rather
+   * than letting the ticket sit in `working` until the watchdog times it out.
+   *
+   * @param id - ticket id.
+   * @param sessionId - the worker's session.
+   * @param controller - the ticket's own controller for the woken turn.
+   * @param reportedFrom - how many reports the ticket had before the wake line.
+   */
+  private async followup(
+    id: string,
+    sessionId: string,
+    controller: AbortController,
+    reportedFrom: number,
+  ): Promise<void> {
+    const { board, pool } = this.deps
+    const idle = await this.deps.spawner.waitIdle(sessionId, controller.signal)
+    this.controllers.delete(id)
+    const ticket = board.get(id)
+    if (ticket === undefined || ticket.status !== 'open') return
+    // Never observed running: not evidence the turn ended. The watchdog decides.
+    if (!idle) return
+
+    const fresh = ticket.reports.slice(reportedFrom)
+    const settled = fresh.some((entry) => entry.kind === 'ready' || entry.kind === 'failed' || entry.kind === 'dropped')
+    if (!settled) {
+      const said = fresh.filter((entry) => entry.kind === 'progress').at(-1)?.text
+      board.report(
+        id,
+        {
+          kind: 'ready',
+          text:
+            said === undefined
+              ? '（这一轮结束了，它没自报结果；super110_peek 能看到它最后做了什么）'
+              : '这一轮结束：' + said,
+          at: this.now,
+        },
+        this.now,
+      )
+    }
+    board.update(
+      id,
+      (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }),
+      undefined,
+      this.now,
+    )
+    const admitted = pool.release(id)
+    if (admitted !== undefined) void this.launch(admitted.id)
+    this.deps.onSettled?.(board.get(id) ?? ticket)
   }
 
   /** The stage of one ticket, derived from live facts. */

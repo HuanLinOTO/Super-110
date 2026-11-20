@@ -59,6 +59,10 @@ function fakeSpawner(): FakeSpawner {
     interrupt(sessionId) {
       spawner.interrupted.push(sessionId)
     },
+    async waitIdle() {
+      // Never reached by these tests: none of them wakes a settled worker.
+      return true
+    },
   }
   return spawner
 }

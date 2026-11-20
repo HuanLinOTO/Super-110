@@ -49,10 +49,30 @@ export interface WorkerHandle {
 
 export interface WorkerSpawner {
   spawn(job: WorkerJob): Promise<WorkerHandle>
-  /** Deliver a follow-up message to a running or idle worker. */
+  /**
+   * Deliver a follow-up message to a running or idle worker.
+   *
+   * An idle target starts a turn; a worker whose activation already settled is
+   * cold-resumed from its own session log, which is what lets a ticket be
+   * answered after its worker handed in a result.
+   */
   send(sessionId: string, content: string, signal: AbortSignal): Promise<void>
   /** Interrupt one worker turn without discarding its pending inbox. */
   interrupt(sessionId: string): void
+  /**
+   * Wait for one worker session to finish the turn a {@link send} started.
+   *
+   * A resumed turn hands back no result — the activation that produced the
+   * first one is gone, and `send` promises inbox acceptance only. So the end of
+   * that turn is observed on the agent: it must first be seen running (an idle
+   * agent resolves `whenIdle` immediately, which would report "finished" before
+   * it began), then seen idle again.
+   *
+   * @param sessionId - the worker's session.
+   * @param signal - the ticket's cancellation; aborting stops the wait only.
+   * @returns whether the turn was observed to start and finish.
+   */
+  waitIdle(sessionId: string, signal: AbortSignal): Promise<boolean>
 }
 
 /** How the dispatcher interprets a worker's terminal result. */

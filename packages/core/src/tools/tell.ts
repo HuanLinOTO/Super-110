@@ -19,7 +19,7 @@ export function tellTool(options: TellToolOptions) {
   return defineTool({
     name: 'super110_tell',
     description:
-      '给正在干活的下属发一句话：追加要求、纠偏、催进度、回答它的问题都行。它在下一个步骤边界收到，不会打断它当前那一步。它已经跑完就发不到，那种情况用 super110_retry 重来一次。',
+      '给这张票的下属发一句话：它在跑就在下一个步骤边界收到；它上一轮已经交过结果，也能把它叫回来接着干——还是同一个 worker、上下文还在，不用另派一张票。没空闲槽位会发不出去。真的叫不回来才用 super110_retry 重跑原任务。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '票据号。' },
       message: { type: 'string', required: true, description: '要对它说的话。' },
@@ -34,14 +34,34 @@ export function tellTool(options: TellToolOptions) {
       const message = args.message.trim()
       if (message === '') return { ok: false, reason: 'empty-message', message: 'message 不能为空。' } as unknown as JsonValue
       const outcome = await options.dispatcher.tell(id, message)
-      if (outcome.ok) return { ok: true, ticket_id: id, delivered: true } as unknown as JsonValue
-      const said =
-        outcome.reason === 'not-found'
-          ? '没有票据 ' + id + '。'
-          : outcome.reason === 'closed'
-            ? '票据 ' + id + ' 已经结束了，发不过去。'
-            : '票据 ' + id + ' 现在没有在跑的下属，用 super110_retry 重跑一次再发。'
-      return { ok: false, reason: outcome.reason, message: said } as unknown as JsonValue
+      if (outcome.ok) {
+        return {
+          ok: true,
+          ticket_id: id,
+          woken: outcome.woken,
+          ...(outcome.woken ? { note: '它上一轮已经交过结果，这次是把它叫回来接着干；干完它会自己回报。' } : {}),
+        } as unknown as JsonValue
+      }
+      const said = (): string => {
+        switch (outcome.reason) {
+          case 'not-found':
+            return '没有票据 ' + id + '。'
+          case 'closed':
+            return '票据 ' + id + ' 已经结束了，发不过去。'
+          case 'no-slot':
+            return '现在没有空闲槽位，等一张票结束再发。'
+          case 'unresumable':
+            return (
+              '票据 ' + id + ' 的下属会话叫不回来了（它那一轮没有留下可续跑的状态）。' +
+              '要重做就用 super110_retry 按原任务重跑；要换方向就新派一张票，把上一份报告当作背景写进 context。'
+            )
+          case 'no-worker':
+            return '票据 ' + id + ' 现在没有能接话的下属，用 super110_retry 重跑一次再发。'
+          default:
+            return '发不出去。'
+        }
+      }
+      return { ok: false, reason: outcome.reason, message: said() } as unknown as JsonValue
     },
   })
 }

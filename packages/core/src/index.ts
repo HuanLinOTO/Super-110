@@ -50,6 +50,15 @@ export const name = 'super110-core'
  */
 export const inject = ['agents', 'subagents', 'workspaceRegistry', 'permissionPresets', 'sessionTitle', 'systemPrompt', 'tools']
 
+/**
+ * Share of the context window the provider-reported prompt may fill before a
+ * checkpoint is taken. dsh's own 0.8 is applied to a heuristic that prices this
+ * deployment's Chinese at a quarter of its real cost, so the equivalent real
+ * pressure is far lower — three quarters leaves room for the summarization call
+ * itself, which carries most of the same history.
+ */
+const PRESSURE_RATIO = 0.75
+
 export interface Config {
   /**
    * Where Super-110 keeps its state. Empty resolves to `<DSH_HOME>/super110`
@@ -379,6 +388,45 @@ export function apply(ctx: Context, config: Config): void {
     entries: [name],
     groups: CONFIG_GROUPS,
   })
+
+  // Compaction on the provider's own numbers.
+  //
+  // dsh decides when to compact by comparing the token meter's heuristic price
+  // against the context window, and that price is 4 characters per token. This
+  // deployment speaks Chinese, where a character is roughly a token: a live
+  // session measured 92k by the heuristic while the gateway reported 595k. The
+  // meter's number never reaches the threshold, so nothing is ever compacted,
+  // and the session grows until pi-ai refuses it with CONTEXT_WINDOW_EXCEEDED.
+  //
+  // The pressure projection does hold the provider's own usage — it is what the
+  // composer's percentage reads — so the checkpoint is taken from there, at
+  // three quarters of the window. `compactIfNeeded` is the engine's public
+  // entry point, so this stays a caller of dsh rather than a second copy of it.
+  const meter = ctx as unknown as {
+    get(name: string): { contextPressure(session: unknown): { pressureTokens?: number; contextWindow?: number } } | undefined
+  }
+  const engine = ctx as unknown as {
+    get(name: string): { compactIfNeeded(agent: unknown, trigger: 'context-overflow', signal: AbortSignal): Promise<unknown> } | undefined
+  }
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+    const compaction = engine.get('compaction')
+    if (compaction === undefined) return next()
+    const pressure = meter.get('tokenMeter')?.contextPressure(agent.session)
+    const { pressureTokens, contextWindow } = pressure ?? {}
+    if (pressureTokens === undefined || contextWindow === undefined) return next()
+    if (pressureTokens < contextWindow * PRESSURE_RATIO) return next()
+    try {
+      const result = await compaction.compactIfNeeded(agent, 'context-overflow', signal)
+      if (result !== null) {
+        console.error(`[super110] compacted at ${pressureTokens}/${contextWindow} prompt tokens`)
+      }
+    } catch (error: unknown) {
+      // The request still goes out: an uncompacted step may still fit, and
+      // failing it here would turn a recoverable session into a dead one.
+      console.error('[super110] compaction failed; the request still goes out:', error)
+    }
+    return next()
+  }, { prepend: true })
 
   // The worker's mouth. Global on purpose: the global layer is the only one a
   // worker inherits without configuration, and the resident session's own

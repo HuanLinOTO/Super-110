@@ -87,8 +87,18 @@
               compaction: true
               toolResultPruner: true
             config:
+              # The pressure threshold is compared against real provider usage
+              # while the retained tail is priced by the meter's own heuristic:
+              # an image reference costs the meter ~50 tokens and the request
+              # tens of thousands, so a session full of pictures prices its whole
+              # surface below the default 16% tail. Nothing is left to shadow,
+              # `compactPressure` returns null without a word, and the session
+              # grows until the provider refuses it. 3% keeps the last exchange
+              # verbatim and still leaves a range to compact.
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  retainRatio: 0.03
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
@@ -149,8 +159,13 @@
               compaction: true
               toolResultPruner: true
             config:
+              # Same retention as the worker's group, for the reason spelled out
+              # there. This is the session that hears every group message, so it
+              # is the one whose tail budget runs out first.
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  retainRatio: 0.03
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner

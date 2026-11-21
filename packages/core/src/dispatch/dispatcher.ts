@@ -55,6 +55,8 @@ export interface DispatcherDeps {
   readonly spawner: WorkerSpawner
   /** Called when a worker settles, so the session can tell a person. */
   readonly onSettled?: (ticket: Ticket) => void
+  /** Re-check authorization at the slot boundary, including queued tickets. */
+  readonly mayLaunch?: (ticket: Ticket) => boolean
   /** Clock injection point. */
   readonly now?: () => number
 }
@@ -137,12 +139,13 @@ export class Dispatcher {
    * @param id - ticket id.
    * @param reason - recorded on the ticket.
    */
-  async cancel(id: string, reason: string): Promise<Ticket> {
+  async cancel(id: string, reason: string, external = false): Promise<Ticket> {
     const { board, pool } = this.deps
+    const ticket = board.get(id)
+    if (ticket?.external !== undefined && !external) throw new Error('use the authenticated external ticket interface')
     this.controllers.get(id)?.abort(new Error(reason))
     this.controllers.delete(id)
     pool.forget(id)
-    pool.release(id)
     const handle = this.handles.get(id)
     this.handles.delete(id)
     if (handle) await handle.dispose().catch(() => undefined)
@@ -154,7 +157,9 @@ export class Dispatcher {
       const woken = board.get(id)?.workerSessionId
       if (woken !== undefined) this.deps.spawner.interrupt(woken)
     }
-    return board.end(id, 'person', reason, this.now)
+    const ended = board.end(id, 'person', reason, this.now)
+    if (pool.holds(id)) this.releaseSlot(id)
+    return ended
   }
 
   /**
@@ -169,16 +174,18 @@ export class Dispatcher {
    * @param note - recorded on the ticket, so the next reader sees why it restarted.
    * @returns the ticket afterwards, or undefined when it does not exist or is closed.
    */
-  async retry(id: string, note = 'worker restarted'): Promise<Ticket | undefined> {
+  async retry(id: string, note = 'worker restarted', external = false): Promise<Ticket | undefined> {
     const { board, pool } = this.deps
     const ticket = board.get(id)
-    if (!ticket || ticket.status !== 'open') return undefined
+    if (!ticket || ticket.status !== 'open' || (ticket.external !== undefined && (!external || ticket.assignment?.status !== 'queued'))) return undefined
+    if (this.deps.mayLaunch?.(ticket) === false) return ticket
     // Already live: a retry must never run a second worker beside the first.
     if (this.controllers.has(id)) return ticket
 
     pool.forget(id)
     const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: true })
     if (!grant.ok) {
+      if (ticket.external !== undefined) { pool.forget(id); return ticket }
       board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
       return board.get(id)
     }
@@ -213,15 +220,18 @@ export class Dispatcher {
    * @param message - what to say to the worker.
    * @returns whether it was delivered, and whether the delivery woke the worker.
    */
-  async tell(id: string, message: string): Promise<TellOutcome> {
+  async tell(id: string, message: string, requestKey?: string): Promise<TellOutcome> {
     const { board, pool } = this.deps
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
-    if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
+    if (ticket.status !== 'open' || (ticket.external !== undefined && requestKey === undefined)) return { ok: false, reason: 'closed' }
     const sessionId = ticket.workerSessionId
     if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
 
     const live = this.controllers.get(id)
+    if (this.deps.mayLaunch?.(ticket) === false || (requestKey !== undefined && live !== undefined)) {
+      return { ok: false, reason: 'no-slot' }
+    }
     if (live !== undefined) {
       try {
         await this.deps.spawner.send(sessionId, message, live.signal)
@@ -234,33 +244,38 @@ export class Dispatcher {
       return { ok: true, woken: false }
     }
 
-    const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false })
-    if (!grant.ok) return { ok: false, reason: 'no-slot' }
+    const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: requestKey !== undefined })
+    if (!grant.ok) {
+      // A follow-up is retried by its owner; do not leave an entry for launch().
+      pool.forget(id)
+      return { ok: false, reason: 'no-slot' }
+    }
     const controller = new AbortController()
     this.controllers.set(id, controller)
     // Counted before the wake line lands, so the watcher can tell what the worker
     // itself said from what this method wrote.
     const before = ticket.reports.length
+    const markRunning = (): void => {
+      board.update(id, current => ({ ...current, assignment: { status: 'running', startedAt: this.now, slot: true } }), undefined, this.now)
+    }
     try {
+      // Persist external activity before DSH can run hooks or a fast continuation.
+      if (requestKey !== undefined) markRunning()
       await this.deps.spawner.send(
         sessionId,
-        '上级让它接着干：' + message + '\n（干完用 super110_report 写一句结果，然后可以继续待命。）',
+        requestKey !== undefined ? message : '上级让它接着干：' + message + '\n（干完用 super110_report 写一句结果，然后可以继续待命。）',
         controller.signal,
+        requestKey,
       )
     } catch (error: unknown) {
-      this.controllers.delete(id)
-      const admitted = pool.release(id)
-      if (admitted !== undefined) void this.launch(admitted.id)
+      if (this.controllers.get(id) === controller) this.controllers.delete(id)
+      if (pool.holds(id)) this.releaseSlot(id)
       return { ok: false, reason: resumable(error) ? 'no-worker' : 'unresumable' }
     }
-    board.update(
-      id,
-      (current) => ({ ...current, assignment: { status: 'running', startedAt: this.now, slot: true } }),
-      undefined,
-      this.now,
-    )
-    board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
-    void this.followup(id, sessionId, controller, before + 1)
+    if (controller.signal.aborted || board.get(id)?.status !== 'open') return { ok: false, reason: 'closed' }
+    if (requestKey === undefined) markRunning()
+    if (requestKey === undefined) board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
+    void this.followup(id, sessionId, controller, before + 1, requestKey)
     return { ok: true, woken: true }
   }
 
@@ -282,9 +297,18 @@ export class Dispatcher {
     sessionId: string,
     controller: AbortController,
     reportedFrom: number,
+    requestKey?: string,
   ): Promise<void> {
     const { board, pool } = this.deps
-    const idle = await this.deps.spawner.waitIdle(sessionId, controller.signal)
+    const idle = await this.deps.spawner.waitIdle(sessionId, controller.signal, requestKey)
+    if (this.controllers.get(id) !== controller) return
+    if (requestKey !== undefined) {
+      const result = idle ? await this.deps.spawner.publicResult?.(sessionId, requestKey).catch(() => undefined) : undefined
+      if (this.controllers.get(id) === controller) {
+        this.settle(id, result ?? { stopReason: 'error', output: '' }, controller)
+      }
+      return
+    }
     this.controllers.delete(id)
     const ticket = board.get(id)
     if (ticket === undefined || ticket.status !== 'open') return
@@ -333,10 +357,18 @@ export class Dispatcher {
     })
   }
 
+  private releaseSlot(id: string): void {
+    const admitted = this.deps.pool.release(id)
+    if (admitted !== undefined) void this.launch(admitted.id)
+  }
+
   private async launch(ticketId: string): Promise<void> {
     const { board, spawner } = this.deps
     const ticket = board.get(ticketId)
-    if (!ticket) return
+    if (!ticket || ticket.status !== 'open' || this.deps.mayLaunch?.(ticket) === false) {
+      if (this.deps.pool.holds(ticketId)) this.releaseSlot(ticketId)
+      return
+    }
     const controller = new AbortController()
     this.controllers.set(ticketId, controller)
 
@@ -356,7 +388,18 @@ export class Dispatcher {
         goal: ticket.goal,
         task: ticket.plan ?? buildWorkerTask(ticket),
         signal: controller.signal,
+        ...(ticket.external === undefined || ticket.workerSessionId === undefined ? {} : {
+          external: { botId: ticket.external.botId, persona: ticket.external.persona, sessionId: ticket.workerSessionId },
+        }),
       })
+      if (this.controllers.get(ticketId) !== controller || controller.signal.aborted) {
+        await handle.dispose()
+        return
+      }
+      if (ticket.external !== undefined && handle.sessionId !== ticket.workerSessionId) {
+        await handle.dispose()
+        throw new Error('worker returned a different reserved session')
+      }
       this.handles.set(ticketId, handle)
       board.update(
         ticketId,
@@ -365,12 +408,12 @@ export class Dispatcher {
         this.now,
       )
       void handle.result.then(
-        (result) => this.settle(ticketId, result),
+        (result) => this.settle(ticketId, result, controller),
         (error: unknown) => this.settle(ticketId, {
           stopReason: 'error',
           output: '',
           diagnostic: error instanceof Error ? error.message : String(error),
-        }),
+        }, controller),
       )
     } catch (error: unknown) {
       // A worker that never started is a failed ticket, not a queued one: the
@@ -379,8 +422,9 @@ export class Dispatcher {
       // Its controller goes too. Leaving it behind made every later retry look
       // like a duplicate of a live run, so a ticket whose first start failed
       // could never be restarted — the exact case retry exists for.
+      if (this.controllers.get(ticketId) !== controller) return
       this.controllers.delete(ticketId)
-      this.deps.pool.release(ticketId)
+      this.releaseSlot(ticketId)
       board.report(
         ticketId,
         {
@@ -400,8 +444,9 @@ export class Dispatcher {
     }
   }
 
-  private settle(ticketId: string, result: Parameters<typeof outcomeOf>[0]): void {
+  private settle(ticketId: string, result: Parameters<typeof outcomeOf>[0], controller: AbortController): void {
     const { board, pool } = this.deps
+    if (this.controllers.get(ticketId) !== controller) return
     this.controllers.delete(ticketId)
     this.handles.delete(ticketId)
     const outcome = outcomeOf(result)
@@ -417,7 +462,13 @@ export class Dispatcher {
     board.report(ticketId, report, this.now)
     board.update(
       ticketId,
-      (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }),
+      (current) => ({
+        ...current,
+        assignment: { status: 'ended', endedAt: this.now, slot: false },
+        ...(current.external === undefined || outcome.kind !== 'ready' ? {} : {
+          external: { botId: current.external.botId, persona: current.external.persona, result: { text: outcome.text.slice(0, 16000), at: this.now } },
+        }),
+      }),
       undefined,
       this.now,
     )

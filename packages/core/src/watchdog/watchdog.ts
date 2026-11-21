@@ -150,7 +150,7 @@ export class Watchdog {
   private nudge(actions: WatchdogAction[]): readonly Ticket[] | undefined {
     const waiting = this.deps.board
       .list({ status: 'open' })
-      .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
+      .filter((ticket) => ticket.external === undefined && ticket.reports.at(-1)?.kind === 'ready')
     if (waiting.length === 0) {
       this.nudged = ''
       return undefined
@@ -191,6 +191,9 @@ export class Watchdog {
     if (running && now - ticket.heartbeatAt > this.policy.heartbeatTimeoutMs) {
       return { kind: 'note', ticketId: ticket.id, reason: `no report for ${now - ticket.heartbeatAt}ms` }
     }
+
+    // A product Session may be continued days later. It is bounded per turn, not by its age.
+    if (ticket.external !== undefined) return undefined
 
     // 3. A ticket that ran out of the budget it was given. Reaching a limit is
     //    not a failure of the worker; it demotes to a person, who decides.

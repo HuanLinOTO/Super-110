@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { Super110 } from './service.ts'
+import { createLocalGuestBrowser, createLocalGuestDesktop, type LocalGuestBrowserOptions, type LocalGuestDesktopAction } from './external/local-providers.ts'
 import { reportTool } from './tools/report.ts'
 import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.ts'
 
@@ -37,6 +38,10 @@ export * from './permission/index.ts'
 export * from './settings-slot.ts'
 export * from './prompt/persona.ts'
 export * from './service.ts'
+export type * from './external/contract.ts'
+export type { ApprovedGuestBrowser, ApprovedGuestDesktop, DesktopApproval, DesktopRequest, GuestOperation } from './external/capabilities.ts'
+export { createLocalGuestBrowser, createLocalGuestDesktop } from './external/local-providers.ts'
+export type { LocalGuestBrowserOptions, LocalGuestDesktopOptions } from './external/local-providers.ts'
 export * from './source/contract.ts'
 export * from './source/registry.ts'
 export * from './source/traffic.ts'
@@ -92,6 +97,15 @@ export interface Config {
    * and not this deployment's.
    */
   workerWorkspace: string
+  /** Opt in only in an isolated, trusted NearBot Guest composition. */
+  externalRuntime?: boolean
+  /** Both capabilities are absent by default; only the trusted Guest profile can configure them. */
+  guestBrowser?: LocalGuestBrowserOptions | null
+  guestDesktop?: {
+    display: string
+    xAuthorityPath: string
+    apps: Record<string, { wmClass: string; actions: LocalGuestDesktopAction[] }>
+  } | null
   /** Markdown accepted by one `md2img` call. */
   md2imgMaxMarkdownChars: number
   /**
@@ -178,6 +192,19 @@ export interface Config {
 // neither. Comments stay short and only say what the name cannot: units,
 // what empty means, what changes only take effect later.
 export const Config: Schema<Config> = Schema.object({
+  externalRuntime: Schema.boolean().default(false),
+  guestBrowser: Schema.union([Schema.const(null), Schema.object({
+    sites: Schema.dict(Schema.string()).required(),
+    executablePath: Schema.string(),
+  })]).default(null),
+  guestDesktop: Schema.union([Schema.const(null), Schema.object({
+    display: Schema.string().required(),
+    xAuthorityPath: Schema.string().required(),
+    apps: Schema.dict(Schema.object({
+      wmClass: Schema.string().required(),
+      actions: Schema.array(Schema.union(['status', 'activate'])).required(),
+    })).required(),
+  })]).default(null),
   stateDir: Schema.string()
     .description('状态目录')
     .comment('留空用 DSH_HOME/super110')
@@ -314,6 +341,7 @@ export const Config: Schema<Config> = Schema.object({
  * thing at the cost of moving every `config.x` in this package.
  */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
+  { row: name, title: '专用 Guest', fields: ['externalRuntime', 'guestBrowser', 'guestDesktop'] },
   { row: name, title: '存储', fields: ['stateDir', 'ledgerDays'] },
   { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens', 'workerWorkspace'] },
   {
@@ -374,8 +402,18 @@ export function prepareStateDir(configured: string, env: NodeJS.ProcessEnv = pro
 }
 
 export function apply(ctx: Context, config: Config): void {
+  const enableBrowser = config.guestBrowser != null
+  const enableDesktop = config.guestDesktop != null
+  if (config.externalRuntime !== true && (enableBrowser || enableDesktop)) {
+    throw new Error('Guest capabilities require externalRuntime')
+  }
+  const browser = enableBrowser ? createLocalGuestBrowser(config.guestBrowser!) : undefined
+  const desktop = enableDesktop ? createLocalGuestDesktop(config.guestDesktop!) : undefined
   const stateDir = prepareStateDir(config.stateDir)
   const service = new Super110(ctx, { config, stateDir })
+  service.installGuestBoundaries(ctx)
+  if (browser !== undefined) ctx.effect(() => service.guestCapabilities!.registerBrowser(browser))
+  if (desktop !== undefined) ctx.effect(() => service.guestCapabilities!.registerDesktop(desktop))
 
   // This package's own page in the settings rail. One section per package, not
   // one per deployment: the fields of a package are what a package knows how

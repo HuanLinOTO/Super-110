@@ -31,6 +31,14 @@
 # that mounts these presets without it fails at startup rather than halfway.
 
 - insert:
+    # Deliberately empty. External Worker hooks grant only named, structured capabilities.
+    - id: super110-nearbot-worker
+      name: '@super110/preset'
+      config:
+        id: super110-nearbot-worker
+        name: NearBot Worker
+        plugins: []
+
     # Worker: everything that does the work. It deliberately contains no sending
     # tool — a worker produces content, Super decides what a person sees — and no
     # presentation tool either: rendering is the router's job.

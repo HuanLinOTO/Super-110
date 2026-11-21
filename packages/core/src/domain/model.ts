@@ -193,6 +193,13 @@ export const ticketSchema = z.object({
     }),
   ),
   originTriggerId: z.string().min(1),
+  /** Only the authenticated external runtime creates this binding. */
+  external: z.object({
+    botId: z.uuid(),
+    persona: z.string().max(8000),
+    result: z.object({ text: z.string().max(16000), at: z.number().int().nonnegative() }).optional(),
+    interrupted: z.boolean().optional(),
+  }).optional(),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
   assignment: z

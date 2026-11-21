@@ -26,6 +26,7 @@ export interface WorkerJob {
   readonly task: string
   /** Cancellation owned by the ticket, not by the turn that created it. */
   readonly signal: AbortSignal
+  readonly external?: { readonly botId: string; readonly persona: string; readonly sessionId: string }
 }
 
 /** The terminal outcome a worker reported. */
@@ -56,7 +57,9 @@ export interface WorkerSpawner {
    * cold-resumed from its own session log, which is what lets a ticket be
    * answered after its worker handed in a result.
    */
-  send(sessionId: string, content: string, signal: AbortSignal): Promise<void>
+  send(sessionId: string, content: string, signal: AbortSignal, requestKey?: string): Promise<void>
+  /** Result for an external queued turn, as public text rather than tool rows. */
+  publicResult?(sessionId: string, requestKey: string): Promise<WorkerResult | undefined>
   /** Interrupt one worker turn without discarding its pending inbox. */
   interrupt(sessionId: string): void
   /**
@@ -72,7 +75,7 @@ export interface WorkerSpawner {
    * @param signal - the ticket's cancellation; aborting stops the wait only.
    * @returns whether the turn was observed to start and finish.
    */
-  waitIdle(sessionId: string, signal: AbortSignal): Promise<boolean>
+  waitIdle(sessionId: string, signal: AbortSignal, requestKey?: string): Promise<boolean>
 }
 
 /** How the dispatcher interprets a worker's terminal result. */

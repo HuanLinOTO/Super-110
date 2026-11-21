@@ -14,10 +14,15 @@
  * @module @super110/core/dispatch/subagent-spawner
  */
 
-import { mkdirSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '../agent/message-source.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { queueHostSubagentPrompt } from '@deepseek-ai/dsh-subagent/internal'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { WorkerHandle, WorkerJob, WorkerResult, WorkerSpawner } from './spawner.ts'
 
@@ -69,16 +74,18 @@ export class SubagentSpawner implements WorkerSpawner {
     // session boundary validates it as an absolute directory, and nothing
     // upstream creates it. Leaving it to the caller meant the first person to
     // dispatch a ticket got "ENOENT ... super110\work" instead of an answer.
-    const cwd = this.options.cwd()
+    const root = resolve(this.options.cwd())
+    const cwd = job.external === undefined ? root : botWorkspace(root, job.external.botId)
     mkdirSync(cwd, { recursive: true })
     const effort = (this.options.reasoningEffort?.() ?? '').trim()
 
     const activation = await this.options.ctx.subagents.startActivation({
       provider: 'spawn',
-      label: job.goal.slice(0, 60),
+      label: job.external === undefined ? job.goal.slice(0, 60) : 'NearBot Session',
+      ...(job.external === undefined ? {} : { childId: job.external.sessionId as SessionId }),
       request: {
         cwd,
-        agentPreset: this.options.agentPreset,
+        agentPreset: job.external === undefined ? this.options.agentPreset : 'super110-nearbot-worker',
         prompt: [{ type: 'text', text: job.task }],
         parent,
         ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
@@ -156,9 +163,14 @@ export class SubagentSpawner implements WorkerSpawner {
     }
   }
 
-  async send(sessionId: string, content: string, signal: AbortSignal): Promise<void> {
+  async send(sessionId: string, content: string, signal: AbortSignal, requestKey?: string): Promise<void> {
     const parent = this.options.parent()
     if (!parent) throw new Error('super110: the resident session is not open')
+    if (requestKey !== undefined) {
+      await queueHostSubagentPrompt(this.options.ctx.subagents, parent, sessionId as SessionId,
+        [{ type: 'text', text: content }], { kind: 'super110External', requestKey }, signal)
+      return
+    }
     await this.options.ctx.subagents.sendMessage(
       parent,
       sessionId as SessionId,
@@ -186,7 +198,8 @@ export class SubagentSpawner implements WorkerSpawner {
    * @param signal - the ticket's cancellation; aborting ends the wait, nothing else.
    * @returns whether a turn was seen start and finish.
    */
-  async waitIdle(sessionId: string, signal: AbortSignal): Promise<boolean> {
+  async waitIdle(sessionId: string, signal: AbortSignal, requestKey?: string): Promise<boolean> {
+    if (requestKey !== undefined) return this.waitExternal(sessionId, requestKey, signal)
     const agents = this.options.ctx.agents
     const deadline = Date.now() + WAKE_APPEAR_MS
     let agent = agents.get(sessionId as SessionId)
@@ -210,6 +223,63 @@ export class SubagentSpawner implements WorkerSpawner {
       return false
     }
   }
+
+  private async waitExternal(sessionId: string, requestKey: string, signal: AbortSignal): Promise<boolean> {
+    const deadline = Date.now() + WAKE_APPEAR_MS
+    while (!signal.aborted && Date.now() < deadline) {
+      const agent = this.options.ctx.agents.get(sessionId as SessionId)
+      if (agent?.status === 'running') {
+        try { await agent.whenIdle() } catch { return false }
+      }
+      if (await this.publicResult(sessionId, requestKey) !== undefined) return !signal.aborted
+      await pause(WAKE_POLL_MS)
+    }
+    return false
+  }
+
+  async publicResult(sessionId: string, requestKey: string): Promise<WorkerResult | undefined> {
+    const ctx = this.options.ctx
+    const agent = ctx.agents.get(sessionId as SessionId)
+    if (agent !== undefined) return completedExternalTurn(agent.session.snapshotEvents(), requestKey)
+    const query = ctx.get('sessionQuery')
+    if (query === undefined) return undefined
+    try {
+      using observation = await query.observeSession(sessionId as SessionId)
+      return completedExternalTurn(observation.events, requestKey)
+    } catch { return undefined }
+  }
+}
+
+/** Select only the final public text of a completed, explicitly attributed turn. */
+export function completedExternalTurn(events: readonly SessionEvent[], requestKey: string): WorkerResult | undefined {
+  const start = events.findIndex(event => event.type === 'user/message' && event.data.source.kind === 'super110External'
+    && event.data.source.requestKey === requestKey)
+  if (start < 0) return undefined
+  let output = ''
+  for (let i = start + 1; i < events.length; i += 1) {
+    const event = events[i]
+    if (event?.type === 'assistant/message' && event.data.interrupted !== true) {
+      const text = flattenContent(event.data.message.content)
+      if (text !== '') output = text
+    } else if (event?.type === 'turn/end') {
+      return event.data.reason.kind === 'completed' ? { stopReason: 'completed', output } : { stopReason: 'error', output: '' }
+    }
+  }
+  return undefined
+}
+
+/** Config root is trusted. A Bot never supplies a path, and existing Bot directories cannot be symlinks. */
+function botWorkspace(root: string, botId: string): string {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(botId)) throw new Error('invalid Bot workspace identifier')
+  mkdirSync(root, { mode: 0o700, recursive: true })
+  let cwd = root
+  for (const name of ['bots', botId]) {
+    cwd = join(cwd, name)
+    mkdirSync(cwd, { mode: 0o700, recursive: true })
+    const entry = lstatSync(cwd)
+    if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error('unsafe Bot workspace directory')
+  }
+  return cwd
 }
 
 /** How long a resumed worker may take to appear and to start moving. */

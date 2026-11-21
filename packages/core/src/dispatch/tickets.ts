@@ -31,7 +31,13 @@ export class TicketBoard {
    *   here rather than at each call site: a mutation that nobody remembered to
    *   save is the classic way a durable board silently diverges.
    */
-  constructor(private readonly onChanged?: TicketChanged) {}
+  constructor(private readonly onChanged?: TicketChanged, private readonly beforeChange?: TicketChanged) {}
+
+  /** Attach a ticket whose acceptance was committed separately; no persistence hook. */
+  adopt(ticket: Ticket): void {
+    if (this.tickets.has(ticket.id)) throw new Error('ticket is already registered')
+    this.tickets.set(ticket.id, ticket)
+  }
 
   /**
    * Forget every ticket.
@@ -150,6 +156,7 @@ export class TicketBoard {
       )
     }
     const next: Ticket = { ...mutate(current), revision: current.revision + 1, updatedAt: now }
+    this.beforeChange?.(next)
     this.tickets.set(id, next)
     this.onChanged?.(next)
     return next

@@ -42,6 +42,9 @@ import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
 import { TicketBoard } from './dispatch/tickets.ts'
+import { ExternalRuntime } from './external/runtime.ts'
+import type { ExternalTicketService } from './external/contract.ts'
+import { GuestCapabilities, installGuestBoundaries } from './external/capabilities.ts'
 import { cancelTool, dispatchTool, retryTool, statusTool } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
@@ -255,6 +258,9 @@ export class Orchestrator {
   private readonly ledger: MessageLedger
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
+  readonly external: ExternalRuntime | undefined
+  readonly guestCapabilities: GuestCapabilities | undefined
+  private recovering: Promise<void> | undefined
   /**
    * Conversations whose message has not been answered yet, keyed by thread.
    *
@@ -273,7 +279,10 @@ export class Orchestrator {
       ctx,
       log: (level, message) => this.hostLog(level, message),
     })
-    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket))
+    this.board = new TicketBoard((ticket) => {
+      if (ticket.external === undefined) this.persistence.saveTicket(ticket)
+      else this.external?.changed(ticket)
+    }, (ticket) => this.external?.persist(ticket))
 
     // Resolved once, because it is the same directory for the life of the
     // process: workers share it, and a path that moved under them mid-ticket
@@ -297,12 +306,21 @@ export class Orchestrator {
       board: this.board,
       pool: this.pool,
       spawner: this.spawner,
+      mayLaunch: (ticket) => ticket.external === undefined || this.external?.mayLaunch(ticket) === true,
       onSettled: (ticket) => {
         // The outcome is delivered by Super, not injected into its inbox: a
         // report landing mid-turn would interrupt whatever it was saying.
         this.hostLog('info', `ticket ${ticket.id} settled: ${this.dispatcher.stageOf(ticket.id) ?? 'ended'}`)
       },
     })
+
+    if (config.externalRuntime === true) {
+      this.external = new ExternalRuntime({ stateDir: options.stateDir, board: this.board, dispatcher: this.dispatcher,
+        isSourceLive: (kind, instance) => this.sources.get(kind, instance) !== undefined,
+        onFault: () => this.hostLog('error', 'external runtime could not process durable work'),
+      })
+      this.guestCapabilities = new GuestCapabilities(this.external)
+    }
 
     this.watchdog = new Watchdog(
       {
@@ -316,7 +334,7 @@ export class Orchestrator {
           agent?.cancel({ kind: 'hook', reason }, { keepInbox: true })
         },
         wakeSuper: (tickets) => {
-          this.nudgeSuper(tickets)
+          this.nudgeSuper(tickets.filter(ticket => ticket.external === undefined))
         },
         progressOf: (sessionId) => this.workerProgress(sessionId),
       },
@@ -440,9 +458,11 @@ export class Orchestrator {
    * of that session; the sweep last, because it needs both.
    */
   async start(): Promise<void> {
-    await this.persistence.open()
-    await this.superSession.ensure()
-    await this.recover()
+    await (this.recovering ??= this.recover().then(() => {
+      this.external?.open()
+      this.external?.recover()
+      this.external?.startClock()
+    }))
   }
 
   /**
@@ -461,6 +481,8 @@ export class Orchestrator {
     // before anything can be restarted. Recovery from a cold call would
     // otherwise record every ticket as "worker failed to start".
     await this.superSession.ensure()
+    // A dedicated Guest consumes only its typed API, not tickets from a legacy IM profile.
+    if (this.external !== undefined) return 0
     // Conversations first: they are what every reply needs, and they are worth
     // restoring even when the board is empty.
     const remembered = this.persistence.loadThreads()
@@ -469,7 +491,7 @@ export class Orchestrator {
       this.hostLog('info', `remembered ${remembered.length} conversation(s) from the last run`)
       this.lastThread = remembered[remembered.length - 1]?.thread
     }
-    const stored = this.persistence.loadTickets()
+    const stored = this.persistence.loadTickets().filter(ticket => ticket.external === undefined)
     if (stored.length === 0) return 0
     this.board.hydrate(stored)
     const open = this.board.list({ status: 'open' })
@@ -595,6 +617,7 @@ export class Orchestrator {
    * @param config - the instance's own configuration.
    */
   async startSource(kind: string, instance: string, config: unknown): Promise<void> {
+    if (this.external !== undefined && kind !== 'nearbot') throw new Error('legacy Sources are unavailable in a dedicated Guest')
     // Kept before the dial, so a first attempt that fails is not a dead end: the
     // config is what a later reconnect replays.
     this.sourceConfigs.set(`${kind}/${instance}`, config)
@@ -715,6 +738,8 @@ export class Orchestrator {
 
   /** The admission path proper; {@link ingest} wraps it with the observers. */
   private async admit(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
+    // External Source delivery never supplies prompt authority. Only the typed, leased API does.
+    if (kind === 'nearbot' || this.external !== undefined) return 'dropped-not-authorized'
     const trigger: Trigger = {
       ...event,
       id: `${kind}/${instance}/${event.eventId}`,
@@ -992,6 +1017,7 @@ export class Orchestrator {
    * @param tickets - open tickets whose newest report is a result.
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
+    if (tickets.length === 0) return
     const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
     // The ticket knows who asked, so the nudge says where the answer belongs.
     // One conversation among them and it is the default target; several, and
@@ -1046,6 +1072,7 @@ export class Orchestrator {
       { kind, text: input.needReply ? '下属在等答复：' + input.text : input.text, at: now },
       now,
     )
+    if (ticket.external !== undefined) return { ok: true, ticketId: ticket.id, kind }
     // One conversation among the ticket threads makes that conversation the
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
@@ -1358,6 +1385,7 @@ export class Orchestrator {
    * @returns the session that replaced it, and how many tickets went.
    */
   async resetSession(): Promise<{ sessionId: string; tickets: number }> {
+    if (this.external !== undefined) throw new Error('external runtime does not allow panel reset')
     for (const ticket of this.board.list({ status: 'open' })) {
       await this.dispatcher.cancel(ticket.id, '对话已重置').catch(() => undefined)
     }
@@ -1427,7 +1455,7 @@ export class Orchestrator {
             '它们另外还有 shell、文件读写、检索和后台任务。要画图、要网页原文、要读写文件、要在某个目录里跑命令，就派活给它们，不要因为自己手上没有就说做不到。',
           ]
 
-    const open = this.board.list({ status: 'open' })
+    const open = this.board.list({ status: 'open' }).filter(ticket => ticket.external === undefined)
     if (open.length === 0) return handover.join('\n')
     const lines = open.slice(0, 8).map((ticket) => {
       const stage = this.dispatcher.stageOf(ticket.id) ?? 'unknown'
@@ -1652,6 +1680,7 @@ export class Orchestrator {
 
   /** Release every source route, every running ticket, and the resident session. */
   async dispose(): Promise<void> {
+    await this.external?.close()
     for (const [key, unbind] of this.unbinds) {
       unbind()
       this.unbinds.delete(key)
@@ -1659,9 +1688,9 @@ export class Orchestrator {
     for (const ticket of this.board.list({ status: 'open' })) {
       // Unload is not a person's decision, so the tickets end as watched, not
       // as called off.
-      this.board.end(ticket.id, 'watchdog', 'super110 is shutting down', Date.now())
+      if (ticket.external === undefined) this.board.end(ticket.id, 'watchdog', 'super110 is shutting down', Date.now())
     }
-    await this.superSession.dispose()
+    try { await this.superSession.dispose() } finally { this.external?.disposeStore() }
     // Drained after the session closes so a ticket ended by the shutdown above
     // is part of what lands on the medium.
     await this.persistence.flush().catch(() => undefined)
@@ -1819,6 +1848,17 @@ export class Super110 extends Service {
 
   startWatchdog(): () => void {
     return this.core.startWatchdog()
+  }
+
+  /** Trusted guest adapter only; absent unless the operator explicitly enables it. */
+  get external(): ExternalTicketService | undefined { return this.core.external }
+
+  get guestCapabilities(): GuestCapabilities | undefined { return this.core.guestCapabilities }
+
+  installGuestBoundaries(ctx: Context): void {
+    if (this.core.external !== undefined && this.core.guestCapabilities !== undefined) {
+      installGuestBoundaries(ctx, this.core.external, this.core.guestCapabilities)
+    }
   }
 
   /** Every ticket, projected for readers outside the core. */

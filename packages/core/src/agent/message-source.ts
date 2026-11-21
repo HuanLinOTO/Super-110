@@ -11,6 +11,7 @@
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    super110External: { readonly kind: 'super110External'; readonly requestKey: string }
     /** One inbound IM message handed to the Super session. */
     super110: {
       readonly kind: 'super110'

@@ -408,19 +408,10 @@ export function apply(ctx: Context, config: Config): void {
   const engine = ctx as unknown as {
     get(name: string): { compactIfNeeded(agent: unknown, trigger: 'context-overflow', signal: AbortSignal): Promise<unknown> } | undefined
   }
-  console.error('[super110] compaction watchdog armed')
-  const reported = new WeakMap<object, string>()
-  ctx.on('agent/pre-step', async (payload, next) => {
-    console.error('[super110] pre-step seen')
-    const { agent, signal } = payload
+  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const compaction = engine.get('compaction')
     const pressure = meter.get('tokenMeter')?.contextPressure(agent.session)
     const { pressureTokens, contextWindow } = pressure ?? {}
-    const seen = `${pressureTokens ?? '-'}/${contextWindow ?? '-'}/${compaction === undefined ? 'no-engine' : 'engine'}`
-    if (reported.get(agent.session) !== seen) {
-      reported.set(agent.session, seen)
-      console.error(`[super110] pre-step pressure=${seen}`)
-    }
     if (compaction === undefined) return next()
     if (pressureTokens === undefined || contextWindow === undefined) return next()
     if (pressureTokens < contextWindow * PRESSURE_RATIO) return next()

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const patch = readFileSync(new URL('../../core/cordis.patch.yml', import.meta.url), 'utf8')
+const patch = readFileSync(new URL('../../core/cordis.patch.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 /** The rows of one preset in the core patch, as text. */
 function preset(id: string): string {

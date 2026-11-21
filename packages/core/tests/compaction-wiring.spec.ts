@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-const profile = readFileSync(new URL('../../../deploy/profile/cordis.patch.yml', import.meta.url), 'utf8')
+const profile = readFileSync(new URL('../../../deploy/profile/cordis.patch.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 /** One top-level row of the deployment profile, as text. */
 function row(id: string): string {

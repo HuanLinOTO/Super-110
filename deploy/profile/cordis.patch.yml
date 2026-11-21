@@ -278,6 +278,31 @@
     cooldownMs: 1800000
     hourlyBudget: 2
     maxWindowChars: 4000
+# ------------------------------------------------------------------ 压缩 ----
+# dsh-web-app 把这三个 host 行关掉，是为了让 standard preset 自己挂一份隔离的
+# 副本。对这套部署来说那是错的：隔离 realm 里的 compaction 服务，进程里别的
+# ctx 一个都看不见——@super110/core 的看门狗读出来是 undefined，只能眼看着
+# 59.4 万 token 的会话继续长。全局一份，所有 agent 共用，看门狗也够得着。
+- id: compaction-basic
+  name: "@deepseek-ai/dsh-compaction-basic"
+  disabled: false
+  config:
+    # meter 把中文按 4 字符/token 计价：同一份会话它算 9.2 万，网关报 59.4 万。
+    # 0.8 的默认阈值永远打不到，所以这里按这把尺子收紧；@super110/core 另有
+    # 一道按 provider 真实用量的兜底。
+    thresholdRatio: 0.1
+    retainRatio: 0.03
+- id: command-compact
+  name: "@deepseek-ai/dsh-command-compact"
+  disabled: false
+- id: tool-result-pruner
+  name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+  disabled: false
+  config:
+    thresholdChars: 8192
+    headChars: 4096
+    tailChars: 1024
+
 # ------------------------------------------------------------ 文件工具 --------
 # dsh 的 web-app bundle 把 base 的 tool-fs / tool-fs-search 改成了 disabled，
 # 理由是 standard preset 会自己挂一份。可 preset 里那一行用的是同一个 id，

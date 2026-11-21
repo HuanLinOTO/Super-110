@@ -73,42 +73,13 @@
           # rule repeated in every ticket reads as a request for this ticket.
           - id: worker-prompt
             name: '@super110/worker-prompt'
-          # Compaction is the agent's, not the host's: dsh-web-app disables the
-          # host-plane `compaction-basic`, `command-compact` and
-          # `tool-result-pruner` rows, so a preset that mounts none of them
-          # never summarises anything — the session grows until the provider
-          # refuses it and the turn fails with CONTEXT_WINDOW_EXCEEDED instead of
-          # a checkpoint. The worker's tickets carry the bulk of the tokens (long
-          # tool output), so the pruner is the cheap first pass before a summary.
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              # Both numbers are here because the meter prices this deployment's
-              # Chinese conversation at 4 characters per token: a live session
-              # measured 92k by the heuristic while the gateway reported 604k.
-              # The default 0.8 therefore never fires (92k < 480k) and the
-              # session grows until pi-ai refuses it; at 0.1 the checkpoint
-              # lands around 250k real tokens instead of never. The tail has the
-              # mirror problem — 16% of the window (91k) is the entire heuristic
-              # price of that session, so nothing is left to shadow and
-              # `compactPressure` returns null without a word. 3% keeps 17k.
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-                config:
-                  thresholdRatio: 0.1
-                  retainRatio: 0.03
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+          # No compaction rows here. A preset mounts under the registry's own
+          # scope with `isolate`, and an isolated service is invisible to every
+          # context outside that realm — including the process-wide watchdog in
+          # @super110/core, which read `compaction` as undefined and could only
+          # watch a 594k-token session grow. The backend now lives on the host
+          # plane (deploy/profile/cordis.patch.yml re-opens it) where one copy
+          # serves every agent and the watchdog can reach it.
 
     # Router (Super): the same executor, the opposite toolset. Everything that
     # could do the work is absent by construction — `tool-fs` is mounted
@@ -151,32 +122,10 @@
           # talked to is part of answering, and delegating it would wake a
           # worker to run one action for the agent standing right there. What
           # it may not do lives in the adapter's `deniedActions`, not here.
-          # Same compaction group as the worker. The Super session is the long-
-          # lived one: it hears every group message forever, so leaving it
-          # uncompacted is how it reaches the window limit mid-conversation.
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              # Same threshold and retention as the worker's group, for the
-              # reason spelled out there. This is the session that hears every
-              # group message, so it is the one that hits both scales first.
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-                config:
-                  thresholdRatio: 0.1
-                  retainRatio: 0.03
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-                config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+          # No compaction rows here either — see the note in the worker preset.
+          # The Super session is the one that hears every group message forever,
+          # so it is the session the host-plane backend and the watchdog exist
+          # for.
 
 
     - id: super110-core

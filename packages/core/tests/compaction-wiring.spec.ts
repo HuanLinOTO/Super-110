@@ -24,14 +24,15 @@ describe('agent compaction wiring', () => {
       expect(row).toContain("name: '@deepseek-ai/dsh-compaction-tool-result-pruner'")
     })
 
-    it(`retains a tail small enough to leave a range on ${id}`, () => {
-      // The threshold is compared against real provider usage while the tail is
-      // priced by the meter's heuristic, where an image reference costs ~50
-      // tokens and the request pays tens of thousands. At the default 16% the
-      // tail can cover the entire priced surface: nothing is left to shadow and
-      // `compactPressure` returns null without logging, so the session grows
-      // until the provider refuses it.
-      expect(preset(id)).toContain('retainRatio: 0.03')
+    it(`budgets both scales this deployment's Chinese prices apart on ${id}`, () => {
+      // The meter prices Chinese at 4 characters per token: a live session was
+      // 92k by the heuristic and 604k by provider usage. The default 0.8
+      // threshold therefore never fires, and the default 16% tail covers the
+      // whole priced surface, so `compactPressure` returns null without
+      // logging and the session grows until the provider refuses it.
+      const row = preset(id)
+      expect(row).toContain('thresholdRatio: 0.1')
+      expect(row).toContain('retainRatio: 0.03')
     })
 
     it(`leaves the token meter on the host plane for ${id}`, () => {

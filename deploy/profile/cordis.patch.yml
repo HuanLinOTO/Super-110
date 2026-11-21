@@ -20,12 +20,25 @@
           supportsReasoningEffort: true
           supportsUsageInStreaming: true
           maxTokensField: max_tokens
-        defaultContextWindow: 1000000
+        # 600k is the window this deployment is told to live in. pi-ai fails a
+        # request whose *reported* prompt usage reaches it, and the router's
+        # session sat at 604k for days, so the number is a ceiling the session
+        # has to stay under, not a formality: nothing may accumulate here that
+        # compaction and image offload cannot take back.
+        defaultContextWindow: 600000
         defaultMaxTokens: 32768
+        # One group picture is worth tens of thousands of tokens, and the
+        # router's session keeps every one of them forever: 31 retained images
+        # put the request at 604k on their own. The meter prices an image
+        # reference at ~50 tokens, so it never saw the problem, and neither did
+        # compaction. Keep at most 8 in a request; image-offload drops the
+        # oldest four whenever the ninth arrives.
+        maxRequestImages: 8
+        imageOffloadCountQuantum: 4
         models:
           - id: GLM5.2N
             name: GLM5.2N
-            contextWindow: 1000000
+            contextWindow: 600000
             maxTokens: 32768
             input: [ text, image ]
             reasoningEfforts:

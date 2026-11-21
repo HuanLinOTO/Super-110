@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -126,10 +127,13 @@ describe('local Guest desktop', () => {
   it.skipIf(!unprivilegedLinux || !display || !authority || !wmClass)('observes and activates a dedicated local X11 fixture window', async () => {
     const provider = createLocalGuestDesktop({ display: display!, xAuthorityPath: authority!, apps: {
       document: { wmClass: wmClass!, actions: ['status', 'activate'] },
+      missing: { wmClass: 'super110-missing-' + randomUUID() + '.Missing', actions: ['status', 'activate'] },
     } })
     const signal = new AbortController().signal
     expect(await provider.act('document', 'status', operation, signal)).toMatch(/application is (open|active)/)
     expect(await provider.act('document', 'activate', operation, signal)).toBe('Configured application is active.')
     expect(await provider.act('document', 'status', operation, signal)).toBe('Configured application is active.')
-  })
+    await expect(provider.act('missing', 'status', operation, signal)).resolves.toBe('Configured application is not open.')
+    await expect(provider.act('missing', 'activate', operation, signal)).rejects.toThrow('Guest desktop did not activate the configured application')
+  }, 30_000)
 })

@@ -225,13 +225,17 @@ export function createLocalGuestDesktop(options: LocalGuestDesktopOptions): Appr
       }
       try {
         const window = await findWindow(config.wmClass, uid, env, bounded)
-        if (window === undefined) return 'Configured application is not open.'
-        if (action === 'status') return await activeWindow(env, bounded) === window
-          ? 'Configured application is active.' : 'Configured application is open.'
-        await runX11('/usr/bin/wmctrl', ['-i', '-a', '0x' + window.toString(16)], env, bounded)
-        for (let attempt = 0; attempt < 8; attempt++) {
-          if (await activeWindow(env, bounded) === window) return 'Configured application is active.'
-          await wait(50, undefined, { signal: bounded })
+        if (action === 'status') {
+          if (window === undefined) return 'Configured application is not open.'
+          return await activeWindow(env, bounded) === window
+            ? 'Configured application is active.' : 'Configured application is open.'
+        }
+        if (window !== undefined) {
+          await runX11('/usr/bin/wmctrl', ['-i', '-a', '0x' + window.toString(16)], env, bounded)
+          for (let attempt = 0; attempt < 8; attempt++) {
+            if (await activeWindow(env, bounded) === window) return 'Configured application is active.'
+            await wait(50, undefined, { signal: bounded })
+          }
         }
       } catch {
         bounded.throwIfAborted()

@@ -2,13 +2,14 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { chromium } from 'playwright'
+import { isAbsolute } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createLocalGuestBrowser, createLocalGuestDesktop } from '../src/external/local-providers.ts'
 
 const operation = { botId: 'bot', ticketId: 'ticket', workerSessionId: 'worker' }
 const publicSite = 'https://resource.test'
-const chromiumPath = process.env.SUPER110_TEST_CHROMIUM || chromium.executablePath()
+// The real browser check is a separate run with an explicitly selected executable.
+const chromiumPath = process.env.SUPER110_TEST_CHROMIUM?.trim()
 const cleanup: Array<() => Promise<void>> = []
 
 afterEach(async () => { for (const close of cleanup.splice(0)) await close() })
@@ -83,7 +84,10 @@ describe('local Guest browser', () => {
     expect(fixture.requests).toEqual(['/redirect', '/download', '/unsupported', '/large'])
   })
 
-  it.skipIf(!existsSync(chromiumPath))('renders only visible bounded text in a real isolated Chromium', async () => {
+  it.skipIf(!chromiumPath)('renders only visible bounded text in a real isolated Chromium', async () => {
+    if (!chromiumPath || !isAbsolute(chromiumPath) || !existsSync(chromiumPath)) {
+      throw new Error('SUPER110_TEST_CHROMIUM must point to an installed Chromium executable by absolute path')
+    }
     const fixture = await resources()
     const provider = createLocalGuestBrowser({ executablePath: chromiumPath, sites: { report: publicSite + '/html', plain: publicSite + '/plain' } },
       { fetch: fixture.transport })

@@ -24,6 +24,7 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
+import { SuperContext } from './agent/super-context.ts'
 import { Supervisors } from './agent/supervisors.ts'
 import type { Config } from './index.ts'
 import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
@@ -197,65 +198,22 @@ export class Orchestrator {
   private readonly pool: WorkerPool
   private readonly dispatcher: Dispatcher
   private readonly spawner: SubagentSpawner
-  /** The deployment's own resident Super: panel pokes and legacy IM traffic. */
-  private readonly superSession: SuperSession
+  /**
+   * The turn state of the deployment's own resident Super.
+   *
+   * One context, resolved for everything that names no Bot — a panel poke, a
+   * legacy IM profile — so a Guest that hosts no product Bot behaves exactly as
+   * it did when this was a handful of fields on this class.
+   */
+  private readonly resident: SuperContext
   /** One resident Super per product Bot, created on that Bot's first worker. */
   private readonly supervisors: Supervisors
-  /** Threads this session has been spoken to in, keyed by thread key. */
-  private readonly threads = new Map<string, ThreadRef>()
+  /** The turn state of every Bot that has done any work, keyed by Bot id. */
+  private readonly contexts = new Map<string, SuperContext>()
   /** Route disposers, so stopping an instance also stops it receiving replies. */
   private readonly unbinds = new Map<string, () => void>()
   /** What each instance was started with, so {@link reconnectSource} can replay it. */
   private readonly sourceConfigs = new Map<string, unknown>()
-  private lastThread: ThreadRef | undefined
-  /**
-   * The conversation this turn was woken *for*, as opposed to the one that
-   * happens to be waiting.
-   *
-   * These are two different questions and only one of them can be answered by
-   * looking at the queue: with one group waiting and a worker reporting back
-   * from another, "the only conversation waiting" is the wrong room. Every wake
-   * names its own source — a person's message names its thread, a finished
-   * ticket names the threads it was filed for, a panel poke names none — so the
-   * default target is a fact carried by the wake rather than a guess about the
-   * queue. Cleared when its conclusion goes out, and undefined when the wake
-   * covers several conversations: then nothing may be assumed.
-   *
-   * The queue was the wrong oracle twice over. On 2026-11-16 "the last thread
-   * seen" answered a panel poke into two real groups, one of them a stranger's;
-   * the harder case was quieter — one group waiting while a worker reported
-   * back from another, where "the only conversation waiting" is a room that
-   * asked nothing and the group that did is left reading silence.
-   */
-  private turnThread: ThreadRef | undefined
-  /**
-   * How many replies the model has sent through the tool, ever.
-   *
-   * A counter rather than a flag, so a turn can remember where it started and
-   * ask "did anything go out since". Read only by the reminder below, whose
-   * whole question is "did this turn use the one exit at all".
-   */
-  private repliesSent = 0
-  /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
-  private lastAttachments: string[] = []
-  /** When the resident session's current turn was last woken. */
-  private lastWakeAt: number | undefined
-  /**
-   * Global tools the router is denied, which is exactly what its workers have
-   * and it does not.
-   *
-   * Kept because the router has to be told: one that reasons from its own
-   * toolset concludes the deployment cannot do what it delegates perfectly well.
-   */
-  private forbiddenTools: readonly string[] = []
-  /**
-   * Tickets whose worker's session stopped moving.
-   *
-   * Kept off the ticket on purpose: writing it there would mean a board mutation
-   * from a loop that only observes, and it would move the heartbeat this check
-   * exists to distrust.
-   */
-  private readonly stalls = new Map<string, string>()
   /** Packages watching every inbound event, including the ones nothing woke for. */
   private readonly observers = new Set<(trigger: Trigger, outcome: IngestOutcome) => void>()
   /** Every message in and out, written by the two paths that see them all. */
@@ -265,14 +223,6 @@ export class Orchestrator {
   readonly external: ExternalRuntime | undefined
   readonly guestCapabilities: GuestCapabilities | undefined
   private recovering: Promise<void> | undefined
-  /**
-   * Conversations whose message has not been answered yet, keyed by thread.
-   *
-   * Super carries every group's conversation at once, so "reply to the newest
-   * message" is not a routing rule — with two groups waiting it is a coin flip.
-   * A thread stays here until a conclusion goes out for it.
-   */
-  private readonly awaitingReply = new Map<string, ThreadRef>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config } = options
@@ -325,7 +275,7 @@ export class Orchestrator {
         isSourceLive: (kind, instance) => this.sources.get(kind, instance) !== undefined,
         onFault: () => this.hostLog('error', 'external runtime could not process durable work'),
         // A persona change is a change to that Bot's Super, not to a ticket.
-        onBotConfigured: (botId) => { void this.supervisors.forget(botId) },
+        onBotConfigured: (botId) => { void this.forgetBot(botId) },
       })
       this.guestCapabilities = new GuestCapabilities(this.external)
     }
@@ -334,10 +284,13 @@ export class Orchestrator {
       {
         board: this.board,
         spawner: this.spawner,
-        superRunning: () => this.superSession.peek()?.status === 'running',
-        superTurnStartedAt: () => this.lastWakeAt,
+        // The resident Super's own clock. A Bot's turn is not watched from here
+        // yet: the loop still has one Super's timer, and giving it one per Bot
+        // is a decision about the watchdog, not about turn state.
+        superRunning: () => this.resident.session.peek()?.status === 'running',
+        superTurnStartedAt: () => this.resident.lastWakeAt,
         cancelSuper: (reason) => {
-          const agent = this.superSession.peek()
+          const agent = this.resident.session.peek()
           // Queued input survives: the turn is what is wedged, not the request.
           agent?.cancel({ kind: 'hook', reason }, { keepInbox: true })
         },
@@ -354,14 +307,17 @@ export class Orchestrator {
       },
     )
 
-    this.superSession = this.buildSuper()
+    const residentSession = this.buildSuper(undefined)
     // One Super per product Bot. A Bot *is* its Super: its own session, persona,
     // workspace and memory, with NearBot's tickets as that Super's workers. The
     // resident Super above stays what it always was — the deployment's own.
     this.supervisors = new Supervisors({
-      resident: this.superSession,
+      resident: residentSession,
       build: (botId) => this.buildSuper(botId),
     })
+    // The default context, and the only one this deployment has until work names
+    // a Bot: a panel poke and a legacy IM profile both resolve here.
+    this.resident = new SuperContext(undefined, residentSession)
 
     // Both chokepoints write themselves down: admission for what came in, the
     // source router for what left. Nothing reads the ledger to make a decision,
@@ -416,10 +372,13 @@ export class Orchestrator {
       persona: botId === undefined ? this.options.config.persona : this.botPersona(botId),
       permissionPreset: this.options.config.permissionPreset,
       agentPreset: this.options.config.superAgentPreset,
-      situationalContext: () => this.situationalContext(),
-      channelStyle: () => renderChannelStyle(this.lastThread?.source),
+      // Every seam below reads *this* Super's turn state, resolved when it is
+      // called rather than captured: the context is created by whoever first
+      // names this Bot, which can only happen after the session exists.
+      situationalContext: () => this.situationalContext(this.contextOf(botId)),
+      channelStyle: () => renderChannelStyle(this.contextOf(botId).lastThread?.source),
       selfIdentity: () => this.selfIdentities(),
-      installTools: (agentCtx) => this.installSuperTools(agentCtx),
+      installTools: (agentCtx) => this.installSuperTools(this.contextOf(botId), agentCtx),
     })
   }
 
@@ -434,26 +393,35 @@ export class Orchestrator {
     try { return this.external?.bot(botId).persona ?? '' } catch { return '' }
   }
 
-  /** The tools and prompt seams of a resident Super; every Bot's Super gets one. */
-  private installSuperTools(agentCtx: Context): void {
-    this.applySupervisorBoundary(agentCtx)
+  /**
+   * The tools and prompt seams of one Super; every Bot's Super gets its own set.
+   *
+   * Bound to the context it is given rather than to this orchestrator: a tool
+   * that read a field on the orchestrator would be reading whichever Super spoke
+   * last, which is how one Bot's turn target or owed answer became another's.
+   *
+   * @param context - the Super whose turn state these closures resolve.
+   * @param agentCtx - the agent scope they are registered on.
+   */
+  private installSuperTools(context: SuperContext, agentCtx: Context): void {
+    this.applySupervisorBoundary(context, agentCtx)
     agentCtx.tools.register(
       replyTool({
         orchestrator: this.replies,
-        currentThread: () => this.turnThread,
-        resolveThread: (hint) => this.findThread(hint),
-        awaiting: () => [...this.awaitingReply.values()],
-        addressable: () => this.addressable(),
+        currentThread: () => context.turnThread,
+        resolveThread: (hint) => this.findThread(context, hint),
+        awaiting: () => [...context.awaitingReply.values()],
+        addressable: () => this.addressable(context),
         onReplied: (thread, kind) => {
-          this.repliesSent += 1
+          context.repliesSent += 1
           this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
           if (kind !== 'conclusion') return
-          this.awaitingReply.delete(threadKey(thread))
+          context.awaitingReply.delete(threadKey(thread))
           // The turn's question is answered, so the next wake has to name
           // its own source instead of inheriting this one: a panel poke
           // after a delivery must not speak into the last answered group.
-          if (this.turnThread !== undefined && threadKey(this.turnThread) === threadKey(thread)) {
-            this.turnThread = undefined
+          if (context.turnThread !== undefined && threadKey(context.turnThread) === threadKey(thread)) {
+            context.turnThread = undefined
           }
           this.closeDelivered(thread)
         },
@@ -462,7 +430,7 @@ export class Orchestrator {
     const shared = {
       dispatcher: this.dispatcher,
       board: this.board,
-      currentThread: () => this.lastThread,
+      currentThread: () => context.lastThread,
       stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
     }
     agentCtx.tools.register(dispatchTool(shared))
@@ -474,21 +442,21 @@ export class Orchestrator {
     agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
     agentCtx.tools.register(historyTool({
       read: (thread, count) => this.readHistory(thread, count),
-      currentThread: () => this.lastThread,
-      resolveThread: (hint) => this.findThread(hint),
+      currentThread: () => context.lastThread,
+      resolveThread: (hint) => this.findThread(context, hint),
       defaultCount: 20,
       maxCount: 50,
     }))
     agentCtx.tools.register(forwardTool({
       read: (thread, forwardId) => this.readForward(thread, forwardId),
-      currentThread: () => this.lastThread,
-      resolveThread: (hint) => this.findThread(hint),
+      currentThread: () => context.lastThread,
+      resolveThread: (hint) => this.findThread(context, hint),
     }))
   }
 
   /** The live resident session, when one is open. */
   get session(): SuperSession {
-    return this.superSession
+    return this.resident.session
   }
 
   /**
@@ -521,16 +489,16 @@ export class Orchestrator {
     // A worker is a child of the resident session, so the session has to exist
     // before anything can be restarted. Recovery from a cold call would
     // otherwise record every ticket as "worker failed to start".
-    await this.superSession.ensure()
+    await this.resident.session.ensure()
     // A dedicated Guest consumes only its typed API, not tickets from a legacy IM profile.
     if (this.external !== undefined) return 0
     // Conversations first: they are what every reply needs, and they are worth
     // restoring even when the board is empty.
     const remembered = this.persistence.loadThreads()
-    for (const record of remembered) this.threads.set(record.key, record.thread)
+    for (const record of remembered) this.resident.threads.set(record.key, record.thread)
     if (remembered.length > 0) {
       this.hostLog('info', `remembered ${remembered.length} conversation(s) from the last run`)
-      this.lastThread = remembered[remembered.length - 1]?.thread
+      this.resident.lastThread = remembered[remembered.length - 1]?.thread
     }
     const stored = this.persistence.loadTickets().filter(ticket => ticket.external === undefined)
     if (stored.length === 0) return 0
@@ -562,9 +530,10 @@ export class Orchestrator {
    * Registered inside `setup`, which is the only place a scoped restriction is
    * legal: a context-global restriction would mask every agent, worker included.
    *
-   * @param agentCtx - the resident session's own context.
+   * @param context - the Super whose prompt describes this boundary.
+   * @param agentCtx - that session's own scope.
    */
-  private applySupervisorBoundary(agentCtx: Context): void {
+  private applySupervisorBoundary(context: SuperContext, agentCtx: Context): void {
     const tools = agentCtx.tools as unknown as {
       restrict?: (filter: { deny?: string[] }) => () => void
       definitions?: (scope?: unknown) => readonly { name?: string }[]
@@ -590,7 +559,7 @@ export class Orchestrator {
 
     // Recorded even when nothing is denied, so the prompt describes this
     // deployment rather than the last one.
-    this.forbiddenTools = forbidden
+    context.forbiddenTools = forbidden
 
     if (forbidden.length === 0) {
       this.hostLog('info', 'super boundary: the global layer holds nothing beyond the whitelist')
@@ -624,8 +593,10 @@ export class Orchestrator {
           .sweep()
           .then((actions) => {
             for (const action of actions) {
-              if (action.kind === 'stalled') this.stalls.set(action.ticketId, action.reason)
-              if (action.kind === 'resumed') this.stalls.delete(action.ticketId)
+              // A stall is that ticket's Bot's business: it is the Super that
+              // has to say "可能卡住了" about work it owns.
+              if (action.kind === 'stalled') this.contextOfTicket(action.ticketId).stalls.set(action.ticketId, action.reason)
+              if (action.kind === 'resumed') this.contextOfTicket(action.ticketId).stalls.delete(action.ticketId)
               this.hostLog(action.kind === 'cancel-super' || action.kind === 'stalled' ? 'warn' : 'info', 'watchdog: ' + action.kind)
             }
           })
@@ -787,6 +758,10 @@ export class Orchestrator {
       receivedAt: Date.now(),
     }
 
+    // A message arrives from a person, and a person talks to no Bot in
+    // particular: an inbound trigger resolves to the deployment's own Super.
+    const resident = this.resident
+
     // Asked once and remembered: two places below need it — whether the gate
     // wakes Super, and whether a fanned-out message also gets answered — and two
     // calls could disagree if a source's answer moved between them.
@@ -816,7 +791,7 @@ export class Orchestrator {
       // `not-listening` is the one drop that must stay unremembered: that is a
       // place the deployment deliberately kept the bot out of, and handing the
       // model an address there is the bug, not the fix.
-      if (decision.reason !== 'not-listening') this.remember(trigger.thread)
+      if (decision.reason !== 'not-listening') this.remember(resident, trigger.thread)
       // Logged because "the bot did not answer" is the question an operator
       // actually asks, and a dropped trigger is the most common answer. Without
       // this line the only evidence is silence.
@@ -829,13 +804,13 @@ export class Orchestrator {
     }
 
     this.seen.add(trigger.id)
-    this.remember(trigger.thread)
+    this.remember(resident, trigger.thread)
     // Pictures are stored here, before either consumer sees them: the model is
     // the only one that can read one, and it reads them by path.
     const attachments = await this.land(trigger.attachments)
     // "The picture they just sent" is the most common reference a person means,
     // and asking them for a path instead would be a bot pretending not to see.
-    this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
+    resident.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
     // A quote is a pointer, and both consumers of this message — the worker it
     // fans out to and the router that answers it — need the same resolved
     // words. Resolved once here, before either of them is built.
@@ -887,7 +862,7 @@ export class Orchestrator {
       if (!called) return this.finish(trigger, 'fanned-out')
     }
 
-    const handle = await this.superSession.ensure()
+    const handle = await resident.session.ensure()
     const agent = handle.agent
     if (agent.status === 'running') {
       // Queued work is kept: the person's message joins the next turn instead of
@@ -950,10 +925,10 @@ export class Orchestrator {
     // derived from it: what is owed and what this turn is about are two facts,
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
-    this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
-    this.turnThread = trigger.thread
-    this.lastWakeAt = Date.now()
-    this.remindUnansweredTurn(agent, trigger.thread)
+    resident.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
+    resident.turnThread = trigger.thread
+    resident.lastWakeAt = Date.now()
+    this.remindUnansweredTurn(resident, agent, trigger.thread)
     return this.finish(trigger, 'woken')
   }
 
@@ -985,22 +960,28 @@ export class Orchestrator {
    * a turn that arms nothing: a model that stays silent after being told once
    * is not nagged in a loop.
    *
-   * @param agent - the resident agent, whose idleness marks the end of the turn.
+   * @param context - whose turn is ending; only this Super's debt and replies
+   *   are counted, or one Bot's delivery would silence another's reminder.
+   * @param agent - that Super's agent, whose idleness marks the end of the turn.
    * @param thread - the conversation that wake was for.
    */
-  private remindUnansweredTurn(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
+  private remindUnansweredTurn(
+    context: SuperContext,
+    agent: { whenIdle?: () => Promise<void> },
+    thread: ThreadRef,
+  ): void {
     // A host without the seam (or a test double) simply has no reminder.
     if (typeof agent.whenIdle !== 'function') return
-    const sentAtWake = this.repliesSent
+    const sentAtWake = context.repliesSent
     void agent
       .whenIdle()
       .then(() => {
         // The exit was used, somewhere, for something. Whether that was enough
         // is the model's call, not a rule about which thread got the words.
-        if (this.repliesSent !== sentAtWake) return
+        if (context.repliesSent !== sentAtWake) return
         // Answered or retired by other means: there is nothing to remind about.
-        if (!this.awaitingReply.has(threadKey(thread))) return
-        const waiting = [...this.awaitingReply.values()]
+        if (!context.awaitingReply.has(threadKey(thread))) return
+        const waiting = [...context.awaitingReply.values()]
         this.hostLog('warn', 'super ended a turn without replying; reminding it (' + String(waiting.length) + ' waiting)')
         this.notify(
           '<notice>这一轮你一条消息都没发。' +
@@ -1008,6 +989,7 @@ export class Orchestrator {
             '该回就用 super110_reply 发（to 直接抄上面的地址）；这一轮本来就不需要说话，就忽略这条。</notice>',
           '这一轮没有回话',
           thread,
+          context.botId,
         )
       })
       .catch((error: unknown) => {
@@ -1055,26 +1037,41 @@ export class Orchestrator {
    * It names the tickets so the model does not have to read the whole board to
    * find out what changed.
    *
+   * One wake per Bot: a ticket is a Bot's worker, so its result is that Bot's
+   * to deliver. Handing every finished ticket to whichever Super comes first is
+   * how one Bot offers another's work to a stranger — the same rule the spawner
+   * follows when it picks a parent for a worker.
+   *
    * @param tickets - open tickets whose newest report is a result.
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
     if (tickets.length === 0) return
-    const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
-    // The ticket knows who asked, so the nudge says where the answer belongs.
-    // One conversation among them and it is the default target; several, and
-    // the wake names no room at all — a turn that covers two groups cannot pick
-    // one of them to speak in.
-    const threads = new Map<string, ThreadRef>()
+    const byBot = new Map<string | undefined, Ticket[]>()
     for (const ticket of tickets) {
-      for (const entry of ticket.threads) threads.set(entry.key, entry.thread)
+      const botId = ticket.external?.botId
+      const group = byBot.get(botId)
+      if (group === undefined) byBot.set(botId, [ticket])
+      else group.push(ticket)
     }
-    const only = threads.size === 1 ? [...threads.values()][0] : undefined
-    this.notify(
-      '<notice>下属已经干完，结果还没交给人：' + lines +
-        '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
-      '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
-      only,
-    )
+    for (const [botId, group] of byBot) {
+      const lines = group.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
+      // The ticket knows who asked, so the nudge says where the answer belongs.
+      // One conversation among them and it is the default target; several, and
+      // the wake names no room at all — a turn that covers two groups cannot pick
+      // one of them to speak in.
+      const threads = new Map<string, ThreadRef>()
+      for (const ticket of group) {
+        for (const entry of ticket.threads) threads.set(entry.key, entry.thread)
+      }
+      const only = threads.size === 1 ? [...threads.values()][0] : undefined
+      this.notify(
+        '<notice>下属已经干完，结果还没交给人：' + lines +
+          '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
+        '下属完成 ' + group.map((ticket) => ticket.id).join('、'),
+        only,
+        botId,
+      )
+    }
   }
 
   /**
@@ -1113,6 +1110,10 @@ export class Orchestrator {
       { kind, text: input.needReply ? '下属在等答复：' + input.text : input.text, at: now },
       now,
     )
+    // A NearBot ticket's own Super is not woken from here yet, and the reason is
+    // not the ticket: it is that this Guest has no route to deliver a NearBot
+    // reply through. A Bot told "go and tell them" would be handed one way out
+    // and no way back, so the notice stays with the Super that has a route.
     if (ticket.external !== undefined) return { ok: true, ticketId: ticket.id, kind }
     // One conversation among the ticket threads makes that conversation the
     // default target; several, and the wake names no room at all.
@@ -1242,15 +1243,20 @@ export class Orchestrator {
    * one. A notice that names its room makes a reply without a target mean that
    * room; one that names none (a panel poke, a topic nobody wrote in) leaves
    * the default empty, which is the only honest answer for "say it somewhere".
+   * @param botId - the product Bot this notice is for; omitted is the
+   * deployment's own resident Super, which is what a panel poke and every
+   * legacy IM wake mean. A Bot whose Super is not open yet has no inbox here:
+   * its first worker opens it.
    */
-  notify(text: string, summary?: string, thread?: ThreadRef): void {
-    const agent = this.superSession.peek()
+  notify(text: string, summary?: string, thread?: ThreadRef, botId?: string): void {
+    const context = this.contextOf(botId)
+    const agent = context.session.peek()
     if (agent === undefined) return
-    this.turnThread = thread
+    context.turnThread = thread
     // A notice starts a turn too, so the watchdog's clock for "how long has
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
-    this.lastWakeAt = Date.now()
+    context.lastWakeAt = Date.now()
     agent.followup(
       createUserMessage({
         content: [{ type: 'text', text }],
@@ -1264,6 +1270,55 @@ export class Orchestrator {
       }),
     )
     this.hostLog('info', 'notified super: ' + (summary ?? text).slice(0, 60))
+  }
+
+  /**
+   * The turn state of one Super.
+   *
+   * The one place a Bot id becomes a context, so every path that has to name a
+   * Super — an inbound trigger and a panel poke resolve to the resident one, a
+   * ticket resolves to its Bot's — answers the same question the same way.
+   *
+   * @param botId - the product Bot, or undefined for the resident Super.
+   * @returns that Super's context, created with its Super on first use.
+   */
+  private contextOf(botId: string | undefined): SuperContext {
+    if (botId === undefined) return this.resident
+    const existing = this.contexts.get(botId)
+    if (existing !== undefined) return existing
+    // Built together with the Bot's Super: a context and the session it belongs
+    // to must never come from two different generations of that Bot.
+    const created = new SuperContext(botId, this.supervisors.of(botId))
+    this.contexts.set(botId, created)
+    return created
+  }
+
+  /**
+   * Drop one Bot's Super, and the turn state that belonged to it.
+   *
+   * The approved persona is a prompt section of that Super, so a changed
+   * persona has to reach a new session: a live one would keep saying the old.
+   * The turn state goes with it rather than surviving into a different mind —
+   * a target or a debt the retired session named is not something its successor
+   * was ever told about, and the Bot's next worker opens a fresh one.
+   *
+   * @param botId - the Bot whose Super is being replaced.
+   */
+  private async forgetBot(botId: string): Promise<void> {
+    this.contexts.delete(botId)
+    await this.supervisors.forget(botId)
+  }
+
+  /**
+   * The turn state of the Bot a ticket's work belongs to.
+   *
+   * A ticket is a Bot's worker, so everything the board says about it — a stall,
+   * a finished result — is that Bot's to read and to say.
+   *
+   * @param ticketId - the ticket to resolve.
+   */
+  private contextOfTicket(ticketId: string): SuperContext {
+    return this.contextOf(this.board.get(ticketId)?.external?.botId)
   }
 
   /**
@@ -1432,25 +1487,18 @@ export class Orchestrator {
     }
     const dropped = this.board.clear()
     void this.persistence.forget(dropped)
-    this.awaitingReply.clear()
-    this.lastAttachments = []
-    this.lastThread = undefined
-    this.turnThread = undefined
-    const sessionId = await this.superSession.reset()
-    await this.superSession.ensure()
+    // A reset is about this conversation — the deployment's own — so it clears
+    // the resident Super's turn state and none of another Bot's.
+    this.resident.awaitingReply.clear()
+    this.resident.lastAttachments = []
+    this.resident.lastThread = undefined
+    this.resident.turnThread = undefined
+    const sessionId = await this.resident.session.reset()
+    await this.resident.session.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
     return { sessionId, tickets: dropped.length }
   }
 
-  /**
-   * What the system is doing right now, rendered into the prompt each request.
-   *
-   * Deliberately terse: a report line, a stage, and one instruction. A summary
-   * that grows with the work is the same failure the process card had — noise a
-   * person scrolls past, then noise the model scrolls past.
-   *
-   * @returns the section text, or an empty string when nothing is running.
-   */
   /**
    * The conversation last spoken on.
    *
@@ -1461,7 +1509,7 @@ export class Orchestrator {
    * @returns the thread, or undefined before the first message and after a reset.
    */
   get currentThread(): ThreadRef | undefined {
-    return this.lastThread
+    return this.resident.lastThread
   }
 
   /** Owner ids, exactly as configured. */
@@ -1481,22 +1529,37 @@ export class Orchestrator {
     return this.options.config.permissionPreset
   }
 
-  situationalContext(): string {
+  /**
+   * What this Super is doing right now, rendered into the prompt each request.
+   *
+   * Deliberately terse: a report line, a stage, and one instruction. A summary
+   * that grows with the work is the same failure the process card had — noise a
+   * person scrolls past, then noise the model scrolls past.
+   *
+   * Only that Super's own work appears: a Bot's Super reads its own tickets and
+   * its own stalls, and the resident one reads what nobody's Bot owns. Listing
+   * another Bot's work in this prompt would hand one mind the other's business.
+   *
+   * @param context - the Super whose prompt is being rendered; the resident one
+   *   by default, which is what a caller outside this class means.
+   * @returns the section text, or an empty string when nothing is running.
+   */
+  situationalContext(context: SuperContext = this.resident): string {
     // What the workers have and the router does not — first, because it is true
     // whether or not anything is running, and because a router reasoning from
     // its own toolset will deny the deployment a capability it delegates
     // perfectly well. One told a worker "there is no text-to-image tool this
     // time" and pushed it into drawing with System.Drawing.
     const handover =
-      this.forbiddenTools.length === 0
+      context.forbiddenTools.length === 0
         ? []
         : [
             '【你的下属】',
-            '它们各有自己的会话，装的是另一套工具；全局工具里它们有而你没有的是：' + this.forbiddenTools.join('、') + '。',
+            '它们各有自己的会话，装的是另一套工具；全局工具里它们有而你没有的是：' + context.forbiddenTools.join('、') + '。',
             '它们另外还有 shell、文件读写、检索和后台任务。要画图、要网页原文、要读写文件、要在某个目录里跑命令，就派活给它们，不要因为自己手上没有就说做不到。',
           ]
 
-    const open = this.board.list({ status: 'open' }).filter(ticket => ticket.external === undefined)
+    const open = this.board.list({ status: 'open' }).filter(ticket => ticket.external?.botId === context.botId)
     if (open.length === 0) return handover.join('\n')
     const lines = open.slice(0, 8).map((ticket) => {
       const stage = this.dispatcher.stageOf(ticket.id) ?? 'unknown'
@@ -1518,7 +1581,7 @@ export class Orchestrator {
     // A worker whose session stopped advancing. Said out loud because the
     // alternative is Super reporting "还在做" about work that stopped moving ten
     // minutes ago — the one answer that is worse than silence.
-    const stalled = [...this.stalls.entries()]
+    const stalled = [...context.stalls.entries()]
       .slice(0, 5)
       .map(([id, reason]) => '- ' + id + '：' + reason + '，可能卡住了')
 
@@ -1693,7 +1756,7 @@ export class Orchestrator {
 
   /** Local paths of the attachments on the message being answered. */
   currentAttachments(): string[] {
-    return [...this.lastAttachments]
+    return [...this.resident.lastAttachments]
   }
 
   /** Deliver one outbound message through the source that owns the thread. */
@@ -1735,7 +1798,7 @@ export class Orchestrator {
       // Every Bot's Super first: each holds a session whose log has to be closed
       // before the store behind it goes away.
       await this.supervisors.disposeAll()
-      await this.superSession.dispose()
+      await this.resident.session.dispose()
     } finally { this.external?.disposeStore() }
     // Drained after the session closes so a ticket ended by the shutdown above
     // is part of what lands on the medium.
@@ -1753,9 +1816,9 @@ export class Orchestrator {
     else console.log(line)
   }
 
-  private remember(thread: ThreadRef): void {
-    this.lastThread = thread
-    this.threads.set(threadKey(thread), thread)
+  private remember(context: SuperContext, thread: ThreadRef): void {
+    context.lastThread = thread
+    context.threads.set(threadKey(thread), thread)
     // Written down as well as remembered: a conversation is the only address a
     // reply can go to, and losing every one of them on restart is how the bot
     // ends up telling a person "I cannot see that conversation" about a room it
@@ -1799,11 +1862,13 @@ export class Orchestrator {
    * One list feeds both the resolver and the refusal message, so the model is
    * never told "not allowed" and "available" about the same id.
    *
+   * @param context - the Super that may speak; its own conversations only, so
+   *   one Bot is never handed another's address as a target.
    * @returns the addressable threads, seen ones first.
    */
-  private addressable(): ThreadRef[] {
+  private addressable(context: SuperContext): ThreadRef[] {
     const out = new Map<string, ThreadRef>()
-    for (const thread of this.threads.values()) out.set(threadKey(thread), thread)
+    for (const thread of context.threads.values()) out.set(threadKey(thread), thread)
     // A denylist names conversations the bot must stay out of, so folding it into
     // the addressable set would hand the model a target it may not speak in.
     if ((this.options.config.listenMode ?? 'allowlist') === 'denylist') return [...out.values()]
@@ -1832,12 +1897,16 @@ export class Orchestrator {
    * can also be — so two matches mean the hint names no room at all, and the
    * honest answer is "unknown target, here is the list" rather than the room
    * that happened to be remembered first.
+   *
+   * @param context - the Super resolving the hint, which bounds the search to
+   *   the conversations that Super may address.
+   * @param hint - what the model wrote in to.
    */
-  private findThread(hint: string): ThreadRef | undefined {
+  private findThread(context: SuperContext, hint: string): ThreadRef | undefined {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
     const short: ThreadRef[] = []
-    for (const thread of this.addressable()) {
+    for (const thread of this.addressable(context)) {
       if (threadLabel(thread) === trimmed || threadKey(thread) === trimmed) return thread
       if (`${thread.channel}:${thread.channelId}` === trimmed || thread.channelId === trimmed) short.push(thread)
     }
@@ -1960,9 +2029,9 @@ export class Super110 extends Service {
     return this.core.observe(handler)
   }
 
-  /** Put one notice into the resident session's inbox. */
-  notify(text: string, summary?: string, thread?: ThreadRef): void {
-    this.core.notify(text, summary, thread)
+  /** Put one notice into one Super's inbox: the resident one unless a Bot is named. */
+  notify(text: string, summary?: string, thread?: ThreadRef, botId?: string): void {
+    this.core.notify(text, summary, thread, botId)
   }
 
   /** One line from a running worker: filed on its ticket and Super woken for it. */

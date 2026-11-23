@@ -24,6 +24,7 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
+import { Supervisors } from './agent/supervisors.ts'
 import type { Config } from './index.ts'
 import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey, threadLabel } from './domain/model.ts'
@@ -196,7 +197,10 @@ export class Orchestrator {
   private readonly pool: WorkerPool
   private readonly dispatcher: Dispatcher
   private readonly spawner: SubagentSpawner
+  /** The deployment's own resident Super: panel pokes and legacy IM traffic. */
   private readonly superSession: SuperSession
+  /** One resident Super per product Bot, created on that Bot's first worker. */
+  private readonly supervisors: Supervisors
   /** Threads this session has been spoken to in, keyed by thread key. */
   private readonly threads = new Map<string, ThreadRef>()
   /** Route disposers, so stopping an instance also stops it receiving replies. */
@@ -295,9 +299,11 @@ export class Orchestrator {
 
     this.spawner = new SubagentSpawner({
       ctx,
-      // The worker is a child of the resident session, so it can only be
-      // spawned while that session is open.
-      parent: () => this.superSession.peek(),
+      // A worker is a child of the Super of the Bot it belongs to, so it can
+      // only be spawned while that session is open — which is why the spawner
+      // is handed a Bot-aware parent and a way to open it first.
+      parent: (botId) => this.supervisors.of(botId).peek(),
+      prepare: async (botId) => { if (botId !== undefined) await this.supervisors.of(botId).ensure() },
       agentPreset: config.workerAgentPreset,
       reasoningEffort: () => config.workerReasoningEffort,
       cwd: () => workerWorkspace,
@@ -318,6 +324,8 @@ export class Orchestrator {
       this.external = new ExternalRuntime({ stateDir: options.stateDir, board: this.board, dispatcher: this.dispatcher,
         isSourceLive: (kind, instance) => this.sources.get(kind, instance) !== undefined,
         onFault: () => this.hostLog('error', 'external runtime could not process durable work'),
+        // A persona change is a change to that Bot's Super, not to a ticket.
+        onBotConfigured: (botId) => { void this.supervisors.forget(botId) },
       })
       this.guestCapabilities = new GuestCapabilities(this.external)
     }
@@ -346,68 +354,13 @@ export class Orchestrator {
       },
     )
 
-    this.superSession = new SuperSession({
-      ctx,
-      stateDir: options.stateDir,
-
-      maxTokens: config.maxOutputTokens,
-      owners: config.owners,
-      persona: config.persona,
-      permissionPreset: config.permissionPreset,
-      agentPreset: config.superAgentPreset,
-      situationalContext: () => this.situationalContext(),
-      channelStyle: () => renderChannelStyle(this.lastThread?.source),
-      selfIdentity: () => this.selfIdentities(),
-      installTools: (agentCtx) => {
-        this.applySupervisorBoundary(agentCtx)
-        agentCtx.tools.register(
-          replyTool({
-            orchestrator: this.replies,
-            currentThread: () => this.turnThread,
-            resolveThread: (hint) => this.findThread(hint),
-            awaiting: () => [...this.awaitingReply.values()],
-            addressable: () => this.addressable(),
-            onReplied: (thread, kind) => {
-              this.repliesSent += 1
-              this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
-              if (kind !== 'conclusion') return
-              this.awaitingReply.delete(threadKey(thread))
-              // The turn's question is answered, so the next wake has to name
-              // its own source instead of inheriting this one: a panel poke
-              // after a delivery must not speak into the last answered group.
-              if (this.turnThread !== undefined && threadKey(this.turnThread) === threadKey(thread)) {
-                this.turnThread = undefined
-              }
-              this.closeDelivered(thread)
-            },
-          }),
-        )
-        const shared = {
-          dispatcher: this.dispatcher,
-          board: this.board,
-          currentThread: () => this.lastThread,
-          stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
-        }
-        agentCtx.tools.register(dispatchTool(shared))
-        agentCtx.tools.register(statusTool(shared))
-        agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
-        agentCtx.tools.register(cancelTool(shared))
-        agentCtx.tools.register(tellTool({ dispatcher: this.dispatcher }))
-        agentCtx.tools.register(retryTool(shared))
-        agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
-        agentCtx.tools.register(historyTool({
-          read: (thread, count) => this.readHistory(thread, count),
-          currentThread: () => this.lastThread,
-          resolveThread: (hint) => this.findThread(hint),
-          defaultCount: 20,
-          maxCount: 50,
-        }))
-        agentCtx.tools.register(forwardTool({
-          read: (thread, forwardId) => this.readForward(thread, forwardId),
-          currentThread: () => this.lastThread,
-          resolveThread: (hint) => this.findThread(hint),
-        }))
-      },
+    this.superSession = this.buildSuper()
+    // One Super per product Bot. A Bot *is* its Super: its own session, persona,
+    // workspace and memory, with NearBot's tickets as that Super's workers. The
+    // resident Super above stays what it always was — the deployment's own.
+    this.supervisors = new Supervisors({
+      resident: this.superSession,
+      build: (botId) => this.buildSuper(botId),
     })
 
     // Both chokepoints write themselves down: admission for what came in, the
@@ -443,6 +396,94 @@ export class Orchestrator {
         ...(event.error === undefined ? {} : { note: event.error }),
       })
     })
+  }
+
+  /**
+   * The resident Super of this deployment, or of one Bot when a bot id is given.
+   *
+   * A Bot *is* its Super — its own session, persona, workspace and memory, with
+   * that Bot's tickets as its workers. The session id, the workspace and the
+   * state directory all hang off `stateDir`, so giving a Bot its own directory
+   * is the whole of the separation: two Bots never resume each other, and a
+   * persona change reaches only the Bot it was approved for.
+   */
+  private buildSuper(botId?: string): SuperSession {
+    return new SuperSession({
+      ctx: this.options.ctx,
+      stateDir: botId === undefined ? this.options.stateDir : join(this.options.stateDir, 'bots', botId),
+      maxTokens: this.options.config.maxOutputTokens,
+      owners: this.options.config.owners,
+      persona: botId === undefined ? this.options.config.persona : this.botPersona(botId),
+      permissionPreset: this.options.config.permissionPreset,
+      agentPreset: this.options.config.superAgentPreset,
+      situationalContext: () => this.situationalContext(),
+      channelStyle: () => renderChannelStyle(this.lastThread?.source),
+      selfIdentity: () => this.selfIdentities(),
+      installTools: (agentCtx) => this.installSuperTools(agentCtx),
+    })
+  }
+
+  /**
+   * The approved persona of one Bot, as its Super will read it.
+   *
+   * Empty before `configureBot` arrives, and empty is a legitimate answer: a
+   * Bot whose operator approved no persona speaks with the deployment's default
+   * rather than with nothing.
+   */
+  private botPersona(botId: string): string {
+    try { return this.external?.bot(botId).persona ?? '' } catch { return '' }
+  }
+
+  /** The tools and prompt seams of a resident Super; every Bot's Super gets one. */
+  private installSuperTools(agentCtx: Context): void {
+    this.applySupervisorBoundary(agentCtx)
+    agentCtx.tools.register(
+      replyTool({
+        orchestrator: this.replies,
+        currentThread: () => this.turnThread,
+        resolveThread: (hint) => this.findThread(hint),
+        awaiting: () => [...this.awaitingReply.values()],
+        addressable: () => this.addressable(),
+        onReplied: (thread, kind) => {
+          this.repliesSent += 1
+          this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
+          if (kind !== 'conclusion') return
+          this.awaitingReply.delete(threadKey(thread))
+          // The turn's question is answered, so the next wake has to name
+          // its own source instead of inheriting this one: a panel poke
+          // after a delivery must not speak into the last answered group.
+          if (this.turnThread !== undefined && threadKey(this.turnThread) === threadKey(thread)) {
+            this.turnThread = undefined
+          }
+          this.closeDelivered(thread)
+        },
+      }),
+    )
+    const shared = {
+      dispatcher: this.dispatcher,
+      board: this.board,
+      currentThread: () => this.lastThread,
+      stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
+    }
+    agentCtx.tools.register(dispatchTool(shared))
+    agentCtx.tools.register(statusTool(shared))
+    agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
+    agentCtx.tools.register(cancelTool(shared))
+    agentCtx.tools.register(tellTool({ dispatcher: this.dispatcher }))
+    agentCtx.tools.register(retryTool(shared))
+    agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
+    agentCtx.tools.register(historyTool({
+      read: (thread, count) => this.readHistory(thread, count),
+      currentThread: () => this.lastThread,
+      resolveThread: (hint) => this.findThread(hint),
+      defaultCount: 20,
+      maxCount: 50,
+    }))
+    agentCtx.tools.register(forwardTool({
+      read: (thread, forwardId) => this.readForward(thread, forwardId),
+      currentThread: () => this.lastThread,
+      resolveThread: (hint) => this.findThread(hint),
+    }))
   }
 
   /** The live resident session, when one is open. */
@@ -1690,7 +1731,12 @@ export class Orchestrator {
       // as called off.
       if (ticket.external === undefined) this.board.end(ticket.id, 'watchdog', 'super110 is shutting down', Date.now())
     }
-    try { await this.superSession.dispose() } finally { this.external?.disposeStore() }
+    try {
+      // Every Bot's Super first: each holds a session whose log has to be closed
+      // before the store behind it goes away.
+      await this.supervisors.disposeAll()
+      await this.superSession.dispose()
+    } finally { this.external?.disposeStore() }
     // Drained after the session closes so a ticket ended by the shutdown above
     // is part of what lands on the medium.
     await this.persistence.flush().catch(() => undefined)

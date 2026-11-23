@@ -12,6 +12,13 @@ interface Options {
   readonly dispatcher: Dispatcher
   readonly isSourceLive: (source: string, instance: string) => boolean
   readonly onFault: (error: unknown) => void
+  /**
+   * Called when an approved Bot's persona actually changes.
+   *
+   * The persona is a prompt section of that Bot's resident Super, so the
+   * deployment has to drop the live one for the change to be read at all.
+   */
+  readonly onBotConfigured?: (botId: string) => void
   readonly now?: () => number
   readonly monotonic?: () => number
 }
@@ -224,6 +231,8 @@ export class ExternalRuntime implements ExternalTicketService {
     if (current !== undefined && (current.source !== bot.source || current.instance !== bot.instance)) throw new Error('bot source is immutable')
     if (current?.persona === bot.persona) return
     this.store.putBot(bot)
+    // Only an update displaces a Super: the first approval has no session yet.
+    if (current !== undefined) this.options.onBotConfigured?.(bot.botId)
   }
 
   async start(input: ExternalTicketStart): Promise<ExternalTicketView> {

@@ -21,6 +21,7 @@ import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.t
 export * from './agent/message-source.ts'
 export * from './agent/default-route.ts'
 export * from './agent/super-session.ts'
+export * from './agent/supervisors.ts'
 export * from './ingest/gate.ts'
 export * from './journal/ledger.ts'
 export * from './outbound/reply.ts'

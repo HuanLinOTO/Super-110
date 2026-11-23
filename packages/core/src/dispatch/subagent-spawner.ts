@@ -28,8 +28,20 @@ import type { WorkerHandle, WorkerJob, WorkerResult, WorkerSpawner } from './spa
 
 export interface SubagentSpawnerOptions {
   readonly ctx: Context
-  /** The live Super agent; workers are its children, so it must exist first. */
-  readonly parent: () => Agent | undefined
+  /**
+   * The live Super agent of one Bot; workers are its children, so it must exist
+   * first. `undefined` asks for the deployment's resident Super, which is what
+   * every caller meant before a Guest could host more than one Bot.
+   */
+  readonly parent: (botId: string | undefined) => Agent | undefined
+  /**
+   * Open that Bot's Super before anything is spawned under it.
+   *
+   * A Bot's Super is created on its first worker, and a worker cannot be a child
+   * of a session that is not open. Omitted keeps the old behaviour, where the
+   * caller had already opened the one session that existed.
+   */
+  readonly prepare?: (botId: string | undefined) => Promise<void>
   /** Preset carrying the work tools. */
   readonly agentPreset: string
   /**
@@ -64,10 +76,21 @@ export function flattenContent(blocks: readonly { type: string; text?: string }[
 }
 
 export class SubagentSpawner implements WorkerSpawner {
+  /**
+   * Which Bot each worker session belongs to.
+   *
+   * `send`, `interrupt` and the resumed-turn wait are addressed by worker
+   * session id alone, and a worker's children must stay under the Super of the
+   * Bot that owns it: a follow-up routed to another Bot's Super would move the
+   * conversation into a different mind.
+   */
+  private readonly botOf = new Map<string, string | undefined>()
+
   constructor(private readonly options: SubagentSpawnerOptions) {}
 
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
-    const parent = this.options.parent()
+    await this.options.prepare?.(job.external?.botId)
+    const parent = this.options.parent(job.external?.botId)
     if (!parent) throw new Error('super110: the resident session is not open')
 
     // The worker's cwd has to exist before the activation is announced: the
@@ -98,6 +121,7 @@ export class SubagentSpawner implements WorkerSpawner {
       delivery: 'caller',
     })
 
+    this.botOf.set(String(activation.childId), job.external?.botId)
     return {
       sessionId: String(activation.childId),
       result: activation.result.then(
@@ -129,7 +153,7 @@ export class SubagentSpawner implements WorkerSpawner {
     task: string
     signal?: AbortSignal
   }): Promise<{ ok: boolean; output: string; reason?: string }> {
-    const parent = this.options.parent()
+    const parent = this.options.parent(undefined)
     if (!parent) return { ok: false, output: '', reason: 'the resident session is not open' }
     const cwd = this.options.cwd()
     mkdirSync(cwd, { recursive: true })
@@ -164,7 +188,9 @@ export class SubagentSpawner implements WorkerSpawner {
   }
 
   async send(sessionId: string, content: string, signal: AbortSignal, requestKey?: string): Promise<void> {
-    const parent = this.options.parent()
+    const botId = this.botOf.get(sessionId)
+    await this.options.prepare?.(botId)
+    const parent = this.options.parent(botId)
     if (!parent) throw new Error('super110: the resident session is not open')
     if (requestKey !== undefined) {
       await queueHostSubagentPrompt(this.options.ctx.subagents, parent, sessionId as SessionId,
@@ -180,7 +206,7 @@ export class SubagentSpawner implements WorkerSpawner {
   }
 
   interrupt(sessionId: string): void {
-    const parent = this.options.parent()
+    const parent = this.options.parent(this.botOf.get(sessionId))
     if (!parent) return
     this.options.ctx.subagents.interrupt(sessionId as SessionId, { kind: 'ancestor', agent: parent })
   }

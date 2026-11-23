@@ -11,7 +11,7 @@ interface ActivationSpec {
   label?: string
   delivery?: string
   signal?: AbortSignal
-  request?: { cwd?: string; agentPreset?: string; prompt?: unknown }
+  request?: { cwd?: string; agentPreset?: string; prompt?: unknown; parent?: unknown }
 }
 
 function makeSpawner(options: { stateDir: string; parent?: boolean }) {
@@ -99,6 +99,49 @@ describe('SubagentSpawner', () => {
       const h = makeSpawner({ stateDir, parent: false })
       await expect(h.instance.spawn(job())).rejects.toThrow('resident session is not open')
       expect(h.captured).toHaveLength(0)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('parents a Bot ticket under that Bot Super, and opens it first', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const captured: ActivationSpec[] = []
+      const ctx = {
+        subagents: {
+          startActivation: async (spec: ActivationSpec) => {
+            captured.push(spec)
+            return {
+              childId: 'worker-bot',
+              result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] }),
+              dispose: async () => {},
+            }
+          },
+          sendMessage: async (parent: unknown, sessionId: string) => {
+            captured.push({ request: { parent }, label: sessionId } as unknown as ActivationSpec)
+          },
+        },
+      } as unknown as Context
+      const bot = '00000000-0000-4000-8000-000000000001'
+      const opened: (string | undefined)[] = []
+      const instance = new SubagentSpawner({
+        ctx,
+        parent: (botId) => ({ id: botId ?? 'resident' } as never),
+        // A Bot's Super is opened on demand, so the spawner has to ask before it
+        // looks for a parent — otherwise the first worker of a Bot finds none.
+        prepare: async (botId) => {
+          opened.push(botId)
+        },
+        agentPreset: 'super110-worker',
+        cwd: () => join(stateDir, 'workspace'),
+      })
+      await instance.spawn(job({ external: { botId: bot, persona: '', sessionId: '00000000-0000-4000-8000-0000000000fe' } }))
+      expect(captured[0]?.request?.parent).toEqual({ id: bot })
+      await instance.send('worker-bot', 'next', new AbortController().signal)
+      // The follow-up goes to the same Bot's Super, not to whoever is resident.
+      expect(captured[1]?.request?.parent).toEqual({ id: bot })
+      expect(opened).toEqual([bot, bot])
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }

@@ -372,6 +372,9 @@ export class Orchestrator {
       persona: botId === undefined ? this.options.config.persona : this.botPersona(botId),
       permissionPreset: this.options.config.permissionPreset,
       agentPreset: this.options.config.superAgentPreset,
+      // One Bot, one Super, one durable session id: the resident prefix alone
+      // would make every Bot a second writer of the same session.
+      ...(botId === undefined ? {} : { sessionSeed: 'super110-bot-' + botId }),
       // Every seam below reads *this* Super's turn state, resolved when it is
       // called rather than captured: the context is created by whoever first
       // names this Bot, which can only happen after the session exists.

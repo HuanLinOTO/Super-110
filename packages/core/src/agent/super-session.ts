@@ -74,7 +74,7 @@ function isLeaseConflict(error: unknown): boolean {
 }
 
 /** Read the current id, seeding the file on a first boot. */
-function readOrSeedSessionId(file: string): string {
+function readOrSeedSessionId(file: string, seed: string): string {
   // The state directory may not exist yet: a first boot constructs this class
   // before anything has had a reason to create it.
   mkdirSync(dirname(file), { recursive: true })
@@ -84,8 +84,8 @@ function readOrSeedSessionId(file: string): string {
   } catch {
     // First boot, or the file was cleared: seed it below.
   }
-  writeFileSync(file, SUPER_SESSION_ID, 'utf8')
-  return SUPER_SESSION_ID
+  writeFileSync(file, seed, 'utf8')
+  return seed
 }
 
 /**
@@ -133,6 +133,15 @@ export interface SuperSessionOptions {
    * default assembly", which is how a deployment without our bundles runs.
    */
   readonly agentPreset?: string
+  /**
+   * Seed for this session's durable id, when the default would collide.
+   *
+   * DSH keys a session's log and its write lease by session id, so two Supers
+   * that share one id are two writers of one session: the second one waits out
+   * the lease and then reports that another process holds it. One Bot per Super
+   * needs one stable id per Bot, settled on disk the first time it opens.
+   */
+  readonly sessionSeed?: string
   /**
    * Install the agent-scoped tools. Called inside `setup`, so a registration
    * lives exactly as long as this session does and a re-open installs a fresh
@@ -183,11 +192,13 @@ export class SuperSession {
   private agentCtx: Context | undefined
 
   private readonly idFile: string
+  private readonly seed: string
   private currentId: SessionId
 
   constructor(private readonly options: SuperSessionOptions) {
     this.idFile = join(options.stateDir, SESSION_ID_FILE)
-    this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile))
+    this.seed = (options.sessionSeed ?? '').trim() || SUPER_SESSION_ID
+    this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile, this.seed))
   }
 
   /** The session this instance is currently driving. */
@@ -214,7 +225,7 @@ export class SuperSession {
       // A registry without archiving (a test double, an older host) must not
       // stop the reset: the session is already retired either way.
     }
-    this.currentId = brandString<SessionId>(`${SUPER_SESSION_ID}-${Date.now().toString(36)}`)
+    this.currentId = brandString<SessionId>(`${this.seed}-${Date.now().toString(36)}`)
     writeFileSync(this.idFile, this.currentId, 'utf8')
     return this.currentId
   }

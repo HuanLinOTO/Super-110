@@ -20,6 +20,13 @@ export interface ExternalTicketView extends ExternalTicketAddress {
   readonly updatedAt: number
   readonly workerSessionId?: string
   readonly result?: { readonly text: string; readonly at: number }
+  /**
+   * Why the ticket ended badly, in the orchestrator's own words.
+   *
+   * The adapter needs it to tell a person what happened; without it the surface can
+   * only say that the turn failed.
+   */
+  readonly reason?: string
 }
 
 export interface ExternalTicketStart {

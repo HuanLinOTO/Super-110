@@ -65,6 +65,7 @@ export function viewOf(ticket: Ticket): ExternalTicketView {
     updatedAt: ticket.updatedAt,
     ...(ticket.workerSessionId === undefined ? {} : { workerSessionId: ticket.workerSessionId }),
     ...(info.result === undefined ? {} : { result: { ...info.result } }),
+    ...(last?.kind === 'failed' || last?.kind === 'dropped' ? { reason: last.text } : {}),
   }
 }
 

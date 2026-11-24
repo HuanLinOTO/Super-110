@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { threadKey, threadRefSchema, type ThreadRef, type Ticket } from '../domain/model.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
 import type { Dispatcher } from '../dispatch/dispatcher.ts'
-import type { ExternalBot, ExternalTicketAddress, ExternalTicketOperation, ExternalTicketService, ExternalTicketStart, ExternalTicketView } from './contract.ts'
+import type { ExternalBot, ExternalTalk, ExternalTicketAddress, ExternalTicketOperation, ExternalTicketService, ExternalTicketStart, ExternalTicketView } from './contract.ts'
 import { ExternalScheduleRuntime } from './schedule.ts'
 import { externalId, ExternalStore } from './store.ts'
 
@@ -19,6 +19,13 @@ interface Options {
    * deployment has to drop the live one for the change to be read at all.
    */
   readonly onBotConfigured?: (botId: string) => void
+  /**
+   * Hand one person's words to that Bot's own Super.
+   *
+   * The runtime owns durable tickets; the conversation with a Bot is not one,
+   * so it is passed straight to whatever can reach the Super.
+   */
+  readonly talk?: (input: { botId: string; thread: ThreadRef; text: string; sender: { id: string; name: string } }) => Promise<void>
   readonly now?: () => number
   readonly monotonic?: () => number
 }
@@ -82,6 +89,7 @@ export class ExternalRuntime implements ExternalTicketService {
   private readonly workerTickets = new Map<string, string>()
   private readonly ticketSignals = new Map<string, AbortController>()
   private readonly observers = new Set<(ticket: ExternalTicketView) => void>()
+  private readonly talks = new Map<string, Promise<void>>()
 
   constructor(private readonly options: Options) {
     this.schedules = new ExternalScheduleRuntime(this)
@@ -148,6 +156,29 @@ export class ExternalRuntime implements ExternalTicketService {
     for (const observer of [...this.observers]) {
       try { observer(viewOf(ticket)) } catch { /* observers cannot veto a durable mutation */ }
     }
+  }
+
+  /**
+   * Speak to a Bot's Super.
+   *
+   * Nothing durable is written: this is a conversation, not a job. The same
+   * idempotency key is folded while it is in flight so an adapter retry cannot
+   * make the Super hear one sentence twice.
+   */
+  async talk(input: ExternalTalk): Promise<void> {
+    if (this.closing) throw new Error('external runtime is stopping')
+    const key = checkedKey(input.idempotencyKey)
+    checkedUuid(input.botId)
+    const thread = checkedThread(input.thread)
+    const text = checkedText(input.text, 24_000)
+    const sender = { id: checkedText(input.sender?.id ?? '', 160), name: checkedText(input.sender?.name ?? '', 160) }
+    const handler = this.options.talk
+    if (handler === undefined) throw new Error('external runtime has no Super to talk to')
+    const inflight = this.talks.get(key)
+    if (inflight !== undefined) { await inflight; return }
+    const work = handler({ botId: input.botId, thread, text, sender })
+    this.talks.set(key, work)
+    try { await work } finally { this.talks.delete(key) }
   }
 
   setLease({ source, instance, ttlMs }: { source: string; instance: string; ttlMs: number }): void {

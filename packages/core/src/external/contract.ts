@@ -36,6 +36,20 @@ export interface ExternalTicketStart {
   readonly task: string
 }
 
+/**
+ * One thing a person said to a Bot's own Super.
+ *
+ * The Bot *is* its Super; a ticket is work that Super dispatched. This is the
+ * conversation itself, so it creates no ticket and spawns no worker.
+ */
+export interface ExternalTalk {
+  readonly idempotencyKey: string
+  readonly botId: string
+  readonly thread: ThreadRef
+  readonly text: string
+  readonly sender: { readonly id: string; readonly name: string }
+}
+
 export interface ExternalTicketOperation extends ExternalTicketAddress {
   readonly idempotencyKey: string
 }
@@ -93,6 +107,13 @@ export interface ExternalTicketService {
   message(input: ExternalTicketOperation & { readonly text: string }): Promise<ExternalTicketView>
   stop(input: ExternalTicketOperation): Promise<ExternalTicketView>
   get(address: ExternalTicketAddress): ExternalTicketView | undefined
+  /**
+   * Speak to a Bot's own Super, as the person in that thread.
+   *
+   * The Super answers through its own tools and the reply leaves by that
+   * thread's source, the same way an IM message would.
+   */
+  talk(input: ExternalTalk): Promise<void>
   fromWorker(workerSessionId: string): ExternalTicketView | undefined
   observeTickets(handler: (ticket: ExternalTicketView) => void): () => void
   readonly schedules: ExternalSchedules

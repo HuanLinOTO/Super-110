@@ -35,6 +35,7 @@ function fixture(path?: string) {
   const runs: WorkerJob[] = []
   const completions: ((result: WorkerResult) => void)[] = []
   const sent: { worker: string; text: string; key?: string }[] = []
+  const talked: { botId: string; thread: unknown; text: string; sender: { id: string; name: string } }[] = []
   const spawner: WorkerSpawner = {
     async spawn(job) {
       // Read real committed SQLite state before the model boundary sees the initial task.
@@ -52,7 +53,8 @@ function fixture(path?: string) {
     mayLaunch: ticket => runtime.mayLaunch(ticket), now: () => time.wall })
   const runtime = new ExternalRuntime({ stateDir, board, dispatcher,
     isSourceLive: (kind, id) => time.live && kind === source && id === instance,
-    onFault: (error) => faults.push(error), now: () => time.wall, monotonic: () => time.monotonic })
+    onFault: (error) => faults.push(error), now: () => time.wall, monotonic: () => time.monotonic,
+    talk: async (payload) => { talked.push(payload) } })
   runtime.open()
   runtime.recover()
   runtime.startClock()
@@ -63,13 +65,40 @@ function fixture(path?: string) {
   }
   close.add(shutdown)
   const lease = (ttlMs = 15_000) => runtime.schedules.setLease({ source, instance, ttlMs })
-  return { runtime, board, dispatcher, stateDir, time, runs, completions, shutdown, sent, lease, faults }
+  return { runtime, board, dispatcher, stateDir, time, runs, completions, shutdown, sent, talked, lease, faults }
 }
 
 afterEach(async () => {
   for (const stop of [...close]) await stop()
   for (const root of roots) rmSync(root, { recursive: true, force: true })
   roots.clear()
+})
+
+describe('the conversation with a Bot', () => {
+  it('hands the words to that Bot without creating a ticket or a worker', async () => {
+    const f = fixture()
+    f.lease()
+    const words = { idempotencyKey: 'talk-once', botId, thread, text: '你是 Worker 吗', sender: { id: 'person-1', name: 'HuanLin' } }
+    await Promise.all([f.runtime.talk(words), f.runtime.talk(words)])
+    expect(f.talked).toHaveLength(1)
+    expect(f.talked[0]).toEqual({ botId, thread, text: '你是 Worker 吗', sender: { id: 'person-1', name: 'HuanLin' } })
+    // A conversation is not work: no worker ran for it.
+    expect(f.runs).toHaveLength(0)
+  })
+  it('refuses a conversation it cannot hand to a Super', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-external-'))
+    roots.add(stateDir)
+    const board = new TicketBoard(() => {}, () => {})
+    const dispatcher = new Dispatcher({ board, pool: new WorkerPool(1, false),
+      spawner: { async spawn() { throw new Error('no workers here') } } as unknown as WorkerSpawner,
+      mayLaunch: () => false })
+    const runtime = new ExternalRuntime({ stateDir, board, dispatcher, isSourceLive: () => true, onFault: () => {} })
+    runtime.open()
+    const shutdown = async () => { await runtime.close(); runtime.disposeStore() }
+    close.add(shutdown)
+    await expect(runtime.talk({ idempotencyKey: 'talk-none', botId, thread, text: 'hi', sender: { id: 'p', name: 'P' } }))
+      .rejects.toThrow(/Super/)
+  })
 })
 
 describe('typed external tickets', () => {

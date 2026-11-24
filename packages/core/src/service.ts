@@ -276,6 +276,7 @@ export class Orchestrator {
         onFault: () => this.hostLog('error', 'external runtime could not process durable work'),
         // A persona change is a change to that Bot's Super, not to a ticket.
         onBotConfigured: (botId) => { void this.forgetBot(botId) },
+        talk: (input) => this.talkToSuper(input),
       })
       this.guestCapabilities = new GuestCapabilities(this.external)
     }
@@ -1232,6 +1233,54 @@ export class Orchestrator {
     } catch {
       return ''
     }
+  }
+
+  /**
+   * One person's words to one Bot's Super.
+   *
+   * A Bot *is* its Super, so this is the conversation itself: no ticket is
+   * created and no worker is spawned. The Super answers through its own tools
+   * and the reply leaves by the thread's source, exactly like an IM message —
+   * which is why the adapter that calls this must also be that source.
+   *
+   * @param input.botId - the Bot being spoken to.
+   * @param input.thread - the conversation the words arrived in; a reply with
+   *   no target means this thread.
+   * @param input.text - what the person said.
+   * @param input.sender - who said it, as the Super will read it.
+   */
+  async talkToSuper(input: { botId: string; thread: ThreadRef; text: string; sender: { id: string; name: string } }): Promise<void> {
+    const context = this.contextOf(input.botId)
+    const handle = await context.session.ensure()
+    const agent = handle.agent
+    if (agent.status === 'running') agent.cancel({ kind: 'user' }, { keepInbox: true })
+    agent.followup(
+      createUserMessage({
+        content: [{ type: 'text', text: renderInbound({ thread: input.thread, sender: input.sender, text: input.text, addressed: true, at: Date.now() }) }],
+        source: {
+          kind: 'super110',
+          form: 'notice',
+          summary: boundContextSummary(`${input.thread.channel} ${input.thread.channelId} ← ${input.sender.name}`),
+          sourceKind: input.thread.source,
+          threadKey: threadKey(input.thread),
+          addressed: true,
+          platform: input.thread.source,
+          instance: input.thread.instance,
+          channel: input.thread.channel,
+          channelId: input.thread.channelId,
+          ...(input.thread.channelName === undefined ? {} : { channelName: input.thread.channelName }),
+          senderId: input.sender.id,
+          senderName: input.sender.name,
+          attachments: 0,
+          text: input.text,
+        },
+      }),
+    )
+    context.awaitingReply.set(threadKey(input.thread), input.thread)
+    context.turnThread = input.thread
+    context.lastWakeAt = Date.now()
+    this.remindUnansweredTurn(context, agent, input.thread)
+    this.hostLog('info', 'spoke to bot ' + input.botId.slice(0, 8) + ' in ' + threadLabel(input.thread))
   }
 
   /**

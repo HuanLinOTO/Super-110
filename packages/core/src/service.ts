@@ -1278,6 +1278,9 @@ export class Orchestrator {
     )
     context.awaitingReply.set(threadKey(input.thread), input.thread)
     context.turnThread = input.thread
+    // Remembered as well as owed: the dispatch, history and forward tools address the room
+    // from `lastThread`, so without this a Super could answer here but not hand work out of it.
+    this.remember(context, input.thread)
     context.lastWakeAt = Date.now()
     this.remindUnansweredTurn(context, agent, input.thread)
     this.hostLog('info', 'spoke to bot ' + input.botId.slice(0, 8) + ' in ' + threadLabel(input.thread))

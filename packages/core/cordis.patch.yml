@@ -31,17 +31,47 @@
 # that mounts these presets without it fails at startup rather than halfway.
 
 - insert:
-    # Deliberately empty. External Worker hooks grant only named, structured capabilities.
+    # A NearBot ticket runs in the user's own KVM. The container, its disk and
+    # its tools belong to that user, so the Worker that answers their ticket is
+    # the same Worker as everywhere else — this preset used to be empty, and an
+    # empty preset meant every product task was handed to someone with no shell,
+    # no files and no web: a Worker that could only talk about the work.
+    #
+    # Keep this list identical to `super110-worker` below. The two ids exist
+    # because a deployment mounts a preset by id and external tickets are spawned
+    # with this one; nothing else separates them. What authorizes the Worker is
+    # the ticket (see packages/core/src/external/capabilities.ts), not a trimmed
+    # toolset.
     - id: super110-nearbot-worker
       name: '@super110/preset'
       config:
         id: super110-nearbot-worker
         name: NearBot Worker
-        plugins: []
+        plugins:
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          # tool-fs stays a global row even here — see the longer note in
+          # `super110-worker`; a second mount in this scope fails the assembly.
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          # No tool-md2img: it is a global row so its settings have one owner.
+          - id: worker-prompt
+            name: '@super110/worker-prompt'
 
     # Worker: everything that does the work. It deliberately contains no sending
     # tool — a worker produces content, Super decides what a person sees — and no
-    # presentation tool either: rendering is the router's job.
+    # presentation tool either: rendering is the router's job. The NearBot preset
+    # above mounts this same list; change both together.
     - id: super110-worker
       name: '@super110/preset'
       config:

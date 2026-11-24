@@ -300,41 +300,73 @@ describe('restricted capabilities', () => {
   })
 })
 
-it('uses actual Cordis scopes, denies inherited tools, and installs the selected persona', async () => {
+/**
+ * The Guest is the user's own container, so a ticket Worker keeps the working
+ * tools that container mounts. What the ticket still gates is whether it may act.
+ */
+async function boundary() {
   const f = fixture()
   f.lease()
   await f.runtime.configureBot(bot)
-  const ticket = await f.runtime.start(input)
+  const started = await f.runtime.start(input)
   await f.runtime.drive()
   const ctx = new Context()
+  const handler = vi.fn(async () => 'done')
+  const dispose = async () => { await ctx.fiber.dispose() }
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolsService)
+  // A stand-in for a mounted working tool (shell, files, web…), which used to
+  // be filtered out of a Guest ticket by name.
+  for (const name of ['working_tool', 'nearbot_propose_bot']) ctx.tools.register(defineTool({
+    name, description: name, parameters: {},
+    output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] }, execute: handler,
+  }))
+  installGuestBoundaries(ctx, f.runtime, new GuestCapabilities(f.runtime))
+  const worker = { id: started.workerSessionId } as Agent
+  const scope = createScope(ctx, worker)
+  Object.assign(worker, { ctx: scope.ctx })
+  await ctx.serial(scopeTarget(worker, worker), 'agent/created', { agent: worker, source: 'startup' })
+  const signal = new AbortController().signal
+  const call = async (name: string) => (await ctx.tools.execute({
+    agent: worker, signal, calls: [{ type: 'tool-call', id: 't1', name, arguments: '{}' }],
+  })).results[0]?.result.isError
+  return { f, ctx, worker, handler, started, scope, call, signal,
+    async stop() { await scope.dispose(); await dispose() } }
+}
+
+it('hands a Guest ticket Worker the working tools of its own Guest', async () => {
+  const b = await boundary()
   try {
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolsService)
-    const handler = vi.fn(async () => 'done')
-    for (const name of ['bogus_global_tool', 'nearbot_propose_bot']) ctx.tools.register(defineTool({
-      name, description: name, parameters: {},
-      output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] }, execute: handler,
-    }))
-    installGuestBoundaries(ctx, f.runtime, new GuestCapabilities(f.runtime))
-    const worker = { id: ticket.workerSessionId } as Agent
-    const scope = createScope(ctx, worker)
-    Object.assign(worker, { ctx: scope.ctx })
-    try {
-      await ctx.serial(scopeTarget(worker, worker), 'agent/created', { agent: worker, source: 'startup' })
-      const signal = new AbortController().signal
-      const toolSet = await ctx.tools.resolve({ agent: worker, modelSelection: { provider: 'fixture', model: 'fixture' }, signal })
-      try { expect(ctx.tools.definitions(worker, toolSet).map(tool => tool.name)).toEqual(['nearbot_propose_bot']) }
-      finally { toolSet.dispose() }
-      const prompt = await ctx.systemPrompt.assemble({ scope: worker })
-      expect(JSON.stringify(prompt)).toContain(bot.persona)
-      const makeCall = (name: string) => ({ type: 'tool-call', id: 't1', name, arguments: '{}' }) as const
-      const denied = await ctx.tools.execute({ agent: worker, signal, calls: [makeCall('bogus_global_tool')] })
-      expect(denied.results[0]?.result.isError).toBe(true)
-      expect(handler).not.toHaveBeenCalled()
-      f.lease(0)
-      const revoked = await ctx.tools.execute({ agent: worker, signal, calls: [makeCall('nearbot_propose_bot')] })
-      expect(revoked.results[0]?.result.isError).toBe(true)
-      expect(handler).not.toHaveBeenCalled()
-    } finally { await scope.dispose() }
-  } finally { await ctx.fiber.dispose() }
+    const toolSet = await b.ctx.tools.resolve({ agent: b.worker, modelSelection: { provider: 'fixture', model: 'fixture' }, signal: b.signal })
+    try { expect(b.ctx.tools.definitions(b.worker, toolSet).map(tool => tool.name).sort()).toEqual(['nearbot_propose_bot', 'working_tool']) }
+    finally { toolSet.dispose() }
+    expect(await b.call('working_tool')).toBeFalsy()
+    expect(await b.call('nearbot_propose_bot')).toBeFalsy()
+    expect(b.handler).toHaveBeenCalledTimes(2)
+    const prompt = JSON.stringify(await b.ctx.systemPrompt.assemble({ scope: b.worker }))
+    expect(prompt).toContain(bot.persona)
+    // The policy no longer tells the Worker to go without the tools it has.
+    expect(prompt).not.toContain('Do not attempt to acquire tools')
+    expect(prompt).toContain('nearbot_publish_artifact')
+  } finally { await b.stop() }
+})
+
+it('refuses the same tools once no running Worker holds the ticket', async () => {
+  const b = await boundary()
+  try {
+    expect(await b.call('working_tool')).toBeFalsy()
+    expect(b.handler).toHaveBeenCalledTimes(1)
+    // The authorization lease is what makes the Worker running at all.
+    b.f.lease(0)
+    expect(await b.call('working_tool')).toBe(true)
+    expect(b.handler).toHaveBeenCalledTimes(1)
+    // A renewed leash admits it again — the gate is live, not a one-time latch.
+    b.f.lease()
+    expect(await b.call('working_tool')).toBeFalsy()
+    expect(b.handler).toHaveBeenCalledTimes(2)
+    // An ended ticket is nobody's running Worker, whatever the leash says.
+    b.f.board.end(b.started.ticketId, 'person', 'the person stopped asking')
+    expect(await b.call('working_tool')).toBe(true)
+    expect(b.handler).toHaveBeenCalledTimes(2)
+  } finally { await b.stop() }
 })

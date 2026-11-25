@@ -850,6 +850,7 @@ export class Orchestrator {
       return ticket?.workerSessionId !== undefined
     })
     if (followers.length > 0) {
+      const clarification = this.board.followupTicket(trigger.thread)
       const text = renderInbound({
         thread: trigger.thread,
         sender: trigger.sender,
@@ -864,9 +865,12 @@ export class Orchestrator {
         const ticket = this.board.get(id)
         const sessionId = ticket?.workerSessionId
         const signal = this.dispatcher.signalOf(id)
-        if (sessionId === undefined || signal === undefined) continue
+        const answeringClarification = id === clarification?.id
+        if (sessionId === undefined || (signal === undefined && !answeringClarification)) continue
         try {
-          await this.spawner.send(sessionId, text, signal)
+          if (signal !== undefined) await this.spawner.send(sessionId, text, signal)
+          else if (!(await this.dispatcher.tell(id, text)).ok) continue
+          if (answeringClarification) this.board.acceptFollowup(id, trigger.thread)
         } catch (error) {
           // A worker that cannot take the message is a failed ticket, not a
           // reason to lose the person's message silently.
@@ -1658,7 +1662,10 @@ export class Orchestrator {
    */
   private closeDelivered(thread: ThreadRef): void {
     const delivered = this.board.delivered(thread)
-    if (delivered === undefined) return
+    if (delivered === undefined) {
+      this.board.expectFollowup(thread)
+      return
+    }
     this.board.end(delivered.id, 'super', '结论已发出', Date.now())
     this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }

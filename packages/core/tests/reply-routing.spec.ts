@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
@@ -42,10 +42,11 @@ interface ToolLike {
   execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-function harness(overrides: Partial<Config> = {}) {
+function harness(overrides: Partial<Config> = {}, workerResult?: Promise<{ stopReason: string; output: { type: string; text: string }[] }>) {
   let sourceHost: SourceHost | undefined
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const definitions = new Map<string, ToolLike>()
+  const workerMessages: string[] = []
   const agent = {
     status: 'idle' as 'idle' | 'running',
     session: { id: 'super110-super', header: { createdAt: 0 } },
@@ -74,7 +75,11 @@ function harness(overrides: Partial<Config> = {}) {
       },
       restrict: () => () => {},
     },
-    subagents: { startActivation: async () => ({ childId: 'w', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
+    subagents: {
+      startActivation: async () => ({ childId: 'w', result: workerResult ?? Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }),
+      sendMessage: async (_parent: unknown, _id: unknown, blocks: { text: string }[]) => { workerMessages.push(blocks[0]!.text) },
+      interrupt: () => {},
+    },
     get: () => undefined,
   } as unknown as Context
 
@@ -96,7 +101,7 @@ function harness(overrides: Partial<Config> = {}) {
   }
 
   const service = new Orchestrator({ ctx, config: { ...config(), ...overrides }, stateDir: '/tmp/super110' })
-  return { service, definitions, delivered, source, getSourceHost: () => sourceHost! }
+  return { service, definitions, delivered, source, workerMessages, getSourceHost: () => sourceHost! }
 }
 
 function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -115,8 +120,8 @@ function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): Inboun
 const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
 const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '200', channelName: '乙群' }
 
-async function readyWith(overrides: Partial<Config> = {}): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
-  const h = harness(overrides)
+async function readyWith(overrides: Partial<Config> = {}, workerResult?: Parameters<typeof harness>[1]): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
+  const h = harness(overrides, workerResult)
   await h.service.start()
   h.service.registerSource(h.source)
   await h.service.startSource('mem', 'default', {}, h.source)
@@ -130,6 +135,26 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    const initial = { ...groupA, replyToMessageId: 'one' }
+    const followup = { ...groupA, replyToMessageId: 'two' }
+    await h.service.ingest('mem', 'default', event(initial, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    expect(h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })).toMatchObject({ ok: true, ticketId: id })
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    expect(h.service.getTicket(id)?.status).toBe('open')
+    await h.service.ingest('mem', 'default', event(followup, { eventId: 'two', text: '用纯文本' }))
+    expect(h.workerMessages).toEqual([expect.stringContaining('用纯文本')])
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '这是结果' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))
+    expect((await h.reply.execute({ text: '这是结果', to: 'mem:default:group:100#reply=two' }))['ok']).toBe(true)
+    expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
+    expect(h.service.getTicket(id)?.status).toBe('ended')
+  })
+
   it('retires a conclusion confirmed later by the source, without retiring other commands', async () => {
     const h = await ready()
     const earlier = { ...groupA, replyToMessageId: 'one' }

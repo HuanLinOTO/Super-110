@@ -101,12 +101,47 @@ export class TicketBoard {
    * @param thread - the conversation that just received a conclusion.
    */
   delivered(thread: ThreadRef): Ticket | undefined {
+    return this.replyTicket(thread, 'ready')
+  }
+
+  private replyTicket(thread: ThreadRef, kind: 'ready' | 'blocked'): Ticket | undefined {
     const key = threadKey(thread)
     return [...this.tickets.values()]
       .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
         entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
-      .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
+      .filter((ticket) => ticket.reports.at(-1)?.kind === kind)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  }
+
+  expectFollowup(thread: ThreadRef): void {
+    if (thread.replyToMessageId === undefined) return
+    const ticket = this.replyTicket(thread, 'blocked')
+    const key = threadKey(thread)
+    if (ticket === undefined || !ticket.threads.some((entry) => entry.key === key && !entry.contextOnly)) return
+    this.update(ticket.id, (current) => ({
+      ...current,
+      threads: current.threads.map((entry) => entry.key === key ? { ...entry, awaitingFollowup: true } : entry),
+    }))
+  }
+
+  followupTicket(thread: ThreadRef): Ticket | undefined {
+    if (thread.replyToMessageId === undefined) return undefined
+    const key = threadKey(thread)
+    const waiting = [...this.tickets.values()].filter((ticket) => ticket.status === 'open' &&
+      ticket.threads.some((entry) => entry.key === key && entry.awaitingFollowup &&
+        entry.thread.replyToMessageId !== thread.replyToMessageId))
+    return waiting.length === 1 ? waiting[0] : undefined
+  }
+
+  acceptFollowup(id: string, thread: ThreadRef): void {
+    const ticket = this.tickets.get(id)
+    if (ticket?.status !== 'open') return
+    const key = threadKey(thread)
+    this.update(id, (current) => ({
+      ...current,
+      threads: current.threads.map((entry) =>
+        entry.key === key && entry.awaitingFollowup ? { ...entry, thread, awaitingFollowup: undefined } : entry),
+    }))
   }
 
   /** Ids of open tickets following a thread, which is what fans a message out. */

@@ -199,6 +199,8 @@ export const ticketSchema = z.object({
       thread: threadRefSchema,
       /** Context-only subscriptions deliver messages but hand over no ownership. */
       contextOnly: z.boolean().optional(),
+      /** A clarification consumed this command's reply; the worker needs a follow-up. */
+      awaitingFollowup: z.literal(true).optional(),
     }),
   ),
   originTriggerId: z.string().min(1),

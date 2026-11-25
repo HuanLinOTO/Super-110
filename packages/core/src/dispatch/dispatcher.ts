@@ -79,7 +79,6 @@ function resumable(error: unknown): boolean {
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
-  private readonly answers = new Map<string, { message: string; thread: ThreadRef }>()
 
   constructor(private readonly deps: DispatcherDeps) {}
 
@@ -143,7 +142,6 @@ export class Dispatcher {
     const { board, pool } = this.deps
     this.controllers.get(id)?.abort(new Error(reason))
     this.controllers.delete(id)
-    this.answers.delete(id)
     pool.forget(id)
     this.release(id)
     const handle = this.handles.get(id)
@@ -177,7 +175,11 @@ export class Dispatcher {
     const ticket = board.get(id)
     if (!ticket || ticket.status !== 'open') return undefined
     // Already live: a retry must never run a second worker beside the first.
-    if (this.controllers.has(id) || this.answers.has(id)) return ticket
+    if (this.controllers.has(id)) return ticket
+    if (ticket.pendingAnswer !== undefined) {
+      if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverPending(ticket, true)
+      return board.get(id)
+    }
 
     pool.forget(id)
     const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: true })
@@ -225,17 +227,17 @@ export class Dispatcher {
     const sessionId = ticket.workerSessionId
     if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
     if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
-    if (this.answers.has(id)) return { ok: false, reason: 'no-slot' }
+    if (ticket.pendingAnswer !== undefined) {
+      if (answer === undefined || replyAddress(ticket.pendingAnswer.thread) !== replyAddress(answer) ||
+        this.controllers.has(id) || this.deps.pool.holds(id)) return { ok: false, reason: 'no-slot' }
+      if (this.deps.pool.waiting.includes(id)) return { ok: true, woken: false, queued: true }
+      return this.deliverPending(ticket, false)
+    }
     if (answer === undefined) return this.send(ticket, sessionId, message)
 
-    const address = replyAddress(answer)
-    if (board.hasReplyClaim(id, answer) || [...this.answers.values()].some(({ thread }) => replyAddress(thread) === address)) {
-      return { ok: false, reason: 'answer-claimed' }
-    }
-    this.answers.set(id, { message, thread: answer })
-    const outcome = await this.send(ticket, sessionId, message, answer)
-    if (!outcome.ok || !outcome.queued) this.answers.delete(id)
-    return outcome
+    if (board.hasReplyClaim(id, answer)) return { ok: false, reason: 'answer-claimed' }
+    const pending = board.update(id, (current) => ({ ...current, pendingAnswer: { message, thread: answer } }), undefined, this.now)
+    return this.deliverPending(pending, false)
   }
 
   private async send(ticket: Ticket, sessionId: string, message: string, answer?: ThreadRef): Promise<TellOutcome> {
@@ -251,7 +253,7 @@ export class Dispatcher {
       }
       // Written down, and it moves the heartbeat: somebody is steering this
       // ticket right now, so the watchdog must not read the silence as a wedge.
-      if (answer !== undefined) board.acceptFollowup(id, answer)
+      if (answer !== undefined) board.acceptFollowup(id)
       if (board.get(id)?.reports.length === before) {
         board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
       }
@@ -262,7 +264,6 @@ export class Dispatcher {
     if (!grant.ok) {
       if (answer === undefined) return { ok: false, reason: 'no-slot' }
       board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
-      board.report(id, { kind: 'progress', text: '澄清答复已排队，等待槽位。', at: this.now }, this.now)
       return { ok: true, woken: false, queued: true }
     }
     return this.resume(id, sessionId, message, ticket.reports.length, answer)
@@ -291,7 +292,7 @@ export class Dispatcher {
       undefined,
       this.now,
     )
-    if (answer !== undefined) board.acceptFollowup(id, answer)
+    if (answer !== undefined) board.acceptFollowup(id)
     const logWake = board.get(id)?.reports.length === before
     if (logWake) board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
     void this.followup(id, sessionId, controller, before + Number(logWake))
@@ -362,7 +363,7 @@ export class Dispatcher {
     return deriveStage({
       status: ticket.status,
       assignment: ticket.assignment,
-      latestReport: latest,
+      latestReport: ticket.pendingAnswer !== undefined && ticket.assignment?.status === 'queued' ? undefined : latest,
       pendingQuestions: 0,
       personSpokeAfterLatestReport: false,
     })
@@ -471,22 +472,28 @@ export class Dispatcher {
   }
 
   private async admit(id: string): Promise<void> {
-    const answer = this.answers.get(id)
-    if (answer === undefined) return this.launch(id)
-    const { board } = this.deps
-    const ticket = board.get(id)
-    if (ticket?.status !== 'open' || ticket.workerSessionId === undefined || !board.awaitsFollowup(id, answer.thread)) {
-      this.answers.delete(id)
+    const ticket = this.deps.board.get(id)
+    if (ticket?.status !== 'open') {
       this.release(id)
       return
     }
-    const outcome = await this.resume(id, ticket.workerSessionId, answer.message, ticket.reports.length, answer.thread)
-    this.answers.delete(id)
-    if (outcome.ok || board.get(id)?.status !== 'open') return
-    board.acceptFollowup(id, answer.thread)
+    if (ticket.pendingAnswer === undefined) return this.launch(id)
+    await this.deliverPending(ticket, true)
+  }
+
+  private async deliverPending(ticket: Ticket, notifyFailure: boolean): Promise<TellOutcome> {
+    const { board } = this.deps
+    const { id, workerSessionId, pendingAnswer } = ticket
+    if (pendingAnswer === undefined || workerSessionId === undefined) {
+      this.release(id)
+      return { ok: false, reason: 'no-worker' }
+    }
+    const outcome = await this.send(ticket, workerSessionId, pendingAnswer.message, pendingAnswer.thread)
+    if (outcome.ok || board.get(id)?.status !== 'open' || this.controllers.has(id)) return outcome
     board.update(id, (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }), undefined, this.now)
-    board.report(id, { kind: 'failed', text: '澄清答复未能送达：' + outcome.reason, at: this.now }, this.now)
-    this.deps.onSettled?.(board.get(id) ?? ticket)
-    this.deps.onQueuedAnswerFailed?.(id, answer.thread)
+    const failed = board.report(id, { kind: 'failed', text: '澄清答复未能送达：' + outcome.reason, at: this.now }, this.now)
+    this.deps.onSettled?.(failed)
+    if (notifyFailure) this.deps.onQueuedAnswerFailed?.(id, pendingAnswer.thread)
+    return outcome
   }
 }

@@ -37,6 +37,7 @@ const MAX_TIMEOUT_MS = 600_000
 export function isSettled(ticket: Ticket): boolean {
   if (ticket.status === 'ended') return true
   const latest = ticket.reports.at(-1)
+  if (ticket.pendingAnswer !== undefined) return ticket.assignment?.status === 'ended' && latest?.kind === 'failed'
   return latest !== undefined && SETTLED_KINDS.has(latest.kind)
 }
 

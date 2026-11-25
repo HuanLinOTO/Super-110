@@ -206,6 +206,7 @@ export const ticketSchema = z.object({
   originTriggerId: z.string().min(1),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
+  pendingAnswer: z.object({ message: z.string(), thread: threadRefSchema }).optional(),
   assignment: z
     .object({
       status: assignmentStatusSchema,

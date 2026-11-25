@@ -80,9 +80,31 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const calls: { session: string; message: unknown }[] = []
   const disposed: string[] = []
   const routes = new Map<string, unknown>()
+  const personas = new Map<string, () => string>()
+  const dispatches = new Map<string, (args: { goal: string }) => Promise<{ ticket_id: string }>>()
+  let workersDisposed = 0
   async function mount() {
-    const open = async (options: { sessionId: string }) => {
+    const open = async (options: { sessionId: string; setup: (scope: Context) => void }) => {
       const id = String(options.sessionId)
+      options.setup({
+        systemPrompt: {
+          getSectionOrder: () => 0,
+          getContextOrder: () => 0,
+          section: (section: { name: string; text: string | (() => string) }) => {
+            if (section.name === 'deployment:persona-prefix') {
+              const { text } = section
+              personas.set(id, typeof text === 'function' ? text : () => text)
+            }
+          },
+          context: () => () => {},
+        },
+        tools: {
+          register: (tool: { name: string; execute: (args: { goal: string }) => Promise<{ ticket_id: string }> }) => {
+            if (tool.name === 'super110_dispatch') dispatches.set(id, tool.execute)
+          },
+          restrict: () => () => {},
+        },
+      } as unknown as Context)
       return {
         agent: {
           status: 'idle',
@@ -98,7 +120,17 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       workspaceRegistry: {
         create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
       },
-      agents: { create: open, resume: (options: { resumeSessionId: string }) => open({ sessionId: options.resumeSessionId }) },
+      agents: { create: open, resume: (options: { resumeSessionId: string; setup: (scope: Context) => void }) => open({
+        sessionId: options.resumeSessionId, setup: options.setup,
+      }) },
+      subagents: {
+        startActivation: async () => ({
+          childId: 'worker-1',
+          result: new Promise(() => {}),
+          dispose: async () => { workersDisposed += 1 },
+        }),
+        interrupt: () => {},
+      },
       permissionPresets: { set: () => {} },
       sessionTitle: { rename: (session: { id: string }, name: string) => names.set(session.id, name) },
       get: () => undefined,
@@ -135,16 +167,25 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await h.core.bots.get(create.botId)!.deliver(reply, { text: 'answer' })
   expect(f.events.at(-1)).toEqual({ type: 'session.reply', commandId: 'unready', leaseId: 'l2', body: 'answer' })
   expect(names.get(firstSession)).toBe('First')
+  const original = h.core.bots.get(create.botId)!
+  const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket' })
+  expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
+  expect(personas.get(firstSession)?.()).toBe('Helpful')
   f.replyWith(404)
   f.queue.push(update)
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'update', leaseId: 'l4', ok: true }))
   expect(names.get(firstSession)).toBe('Updated')
   expect(routes.get(firstSession)).toEqual(update.model)
+  expect(personas.get(firstSession)?.()).toBe('Careful')
+  expect(h.core.bots.get(create.botId)).toBe(original)
+  expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
+  expect(workersDisposed).toBe(0)
   const saved = readFileSync(manifest, 'utf8')
   expect(saved).toContain('Careful')
   expect(saved).not.toContain(f.token)
-  expect(disposed).toContain(firstSession)
+  expect(disposed).not.toContain(firstSession)
   await h.stop()
+  expect(disposed).toContain(firstSession)
 
   const restarted = await mount()
   f.replyWith(204)

@@ -103,7 +103,7 @@ function deref(raw: unknown, refs: Record<string, unknown> | undefined): RawNode
   return asNode(raw)
 }
 
-/** A schema value resolved to its object node, plus the ref table its edges point into. */
+/** A schema value resolved to its root node, plus the ref table its edges point into. */
 interface Resolved {
   readonly node: RawNode
   readonly refs: Record<string, unknown> | undefined
@@ -306,12 +306,25 @@ function draftOf(
  * @param schema - the entry's schema, nested or in `refs` form.
  * @param choices - value domains the host owns, keyed by schema role; a role
  *   with no list leaves its field as the plain string the schema declared.
- * @returns top-level rows; empty when the schema is not an object.
+ * @returns top-level rows of an object or intersection of objects.
  */
 export function fieldsOf(schema: unknown, choices?: ChoiceTable): readonly FieldSpec[] {
   const resolved = resolveSchema(schema)
-  if (resolved === undefined || resolved.node.type !== 'object') return []
-  return rowsOf(resolved.node.dict, resolved.refs, '', choices)
+  if (resolved === undefined) return []
+  const { node, refs } = resolved
+  const fields = new Map<string, FieldSpec>()
+  const visit = (part: RawNode): void => {
+    if (part.type === 'object') {
+      for (const field of rowsOf(part.dict, refs, '', choices)) fields.set(field.path, field)
+    } else if (part.type === 'intersect') {
+      for (const edge of part.list ?? []) {
+        const child = deref(edge, refs)
+        if (child !== undefined) visit(child)
+      }
+    }
+  }
+  visit(node)
+  return [...fields.values()]
 }
 
 /** One titled block of a form. */

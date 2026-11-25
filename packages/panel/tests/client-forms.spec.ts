@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Config } from '@super110/core'
+import { Config as SlackConfig } from '../../adaptor-slack/src/index.ts'
 import { buildPatch, fieldsOf, initialValues, splitIntoGroups } from '../src/client/schema-patch.ts'
 import { choiceFrom, effortsOf, modelsOf } from '../src/client/model-choice.ts'
 
@@ -17,6 +18,14 @@ const stored = {
 const base = initialValues(rows, stored)
 
 describe('schema rows', () => {
+  it('keeps an adapter’s legacy fields editable when its wire schema is an intersection', () => {
+    const fields = fieldsOf(JSON.parse(JSON.stringify(SlackConfig)))
+    expect(fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'botToken', kind: 'secret' }),
+      expect.objectContaining({ path: 'apiBaseUrl', kind: 'text' }),
+    ]))
+  })
+
   it('derives a control for every kind the core config actually uses', () => {
     expect(byPath.get('listen')?.kind).toBe('stringList')
     expect(byPath.get('permissionPolicy')?.kind).toBe('stringMap')

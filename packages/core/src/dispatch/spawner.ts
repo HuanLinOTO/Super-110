@@ -157,8 +157,9 @@ export function buildWorkerTask(
     Math.max(0, sections.length - 1) * Buffer.byteLength(sectionSeparator)
   const protectedBytes = sections.reduce((sum, { bytes, minimum, current }) => sum + (current ? bytes.length : minimum), 0)
   const artifacts = prior?.artifacts ?? []
-  const inventory = budgetArtifactInventory(artifacts, Math.min(artifactInventoryByteCap,
-    proseBudget - proseOverhead - protectedBytes - Buffer.byteLength(sectionSeparator)))
+  const inventory = budgetArtifactInventory(
+    artifacts, proseBudget - proseOverhead - protectedBytes - Buffer.byteLength(sectionSeparator),
+  )
   const inventoryBytes = inventory === undefined ? 0 : Buffer.byteLength(sectionSeparator + inventory.text)
   const prose = budgetTaskSections(
     inventory === undefined ? sections : sections.map((section) =>
@@ -183,7 +184,6 @@ const sectionSeparator = '\n\n'
 const truncationMarker = '…'
 const markerBytes = Buffer.byteLength(truncationMarker)
 const reservedSectionBytes = 256
-const artifactInventoryByteCap = 1024
 
 function taskSection(heading: string, body: string) {
   const bytes = Buffer.from(body)
@@ -235,19 +235,19 @@ function renderArtifactInventory(
 ): string {
   const { names } = inventory
   if (names === undefined || byteLimit <= 0) return inventory.text
-  const files = artifacts.map(({ body }, index) => taskSection(names[index]!, body))
-  const minimum = files.reduce((sum, file) => sum + (file.bytes.length === 0 ? 0 : 1 + file.minimum), 0)
-  let remaining = byteLimit - minimum
-  if (remaining < 0) return inventory.text
-  const renderedFiles = new Array<string>(files.length)
-  const ordered = files.map((section, index) => ({ ...section, index })).filter(({ bytes }) => bytes.length > 0)
-    .sort((a, b) => (a.bytes.length - a.minimum) - (b.bytes.length - b.minimum))
-  for (const [order, { heading, bytes, minimum, index }] of ordered.entries()) {
-    const body = fitSection(bytes, minimum + Math.floor(remaining / (ordered.length - order)))
-    remaining -= Buffer.byteLength(body) - minimum
-    renderedFiles[index] = heading + '\n' + body
+  const renderedFiles = [...names]
+  const ordered = artifacts.map(({ body }, index) => ({ bytes: Buffer.from(body), index }))
+    .filter(({ bytes }) => bytes.length > 0)
+    .sort((a, b) => a.bytes.length - b.bytes.length)
+  let remaining = byteLimit
+  for (const [order, { bytes, index }] of ordered.entries()) {
+    const capacity = Math.floor(remaining / (ordered.length - order)) - 1
+    if (capacity < Math.min(bytes.length, markerBytes)) continue
+    const body = fitSection(bytes, capacity)
+    remaining -= 1 + Buffer.byteLength(body)
+    renderedFiles[index] += '\n' + body
   }
-  return artifactHeading + names.map((name, index) => renderedFiles[index] ?? name).join(sectionSeparator)
+  return artifactHeading + renderedFiles.join(sectionSeparator)
 }
 
 function fitSection(bytes: Buffer, limit: number): string {

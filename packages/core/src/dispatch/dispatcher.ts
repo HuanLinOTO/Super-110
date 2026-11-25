@@ -113,11 +113,12 @@ export class Dispatcher {
    */
   async dispatch(request: DispatchRequest): Promise<DispatchResult> {
     const { board, pool, spawner } = this.deps
-    const task = buildWorkerTask(request, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
+    const id = board.nextId()
+    const task = buildWorkerTask({ ...request, id }, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
 
     const ticket = board.create(
       {
-        id: board.nextId(),
+        id,
         goal: request.goal,
         status: 'open',
         priority: request.priority ?? 'normal',

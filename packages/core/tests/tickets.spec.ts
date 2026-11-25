@@ -196,15 +196,14 @@ describe('buildWorkerTask', () => {
   // The load-bearing assertion for cost, not for wording. An activation is a
   // fresh session, so nothing in this message can reuse prompt cache: a line
   // that every ticket shares is a paragraph re-prefilled on every dispatch.
-  // The only shared lines allowed are the two headings and the empty-thread
+  // The only shared lines allowed are the goal heading and the empty-thread
   // placeholder, which are addressed to this ticket even when they say nothing.
   it('is a function of the ticket alone: two tickets share no sentence', () => {
     const board = new TicketBoard()
     const first = buildWorkerTask(board.create(draft({ id: 'tk-a', goal: '甲目标' }), NOW))
     const second = buildWorkerTask(board.create(draft({ id: 'tk-b', goal: '乙目标', threads: [] }), NOW))
     const shared = first.split('\n').filter((line) => line !== '' && second.includes(line))
-    // Headings only. A third entry means a fixed paragraph crept back in.
-    expect(shared.sort()).toEqual(['【上下文】', '【任务目标】'].sort())
+    expect(shared).toEqual(['【任务目标】'])
   })
 
   it('says so plainly when no conversation is attached', () => {

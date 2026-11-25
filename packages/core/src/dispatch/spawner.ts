@@ -124,7 +124,7 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @returns the task text.
  */
 export function buildWorkerTask(
-  ticket: Pick<Ticket, 'goal' | 'threads'>,
+  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'>,
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
@@ -133,26 +133,26 @@ export function buildWorkerTask(
   const places = ticket.threads
     .map((entry) => (entry.thread.channelName === undefined ? `${entry.thread.channel}:${entry.thread.channelId}` : `${entry.thread.channelName}(${entry.thread.channelId})`))
     .join('、')
-  const supplemental = [
-    ...(trigger === undefined ? [] : [
-      `${original === undefined ? '原话' : 'Bot 补充说明'}：${trigger.text}`,
-      `发起人：${trigger.sender}`,
-    ]),
+  const routing = [
+    `票据：${ticket.id}`,
     `会话：${places === '' ? '（未提供）' : places}`,
+    ...(trigger === undefined ? [] : [`发起人：${trigger.sender}`]),
+    ...(ticket.workerSessionId === undefined ? [] : [`Worker Session：${ticket.workerSessionId}`]),
+    ...(prior === undefined ? [] : [
+      `【上一轮 Worker Session：${prior.sessionId}】`,
+      '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
+    ]),
   ].join('\n')
-  const priorHeading = prior === undefined ? '' : [
-    '【上一轮 Worker Session：' + prior.sessionId + '】',
-    '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
-    '',
-  ].join('\n')
-  return budgetTaskSections([
+  const header = routing + sectionSeparator
+  const prose = budgetTaskSections([
     ['【用户原话】', original],
     ['【任务目标】', ticket.goal],
-    [priorHeading + '上一轮的请求：', prior?.request],
-    [(prior?.request ? '' : priorHeading) + '上一轮的 Worker 结果：', prior?.result],
-    [(prior?.request || prior?.result ? '' : priorHeading) + '上一轮的澄清问答：', prior?.clarifications],
-    ['【上下文】', supplemental],
-  ], byteLimit)
+    ['上一轮的请求：', prior?.request],
+    ['上一轮的 Worker 结果：', prior?.result],
+    ['上一轮的澄清问答：', prior?.clarifications],
+    [`【上下文】\n${original === undefined ? '原话' : 'Bot 补充说明'}：`, trigger?.text],
+  ], byteLimit - Buffer.byteLength(header))
+  return prose === '' ? routing : header + prose
 }
 
 export interface WorkerTaskContinuation {

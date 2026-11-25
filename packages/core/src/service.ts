@@ -901,10 +901,13 @@ export class Orchestrator {
           })
         }
       }
+      // A message that called the bot does not stop at the worker. The worker
+      // needs it as context, but answering the person is still Super's job —
+      // swallowing it here would leave a person talking to a bot that went quiet
+      // because it happened to have work in progress. Ambient traffic stops here:
+      // a worker following a group should not make the bot chattier.
+      if (!called) return this.finish(trigger, 'fanned-out')
     }
-    // Following a thread admits ambient traffic as context, not as a request
-    // for Super, even if its workers are waiting for an explicit answer.
-    if (!called) return this.finish(trigger, 'fanned-out')
 
     const handle = await this.superSession.ensure()
     const agent = handle.agent

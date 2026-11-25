@@ -183,14 +183,21 @@ export class Dispatcher {
   private async cancelRemote(ticket: Ticket, reason: string, by: 'person' | 'watchdog'): Promise<Ticket> {
     const { id } = ticket
     const { board, pool } = this.deps
-    const sessionId = await this.stopRemoteAttempt(ticket)
-    this.controllers.get(id)?.abort(new Error(reason))
-    this.controllers.delete(id)
-    this.handles.delete(id)
-    pool.forget(id)
-    this.release(id)
-    if (sessionId !== undefined && board.get(id)?.workerSessionId !== sessionId) {
-      board.update(id, (current) => ({ ...current, workerSessionId: sessionId }), undefined, this.now)
+    try {
+      const sessionId = await this.stopRemoteAttempt(ticket)
+      if (sessionId !== undefined && board.get(id)?.workerSessionId !== sessionId) {
+        board.update(id, (current) => ({ ...current, workerSessionId: sessionId }), undefined, this.now)
+      }
+    } finally {
+      this.controllers.get(id)?.abort(new Error(reason))
+      this.controllers.delete(id)
+      this.handles.delete(id)
+      const assignment = board.get(id)?.assignment
+      if (assignment?.slot) {
+        board.update(id, (current) => ({ ...current, assignment: { ...assignment, slot: false } }), undefined, this.now)
+      }
+      pool.forget(id)
+      this.release(id)
     }
     return board.end(id, by, reason, this.now)
   }
@@ -566,8 +573,7 @@ export class Dispatcher {
     if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
     if (this.remoteCancellations.has(id)) return false
     if (ticket.assignment?.status === 'ended' && !this.controllers.has(id)) return true
-    const controller = this.controllers.get(id)
-    if (controller === undefined) return false
+    if (ticket.assignment?.status !== 'running' && !this.controllers.has(id)) return false
     const now = this.now
     const kind = status === 'completed' ? 'ready' : status
     const settled = board.update(id, (current) => ({

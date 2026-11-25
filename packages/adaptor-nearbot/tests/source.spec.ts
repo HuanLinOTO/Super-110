@@ -196,7 +196,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       } } : undefined,
     } as unknown as Context
     const core = new Super110(ctx, { stateDir, config: Config({
-      listenMode: 'denylist', listen: [], watchdogIntervalMs: 500,
+      listenMode: 'denylist', listen: [], watchdogIntervalMs: 500, maxWorkers: 2,
       ...(configuredBotId === undefined ? {} : { bots: [{ id: configuredBotId, name: 'Static configuration' }] }),
     }) })
     core.registerSource(nearBotFactory())
@@ -369,6 +369,35 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     (event as { sessionId?: string }).sessionId === blockedSession)
   const replacementIndex = f.events.findIndex((event) => (event as { requestId?: string }).requestId === blocked + ':2')
   expect(replacementIndex).toBeGreaterThan(retirementIndex)
+  const resetBotId = 'reset-bot'
+  const resetBotSession = 'super110-bot-' + resetBotId
+  f.queue.push({ ...create, id: 'create-reset-bot', botId: resetBotId },
+    { ...command('before-reset', 'reset-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls.some(({ session }) => session === resetBotSession)).toBe(true))
+  const resetBot = restarted.core.bots.get(resetBotId)!
+  await dispatches.get(resetBotSession)!({ goal: 'First slot before reset' })
+  await dispatches.get(resetBotSession)!({ goal: 'Second slot before reset' })
+  await dispatches.get(resetBotSession)!({ goal: 'Reserved slot before reset' })
+  const beforeReset = resetBot.listTickets({ status: 'open' })
+  expect(beforeReset.map((ticket) => ticket.stage)).toEqual(['working', 'working', 'working'])
+  f.workerCancelWith(503)
+  let resetSession: string
+  try {
+    const reset = await resetBot.resetSession()
+    resetSession = reset.sessionId
+    expect(reset.tickets).toBe(3)
+  } finally {
+    f.workerCancelWith(204)
+  }
+  f.queue.push({ ...command('after-reset', 'reset-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls.some(({ session }) => session === resetSession)).toBe(true))
+  const { ticket_id: afterReset } = await dispatches.get(resetSession)!({ goal: 'A slot after failed cancellation' })
+  expect(f.sessions.has(afterReset + ':1')).toBe(true)
+  expect(resetBot.getTicket(afterReset)?.stage).toBe('working')
+  f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
+  await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
+    type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,
+  }))
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

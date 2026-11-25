@@ -485,12 +485,14 @@ describe('startup recovery', () => {
     const initial = { ...group, source: 'nearbot', channel: 'session', replyToMessageId: 'request' }
     const answer = { ...initial, replyToMessageId: 'answer' }
     const address = replyAddress(answer)
+    const originalTask = '查清楚白屏原因\n\n'
     const h = harness({
       config: { listenMode: 'denylist', listen: [] },
       tickets: [ticket({
         threads: [{ key: threadKey(initial), thread: initial, awaitingFollowup: true }],
         workerSessionId: 'previous-worker',
-        pendingAnswer: { message: '用纯文本', thread: answer },
+        plan: originalTask + 'Clarification — Q: 要哪种格式？\nA: 用纯文本',
+        clarificationDelivery: { thread: answer, planOffset: originalTask.length },
       })],
       workerSendError: new Error('worker temporarily unavailable'),
     })

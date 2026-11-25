@@ -112,7 +112,7 @@ export class TicketBoard {
       .filter((ticket) => {
         if (ticket.clarificationDelivery !== undefined) return false
         const kind = ticket.reports.at(-1)?.kind
-        return kind === 'ready' || (thread.replyToMessageId !== undefined && kind === 'blocked')
+        return kind === 'ready' || kind === 'blocked'
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
@@ -125,7 +125,7 @@ export class TicketBoard {
   }
 
   expectFollowup(thread: ThreadRef, delivered = this.clarificationFor(thread)): void {
-    if (delivered === undefined) return
+    if (thread.replyToMessageId === undefined || delivered === undefined) return
     const key = threadKey(thread)
     const ticket = this.tickets.get(delivered.id)
     if (ticket?.status !== 'open') return

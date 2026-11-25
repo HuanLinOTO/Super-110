@@ -535,9 +535,9 @@ export class Orchestrator {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return 0
     this.hostLog('info', `restored ${stored.length} ticket(s), ${open.length} still open`)
-    for (const { pendingAnswer } of open) {
-      if (pendingAnswer === undefined) continue
-      const { thread } = pendingAnswer
+    for (const { clarificationDelivery } of open) {
+      if (clarificationDelivery === undefined) continue
+      const { thread } = clarificationDelivery
       const address = replyAddress(thread)
       if (this.settledReplies.has(address)) continue
       const key = threadKey(thread)
@@ -1133,7 +1133,7 @@ export class Orchestrator {
     const kind = input.needReply ? 'blocked' : 'progress'
     this.board.report(
       ticket.id,
-      { kind, text: input.needReply ? '下属在等答复：' + input.text : input.text, at: now },
+      { kind, text: input.text, at: now },
       now,
     )
     // One conversation among the ticket threads makes that conversation the

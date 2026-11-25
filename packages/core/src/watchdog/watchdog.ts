@@ -150,7 +150,7 @@ export class Watchdog {
   private nudge(actions: WatchdogAction[]): readonly Ticket[] | undefined {
     const waiting = this.deps.board
       .list({ status: 'open' })
-      .filter((ticket) => ticket.pendingAnswer === undefined && ticket.reports.at(-1)?.kind === 'ready')
+      .filter((ticket) => ticket.clarificationDelivery === undefined && ticket.reports.at(-1)?.kind === 'ready')
     if (waiting.length === 0) {
       this.nudged = ''
       return undefined
@@ -192,7 +192,7 @@ export class Watchdog {
       return { kind: 'note', ticketId: ticket.id, reason: `no report for ${now - ticket.heartbeatAt}ms` }
     }
 
-    if (ticket.pendingAnswer !== undefined) return undefined
+    if (ticket.clarificationDelivery !== undefined) return undefined
 
     // 3. A ticket that ran out of the budget it was given. Reaching a limit is
     //    not a failure of the worker; it demotes to a person, who decides.

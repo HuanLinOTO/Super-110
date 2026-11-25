@@ -206,7 +206,7 @@ export const ticketSchema = z.object({
   originTriggerId: z.string().min(1),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
-  pendingAnswer: z.object({ message: z.string(), thread: threadRefSchema }).optional(),
+  clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),
   assignment: z
     .object({
       status: assignmentStatusSchema,
@@ -217,7 +217,7 @@ export const ticketSchema = z.object({
     })
     .optional(),
   reports: z.array(reportSchema),
-  /** Short, revisable plan. Rewritten as the work proceeds. */
+  /** Worker task text, including clarifications received since dispatch. */
   plan: z.string().optional(),
   /** Liveness for the watchdog. */
   heartbeatAt: z.number().int().nonnegative(),

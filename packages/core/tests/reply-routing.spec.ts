@@ -86,7 +86,7 @@ function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerR
         dispose: async () => {},
       }),
       sendMessage: async (_parent: unknown, _id: unknown, blocks: { text: string }[]) => {
-        if (refuseWorkerMessage) throw Object.assign(new Error('no continuation state'), { code: 'NOT_RESUMABLE' })
+        if (refuseWorkerMessage) throw new Error('worker temporarily unavailable')
         workerMessages.push(blocks[0]!.text)
       },
       interrupt: () => {},

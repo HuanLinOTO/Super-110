@@ -356,6 +356,19 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     { type: 'worker.session.cancel', sessionId: ambiguousSession },
     expect.objectContaining({ type: 'worker.session.create', requestId: ambiguous + ':2' }),
   ])
+  const { ticket_id: blocked } = await dispatches.get(firstSession)!({ goal: 'Restart a blocked worker' })
+  const blockedSession = f.sessions.get(blocked + ':1')!.id
+  f.queue.push({ ...failedAttempt, id: 'blocked-before-retry', requestId: blocked + ':1', sessionId: blockedSession,
+    status: 'blocked', body: 'Which environment?' })
+  await vi.waitFor(() => expect(resumedBot.getTicket(blocked)?.stage).toBe('person/blocked'))
+  const beforeBlockedRetry = f.events.length
+  await resumedBot.retryTicket(blocked)
+  expect(f.events.slice(beforeBlockedRetry)).toContainEqual({ type: 'worker.session.cancel', sessionId: blockedSession })
+  const retirementIndex = f.events.findIndex((event, index) => index >= beforeBlockedRetry &&
+    (event as { type: string; sessionId?: string }).type === 'worker.session.cancel' &&
+    (event as { sessionId?: string }).sessionId === blockedSession)
+  const replacementIndex = f.events.findIndex((event) => (event as { requestId?: string }).requestId === blocked + ':2')
+  expect(replacementIndex).toBeGreaterThan(retirementIndex)
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

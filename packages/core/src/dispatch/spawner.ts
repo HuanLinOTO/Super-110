@@ -42,12 +42,14 @@ export interface WorkerResult {
 
 export interface WorkerHandle {
   readonly sessionId: string
-  readonly result: Promise<WorkerResult>
+  readonly result?: Promise<WorkerResult>
   /** Stop the worker and release it. Idempotent. */
   dispose(): Promise<void>
 }
 
 export interface WorkerSpawner {
+  /** A durable worker reports settlement through the bridge and survives a Bot process restart. */
+  readonly remote?: true
   spawn(job: WorkerJob): Promise<WorkerHandle>
   /**
    * Deliver a follow-up message to a running or idle worker.
@@ -58,7 +60,7 @@ export interface WorkerSpawner {
    */
   send(sessionId: string, content: string, signal: AbortSignal): Promise<void>
   /** Interrupt one worker turn without discarding its pending inbox. */
-  interrupt(sessionId: string): void
+  interrupt(sessionId: string): void | Promise<void>
   /**
    * Wait for one worker session to finish the turn a {@link send} started.
    *

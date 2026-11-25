@@ -31,7 +31,11 @@ export class TicketBoard {
    *   here rather than at each call site: a mutation that nobody remembered to
    *   save is the classic way a durable board silently diverges.
    */
-  constructor(private readonly onChanged?: TicketChanged, private readonly botId?: string) {}
+  constructor(
+    private readonly onChanged?: TicketChanged,
+    private readonly botId?: string,
+    private readonly remoteId?: () => string,
+  ) {}
 
   /**
    * Forget every ticket.
@@ -50,6 +54,7 @@ export class TicketBoard {
 
   /** Monotonic id source; the prefix keeps ids readable in a log. */
   nextId(): string {
+    if (this.remoteId !== undefined) return this.remoteId()
     this.sequence += 1
     return `tk-${this.sequence}`
   }
@@ -104,7 +109,7 @@ export class TicketBoard {
     return this.replyCandidates(thread).find((ticket) => ticket.reports.at(-1)?.kind === 'ready')
   }
 
-  replyCandidates(thread: ThreadRef): Ticket[] {
+  replyCandidates(thread: ThreadRef, includeFailed = false): Ticket[] {
     const key = threadKey(thread)
     return [...this.tickets.values()]
       .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
@@ -112,7 +117,7 @@ export class TicketBoard {
       .filter((ticket) => {
         if (ticket.clarificationDelivery !== undefined) return false
         const kind = ticket.reports.at(-1)?.kind
-        return kind === 'ready' || kind === 'blocked'
+        return kind === 'ready' || kind === 'blocked' || (includeFailed && kind === 'failed')
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }

@@ -7,7 +7,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Config, Super110, type InboundEvent, type ThreadRef } from '@super110/core'
 import { NearBotControl } from '../src/control.ts'
-import { NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
+import { NearBotBridge, NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
+import { NearBotWorker } from '../src/worker.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -20,7 +21,10 @@ function command(id: string, leaseId: string): MessageCommand {
 
 async function wire() {
   const token = 'a'.repeat(64)
+  const workerToken = 'b'.repeat(64)
   const queue: (BridgeCommand | number)[] = []
+  const workerCommands: object[] = []
+  const sessions = new Map<string, { id: string; botId: string }>()
   const inbound: InboundEvent[] = []
   const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
@@ -33,7 +37,7 @@ async function wire() {
     auth.push(req.headers.authorization)
     requests.push(req.method + ' ' + req.url)
     if (req.url === '/api/bridge/commands') {
-      const current = queue.shift()
+      const current = req.headers.authorization === 'Bearer ' + workerToken ? workerCommands.shift() : queue.shift()
       if (current === undefined) {
         hold = res
         await delay(30)
@@ -46,7 +50,29 @@ async function wire() {
     for await (const chunk of req) chunks.push(chunk)
     const event = JSON.parse(Buffer.concat(chunks).toString())
     events.push(event)
-    if (event.type === 'approval.request') res.writeHead(201).end(JSON.stringify({ id: 'approval-1' }))
+    if (event.type === 'worker.session.create') {
+      let session = sessions.get(event.requestId)
+      if (session === undefined) {
+        session = { id: 'worker-' + sessions.size, botId: event.botId }
+        sessions.set(event.requestId, session)
+        workerCommands.push({ type: 'worker.task', id: session.id + '-task', leaseId: 'task-lease', sessionId: session.id, body: event.task })
+      }
+      res.writeHead(201).end(JSON.stringify({ id: session.id, status: 'running' }))
+    } else if (event.type === 'worker.session.followup' || event.type === 'worker.session.cancel') {
+      workerCommands.push(event.type === 'worker.session.followup'
+        ? { type: 'worker.followup', id: event.sessionId + '-followup', leaseId: 'followup-lease', sessionId: event.sessionId, body: event.body }
+        : { type: 'worker.cancel', id: event.sessionId + '-cancel', leaseId: 'cancel-lease', sessionId: event.sessionId })
+      res.writeHead(204).end()
+    } else if (event.type === 'worker.session.result') {
+      for (const [requestId, session] of sessions) {
+        if (!String(event.commandId).startsWith(session.id + '-')) continue
+        queue.push({ type: 'worker.result', id: event.commandId + '-result', leaseId: 'result-lease',
+          sessionId: session.id, botId: session.botId, requestId, status: event.status, body: event.body })
+      }
+      res.writeHead(204).end()
+    } else if (event.type === 'worker.session.message' || event.type === 'worker.session.artifact') {
+      res.writeHead(201).end('{}')
+    } else if (event.type === 'approval.request') res.writeHead(201).end(JSON.stringify({ id: 'approval-1' }))
     else res.writeHead(replyStatus).end()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -69,6 +95,7 @@ async function wire() {
     return source
   }
   return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
+    sessions, worker: { url: credentials.url, token: workerToken },
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
@@ -82,6 +109,9 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const routes = new Map<string, unknown>()
   const personas = new Map<string, () => string>()
   const dispatches = new Map<string, (args: { goal: string }) => Promise<{ ticket_id: string }>>()
+  const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
+  const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
+  const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
   let workersDisposed = 0
   async function mount(configuredBotId?: string) {
     const open = async (options: { sessionId: string; setup: (scope: Context) => void }) => {
@@ -101,6 +131,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
         tools: {
           register: (tool: { name: string; execute: (args: { goal: string }) => Promise<{ ticket_id: string }> }) => {
             if (tool.name === 'super110_dispatch') dispatches.set(id, tool.execute)
+            if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
+            if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
           },
           restrict: () => () => {},
         },
@@ -133,10 +165,16 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       },
       permissionPresets: { set: () => {} },
       sessionTitle: { rename: (session: { id: string }, name: string) => names.set(session.id, name) },
-      get: () => undefined,
+      get: (name: string) => name === 'storageDomain' ? { open: ({ name }: { name: string }) => {
+        if (!domains.has(name)) {
+          const rows = new Map<string, unknown>()
+          domains.set(name, { table: () => ({ size: rows.size, entries: () => rows.entries(), put: (key, value) => { rows.set(key, value) } }), close: async () => {} })
+        }
+        return domains.get(name)
+      } } : undefined,
     } as unknown as Context
     const core = new Super110(ctx, { stateDir, config: Config({
-      listenMode: 'denylist', listen: [],
+      listenMode: 'denylist', listen: [], watchdogIntervalMs: 500,
       ...(configuredBotId === undefined ? {} : { bots: [{ id: configuredBotId, name: 'Static configuration' }] }),
     }) })
     core.registerSource(nearBotFactory())
@@ -171,6 +209,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.events.at(-1)).toEqual({ type: 'session.reply', commandId: 'unready', leaseId: 'l2', body: 'answer' })
   expect(names.get(firstSession)).toBe('First')
   const original = h.core.bots.get(create.botId)!
+  f.queue.push(command('worker-request', 'w1'))
+  await vi.waitFor(() => expect(calls).toHaveLength(3))
   const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket' })
   expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
   expect(personas.get(firstSession)?.()).toBe('Helpful')
@@ -193,10 +233,53 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const restarted = await mount()
   f.replyWith(204)
   f.queue.push({ ...create, leaseId: 'replay-old' }, { ...update, leaseId: 'replay-update' }, command('restored', 'r1'))
-  await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession, firstSession]))
+  await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession, firstSession, firstSession]))
   expect(names.get(firstSession)).toBe('Updated')
   expect(routes.get(firstSession)).toEqual(update.model)
   expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'update', leaseId: 'replay-update', ok: true })
+  const resumedBot = restarted.core.bots.get(create.botId)!
+  expect(resumedBot.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
+  expect(f.sessions.size).toBe(1)
+  expect(f.events.filter((event) => (event as { type: string }).type === 'worker.session.create')).toHaveLength(2)
+  const sessionId = f.sessions.get(ticketId)!.id
+  const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
+    if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
+    expect(body).toContain('Keep working on this ticket')
+    publish('正在检查'.repeat(2000))
+    await worker.artifact('findings.md', '# Findings')
+    return { status: 'blocked', body: 'Which version?' }
+  }, (message) => f.logs.push(message))
+  cleanup.push(() => worker.stop())
+  void worker.start()
+  await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/blocked'))
+  expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.message', sessionId, role: 'worker', body: expect.not.stringContaining('\uFFFD') }))
+  expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.artifact', sessionId, name: 'findings.md', body: '# Findings' }))
+  const originalTarget = 'nearbot:control-remote-bot:session:session-1#reply=worker-request'
+  f.queue.push(command('worker-request', 'r-question'))
+  await vi.waitFor(async () => expect(await replies.get(firstSession)!({ text: 'Which version?', ticket_id: ticketId, to: originalTarget })).toMatchObject({ ok: true }))
+  f.queue.push(command('clarification', 'r-answer'))
+  const answerTarget = 'nearbot:control-remote-bot:session:session-1#reply=clarification'
+  await vi.waitFor(async () => expect(await tells.get(firstSession)!({ message: 'Version 2', ticket_id: ticketId, reply_to: answerTarget })).toMatchObject({ ok: true }))
+  await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
+  expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
+  expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
+  await worker.stop()
+  const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker' })
+  const cancelledSession = f.sessions.get(cancelled)!.id
+  const run = vi.fn(async (_body: string, _publish: (text: string) => void, signal: AbortSignal) => {
+    await delay(60_000, undefined, { signal })
+    return { status: 'completed', body: 'Should not finish' } as const
+  })
+  const cancelledWorker = new NearBotWorker(new NearBotBridge(f.worker), cancelledSession, run, (message) => f.logs.push(message))
+  cleanup.push(() => cancelledWorker.stop())
+  void cancelledWorker.start()
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+  await resumedBot.cancelTicket(cancelled, 'Cancelled by test')
+  await vi.waitFor(() => expect(f.events).toContainEqual({
+    type: 'worker.session.result', commandId: cancelledSession + '-cancel', leaseId: 'cancel-lease', status: 'failed', body: 'Worker cancelled.',
+  }))
+  expect(run.mock.calls[0]![2].aborted).toBe(true)
+  await cancelledWorker.stop()
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

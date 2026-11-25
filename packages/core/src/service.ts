@@ -330,6 +330,7 @@ export class Orchestrator {
       {
         board: this.board,
         spawner: this.spawner,
+        ...(this.spawner.remote ? { onWorkerTimeout: (ticket: Ticket, reason: string) => this.dispatcher.timeoutRemoteWorker(ticket, reason) } : {}),
         superRunning: () => this.superSession.peek()?.status === 'running',
         superTurnStartedAt: () => this.lastWakeAt,
         cancelSuper: (reason) => {

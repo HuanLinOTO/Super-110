@@ -182,6 +182,22 @@ describe('reply routing when several conversations wait', () => {
     expect(h.service.getTicket(id)).toMatchObject({ status: 'open', latestReport: { kind: 'blocked' } })
   })
 
+  it('delivers a blocked ticket’s clarification to a chat without a message-specific reply address', async () => {
+    const worker = Promise.withResolvers<WorkerResult>()
+    const h = await readyWith({}, worker.promise)
+    await h.service.ingest('mem', 'default', event(groupA))
+    const dispatch = h.definitions.get('super110_dispatch')!
+    const id = String((await dispatch.execute({ goal: '等澄清' }))['ticket_id'])
+    const question = '要哪种格式？'
+    expect(h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true }))
+      .toMatchObject({ ok: true, ticketId: id, kind: 'blocked' })
+
+    expect(await h.reply.execute({ text: question, ticket_id: id })).toMatchObject({ ok: true })
+    expect(h.delivered).toEqual([{ thread: groupA, message: { text: question } }])
+    expect(h.service.getTicket(id)).toMatchObject({ status: 'open', latestReport: { kind: 'blocked' } })
+    worker.resolve({ stopReason: 'completed', output: [] })
+  })
+
   it('does not forward an unrelated command to a worker awaiting clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

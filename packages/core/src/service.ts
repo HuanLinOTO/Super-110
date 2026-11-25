@@ -1667,7 +1667,11 @@ export class Orchestrator {
           message: '多张票正在回复这条消息，请指定 ticket_id：' + candidates.map(({ id }) => id).join('、'),
         } as const
       }
-      const ticket = ticketId === undefined ? candidates[0] : candidates.find(({ id }) => id === ticketId)
+      const ticket = ticketId !== undefined
+        ? candidates.find(({ id }) => id === ticketId)
+        : reply.thread.replyToMessageId === undefined
+          ? candidates.find((entry) => entry.reports.at(-1)?.kind === 'ready')
+          : candidates[0]
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }

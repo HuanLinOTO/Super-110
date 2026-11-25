@@ -31,7 +31,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
-import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
+import type { AttachmentRef, Report, ThreadRef, Trigger, WorkerArtifact } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
@@ -595,10 +595,12 @@ export class Orchestrator {
     id: string
     status: 'completed' | 'failed' | 'blocked'
     body: string
+    artifacts?: WorkerArtifact[]
   }): Promise<boolean> {
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
       (ticket) => this.notifyWorkerReport(ticket, input.body, true),
+      input.artifacts,
     )
     if (accepted) await this.persistence.flush()
     return accepted
@@ -1569,6 +1571,7 @@ export class Orchestrator {
       request,
       result: report.text,
       ...(clarifications === undefined ? {} : { clarifications }),
+      ...(ticket.workerArtifacts === undefined ? {} : { artifacts: ticket.workerArtifacts }),
     }
   }
 

@@ -169,6 +169,9 @@ export const assignmentStatusSchema = z.enum(['queued', 'running', 'suspended', 
 
 export type AssignmentStatus = z.infer<typeof assignmentStatusSchema>
 
+export const workerArtifactSchema = z.object({ name: z.string().min(1), body: z.string() })
+export type WorkerArtifact = z.infer<typeof workerArtifactSchema>
+
 /**
  * The IM-side extension over one DSH subagent activation. A worker's authority
  * is a ticket's `goal`; this records only how far along that ticket is.
@@ -212,6 +215,7 @@ export const ticketSchema = z.object({
   workerSessionId: z.string().optional(),
   remoteWorkerAttempt: z.number().int().nonnegative().optional(),
   workerResultId: z.string().optional(),
+  workerArtifacts: z.array(workerArtifactSchema).optional(),
   clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),
   assignment: z
     .object({

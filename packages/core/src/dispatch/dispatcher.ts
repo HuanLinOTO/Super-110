@@ -249,12 +249,10 @@ export class Dispatcher {
           (ticket.assignment?.status === 'running' || ticket.workerSessionId !== undefined)) {
         board.update(id, (current) => ({ ...current, remoteWorkerAttempt: 0 }), undefined, this.now)
       } else if (!reattach && ticket.assignment?.status === 'ended') {
-        if (ticket.workerSessionId === undefined) {
-          await this.stopRemoteAttempt(ticket)
-          const current = board.get(id)
-          if (current?.status !== 'open' || this.controllers.has(id) || this.remoteCancellations.has(id) ||
-              current.remoteWorkerAttempt !== ticket.remoteWorkerAttempt) return current
-        }
+        await this.stopRemoteAttempt(ticket)
+        const current = board.get(id)
+        if (current?.status !== 'open' || this.controllers.has(id) || this.remoteCancellations.has(id) ||
+            this.detached || current.remoteWorkerAttempt !== ticket.remoteWorkerAttempt) return current
         board.update(id, (current) => ({
           ...current,
           remoteWorkerAttempt: (current.remoteWorkerAttempt ?? 0) + 1,
@@ -308,6 +306,7 @@ export class Dispatcher {
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
+    if (this.remoteStops.has(remoteRequestId(ticket)) || this.remoteCancellations.has(id)) return { ok: false, reason: 'no-worker' }
     if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
     if (ticket.clarificationDelivery !== undefined) {
       if (answer === undefined || replyAddress(ticket.clarificationDelivery.thread) !== replyAddress(answer) ||

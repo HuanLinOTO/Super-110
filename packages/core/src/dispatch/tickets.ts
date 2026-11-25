@@ -101,25 +101,26 @@ export class TicketBoard {
    * @param thread - the conversation that just received a conclusion.
    */
   delivered(thread: ThreadRef): Ticket | undefined {
-    return this.replyTicket(thread, 'ready')
+    return this.replyCandidates(thread).find((ticket) => ticket.reports.at(-1)?.kind === 'ready')
   }
 
-  private replyTicket(thread: ThreadRef, kind: 'ready' | 'blocked'): Ticket | undefined {
+  replyCandidates(thread: ThreadRef): Ticket[] {
     const key = threadKey(thread)
     return [...this.tickets.values()]
       .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
-        entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
-      .filter((ticket) => ticket.clarificationDelivery === undefined && ticket.reports.at(-1)?.kind === kind)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        !entry.contextOnly && entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
+      .filter((ticket) => {
+        if (ticket.clarificationDelivery !== undefined) return false
+        const kind = ticket.reports.at(-1)?.kind
+        return kind === 'ready' || (thread.replyToMessageId !== undefined && kind === 'blocked')
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
   clarificationFor(thread: ThreadRef): { id: string; question: Report } | undefined {
-    if (thread.replyToMessageId === undefined) return undefined
-    const ticket = this.replyTicket(thread, 'blocked')
-    const key = threadKey(thread)
+    const ticket = this.replyCandidates(thread).find((entry) => entry.reports.at(-1)?.kind === 'blocked')
     const question = ticket?.reports.at(-1)
-    if (ticket === undefined || question === undefined ||
-        !ticket.threads.some((entry) => entry.key === key && !entry.contextOnly)) return undefined
+    if (ticket === undefined || question === undefined) return undefined
     return { id: ticket.id, question }
   }
 

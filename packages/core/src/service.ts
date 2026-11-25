@@ -36,7 +36,7 @@ import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './
 import { landImages } from './inbound/land.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
-import { ReplyOrchestrator, type ReplyKind } from './outbound/reply.ts'
+import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
@@ -269,7 +269,7 @@ export class Orchestrator {
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingClarifications = new Map<string, NonNullable<ReturnType<TicketBoard['clarificationFor']>>>()
+  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -366,16 +366,7 @@ export class Orchestrator {
         this.applySupervisorBoundary(agentCtx)
         agentCtx.tools.register(
           replyTool({
-            orchestrator: { send: (reply) => {
-              if (reply.kind === 'conclusion') {
-                const address = replyAddress(reply.thread)
-                const clarification = this.board.clarificationFor(reply.thread)
-                if (clarification !== undefined && !this.outgoingClarifications.has(address)) {
-                  this.outgoingClarifications.set(address, clarification)
-                }
-              }
-              return this.replies.send(reply)
-            } },
+            orchestrator: { send: (reply, ticketId) => this.sendReply(reply, ticketId) },
             currentThread: () => this.turnThread,
             resolveThread: (hint) => this.findReplyTarget(hint),
             awaiting: () => [...this.awaitingReply.values()],
@@ -1154,7 +1145,7 @@ export class Orchestrator {
     this.notify(
       input.needReply
         ? '<notice>' + head + '停下来等答复：' + input.text +
-          '。要回它就 super110_tell；答案要给人看就 super110_reply。' +
+          '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
           '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
         : '<notice>' + head + '报了一句进展：' + input.text +
           '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
@@ -1469,7 +1460,7 @@ export class Orchestrator {
     const dropped = this.board.clear()
     void this.persistence.forget(dropped)
     this.awaitingReply.clear()
-    this.outgoingClarifications.clear()
+    this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
     this.turnThread = undefined
@@ -1661,6 +1652,38 @@ export class Orchestrator {
     return this.view(ended)
   }
 
+  private async sendReply(reply: ReplyInput, ticketId?: string) {
+    if (reply.kind === 'progress') return this.replies.send(reply)
+    const address = replyAddress(reply.thread)
+    const pending = this.outgoingReplies.get(address)
+    if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
+      return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
+    }
+    if (pending === undefined) {
+      const candidates = this.board.replyCandidates(reply.thread)
+      if (ticketId === undefined && reply.thread.replyToMessageId !== undefined && candidates.length > 1) {
+        return {
+          ok: false, reason: 'ambiguous-ticket',
+          message: '多张票正在回复这条消息，请指定 ticket_id：' + candidates.map(({ id }) => id).join('、'),
+        } as const
+      }
+      const ticket = ticketId === undefined ? candidates[0] : candidates.find(({ id }) => id === ticketId)
+      if (ticketId !== undefined && ticket === undefined) {
+        return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
+      }
+      const report = ticket?.reports.at(-1)
+      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
+    }
+    try {
+      const result = await this.replies.send(reply)
+      if (!result.ok && pending === undefined) this.outgoingReplies.delete(address)
+      return result
+    } catch (error) {
+      if (reply.thread.replyToMessageId === undefined) this.outgoingReplies.delete(address)
+      throw error
+    }
+  }
+
   private onReplied(thread: ThreadRef, kind: ReplyKind): void {
     const address = replyAddress(thread)
     if (kind === 'conclusion' && thread.replyToMessageId !== undefined) {
@@ -1685,22 +1708,21 @@ export class Orchestrator {
    * mean "nobody will ever look at this", because the stage table had a row
    * for a result awaiting a person and no action that answered it.
    *
-   * Only the newest ready ticket of that thread closes. One conclusion
-   * delivers one piece of work; a second ready ticket is a second answer, and
-   * closing it here would claim something nobody said.
+   * Only the ticket identified when sending can settle or await a follow-up.
    *
    * @param thread - the conversation that just received a conclusion.
    */
   private closeDelivered(thread: ThreadRef): void {
     const address = replyAddress(thread)
-    const clarification = this.outgoingClarifications.get(address)
-    this.outgoingClarifications.delete(address)
-    if (clarification !== undefined) {
-      this.board.expectFollowup(thread, clarification)
+    const delivered = this.outgoingReplies.get(address)
+    this.outgoingReplies.delete(address)
+    if (delivered == null) return
+    if (delivered.report.kind === 'blocked') {
+      this.board.expectFollowup(thread, { id: delivered.id, question: delivered.report })
       return
     }
-    const delivered = this.board.delivered(thread)
-    if (delivered === undefined) return
+    const ticket = this.board.get(delivered.id)
+    if (ticket?.status !== 'open' || ticket.reports.at(-1) !== delivered.report) return
     this.board.end(delivered.id, 'super', '结论已发出', Date.now())
     this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }

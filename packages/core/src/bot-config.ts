@@ -33,7 +33,7 @@ export interface SourceInstance<C> {
 
 export function sourceInstances<C>(credentials: Schema<C>): Schema<SourceInstance<C>[]> {
   return Schema.array(Schema.object({
-    id: Schema.string().pattern(/^[^/\s]+$/).required(),
+    id: Schema.string().pattern(/^[^/:\s]+$/).required(),
     botId: Schema.string().pattern(BOT_ID_PATTERN).required(),
     credentials: credentials.required(),
   }))

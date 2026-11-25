@@ -22,7 +22,9 @@
 import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
@@ -468,11 +470,20 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForSession(sessionId: string, kind: string): Source | undefined {
-    if (sessionId !== this.session.sessionId) return this.sourceForWorker(sessionId, kind)
+  sourceForResident(kind: string): Source | undefined {
     const source = this.turnThread
     if (source?.source === kind) return this.sources.get(kind, source.instance)
-    const candidates = this.sources.live().filter((candidate) => candidate.kind === kind)
+    return this.onlySourceOfKind(kind)
+  }
+
+  sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
+    const parent = this.session.peek()
+    if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    return this.onlySourceOfKind(kind)
+  }
+
+  private onlySourceOfKind(kind: string): Source | undefined {
+    const candidates = this.sources.live().filter((source) => source.kind === kind)
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
@@ -1985,7 +1996,13 @@ export class Super110 extends Service {
 
   sourceForSession(sessionId: string, kind: string): Source | undefined {
     for (const { core } of this.entries.values()) {
-      if (sessionId === core.session.sessionId || core.ownsWorker(sessionId)) return core.sourceForSession(sessionId, kind)
+      if (sessionId === core.session.sessionId) return core.sourceForResident(kind)
+      if (core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
+    }
+    const id = brandString<SessionId>(sessionId)
+    for (const { core } of this.entries.values()) {
+      const source = core.sourceForDetached(id, kind)
+      if (source !== undefined) return source
     }
     return undefined
   }

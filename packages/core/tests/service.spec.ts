@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
 import { Orchestrator, Super110 } from '../src/service.ts'
@@ -242,6 +243,55 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
 }
 
 describe('Bot registry', () => {
+  it('routes a ticketless activation through its live owner without borrowing the resident turn', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const { ctx } = makeService()
+    const service = new Super110(ctx, { stateDir, config: config({ bots: [{ id: 'alpha' }, { id: 'beta' }] }) })
+    let detachedOwner: Agent | undefined
+    const resume = ctx.agents.resume.bind(ctx.agents)
+    Object.assign(ctx.agents, {
+      resume: async (options: Parameters<typeof resume>[0]) => {
+        const handle = await resume(options)
+        return { ...handle, agent: Object.create(handle.agent) as Agent }
+      },
+      isOwnedBy: (id: string, agent: Agent) => id === 'detached-child' && agent === detachedOwner,
+    })
+    const resolved: (string | undefined)[] = []
+    Object.assign(ctx, {
+      subagents: {
+        startActivation: async ({ request }: { request: { parent: Agent } }) => {
+          detachedOwner = request.parent
+          expect(service.botOfWorker('detached-child')).toBeUndefined()
+          resolved.push(service.sourceForSession('detached-child', 'onebot')?.instance)
+          return {
+            childId: 'detached-child',
+            result: Promise.resolve({ stopReason: 'completed', output: [] }),
+            dispose: async () => { detachedOwner = undefined },
+          }
+        },
+      },
+    })
+    try {
+      service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      const beta = service.bots.get('beta')!
+      await beta.spawnDetached({ label: 'speculate', task: 'test' })
+      expect(resolved).toEqual(['right'])
+      expect(service.sourceForSession('detached-child', 'onebot')).toBeUndefined()
+
+      await service.startSource('onebot', 'second', {}, 'beta')
+      await service.ingest('onebot', 'right', event())
+      expect(service.sourceForSession(beta.session.sessionId, 'onebot')?.instance).toBe('right')
+      await beta.spawnDetached({ label: 'speculate', task: 'test' })
+      expect(resolved).toEqual(['right', undefined])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it('resolves an allowlisted short address through the selected Bot’s source only', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     const replies: ToolExecute[] = []

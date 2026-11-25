@@ -114,7 +114,7 @@ export function retryTool(options: DispatchToolOptions) {
   return defineTool({
     name: 'super110_retry',
     description:
-      '重试一张出了问题的票。如果还有未送达的澄清答复，重试只向原下属重投答复；否则按原任务重跑。不要另派票，那会丢掉原来的票据号、历史回报和跟这个会话的关联。',
+      '重试一张出了问题的票。如果还有未送达的澄清答复，优先向原下属重投；原会话无法恢复时，把原任务和答复一起交给新下属。不要另派票，那会丢掉原来的票据号、历史回报和跟这个会话的关联。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '要重跑的票据号。' },
       reason: { type: 'string', description: '可选。为什么要重跑，一句话，会记在票上。' },

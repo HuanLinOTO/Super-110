@@ -535,6 +535,15 @@ export class Orchestrator {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return 0
     this.hostLog('info', `restored ${stored.length} ticket(s), ${open.length} still open`)
+    for (const { pendingAnswer } of open) {
+      if (pendingAnswer === undefined) continue
+      const { thread } = pendingAnswer
+      const address = replyAddress(thread)
+      if (this.settledReplies.has(address)) continue
+      const key = threadKey(thread)
+      if (!this.threads.has(key)) this.threads.set(key, thread)
+      this.awaitingReply.set(address, thread)
+    }
     let restarted = 0
     for (const ticket of open) {
       const back = await this.dispatcher.retry(ticket.id, '恢复：上一个进程的 worker 已不存在，按原任务重新派发')

@@ -77,6 +77,10 @@ function resumable(error: unknown): boolean {
   return code !== 'NOT_RESUMABLE'
 }
 
+function remoteRequestId(ticket: Ticket): string {
+  return ticket.remoteWorkerAttempt ? ticket.id + ':' + ticket.remoteWorkerAttempt : ticket.id
+}
+
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
@@ -172,7 +176,7 @@ export class Dispatcher {
    * @param note - recorded on the ticket, so the next reader sees why it restarted.
    * @returns the ticket afterwards, or undefined when it does not exist or is closed.
    */
-  async retry(id: string, note = 'worker restarted'): Promise<Ticket | undefined> {
+  async retry(id: string, note = 'worker restarted', reattach = false): Promise<Ticket | undefined> {
     const { board, pool } = this.deps
     const ticket = board.get(id)
     if (!ticket || ticket.status !== 'open') return undefined
@@ -181,6 +185,21 @@ export class Dispatcher {
     if (ticket.clarificationDelivery !== undefined) {
       if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverClarification(ticket, true)
       return board.get(id)
+    }
+
+    if (this.deps.spawner.remote) {
+      if (reattach && ticket.remoteWorkerAttempt === undefined &&
+          (ticket.assignment?.status === 'running' || ticket.workerSessionId !== undefined)) {
+        board.update(id, (current) => ({ ...current, remoteWorkerAttempt: 0 }), undefined, this.now)
+      } else if (!reattach && ticket.assignment?.status === 'ended') {
+        board.update(id, (current) => ({
+          ...current,
+          remoteWorkerAttempt: (current.remoteWorkerAttempt ?? 0) + 1,
+          workerSessionId: undefined,
+          workerResultId: undefined,
+          reports: [...current.reports, { kind: 'progress', text: note, at: this.now }],
+        }), undefined, this.now)
+      }
     }
 
     pool.forget(id)
@@ -387,10 +406,11 @@ export class Dispatcher {
     const controller = new AbortController()
     this.controllers.set(ticketId, controller)
 
-    board.update(
+    const running = board.update(
       ticketId,
       (current) => ({
         ...current,
+        ...(spawner.remote ? { remoteWorkerAttempt: current.remoteWorkerAttempt ?? 1 } : {}),
         assignment: { status: 'running', startedAt: this.now, slot: true },
       }),
       undefined,
@@ -402,6 +422,7 @@ export class Dispatcher {
       if (this.controllers.get(ticketId) !== controller) return
       const handle = await spawner.spawn({
         ticketId,
+        ...(spawner.remote ? { requestId: remoteRequestId(running) } : {}),
         goal: ticket.goal,
         task: ticket.plan ?? buildWorkerTask(ticket),
         signal: controller.signal,
@@ -462,12 +483,19 @@ export class Dispatcher {
   }
 
   receiveRemoteResult(
-    id: string, sessionId: string, resultId: string, status: 'completed' | 'failed' | 'blocked', body: string,
-    onBlocked: () => void,
+    requestId: string, sessionId: string, resultId: string, status: 'completed' | 'failed' | 'blocked', body: string,
+    onBlocked: (ticket: Ticket) => void,
   ): boolean {
     const { board, spawner } = this.deps
-    const ticket = board.get(id)
-    if (!spawner.remote || ticket?.workerSessionId !== sessionId) return false
+    if (!spawner.remote) return false
+    const attempt = /^(.+):([1-9]\d*)$/.exec(requestId)
+    const ticket = board.get(attempt?.[1] ?? requestId)
+    if (ticket === undefined) return false
+    if (remoteRequestId(ticket) !== requestId) {
+      return Number(attempt?.[2] ?? 0) < (ticket.remoteWorkerAttempt ?? 0)
+    }
+    const { id } = ticket
+    if (ticket.workerSessionId !== sessionId) return false
     if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
     const controller = this.controllers.get(id)
     if (controller === undefined) return false
@@ -483,7 +511,7 @@ export class Dispatcher {
     this.controllers.delete(id)
     this.handles.delete(id)
     this.release(id)
-    if (status === 'blocked') onBlocked()
+    if (status === 'blocked') onBlocked(settled)
     this.deps.onSettled?.(settled)
     return true
   }

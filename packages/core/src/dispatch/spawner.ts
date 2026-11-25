@@ -20,6 +20,7 @@ import type { Ticket } from '../domain/model.ts'
 /** What a worker is asked to do. */
 export interface WorkerJob {
   readonly ticketId: string
+  readonly requestId?: string
   /** The terminal state the work should reach. */
   readonly goal: string
   /** Self-contained task text: goal, conversation context, expected report. */

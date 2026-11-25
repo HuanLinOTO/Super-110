@@ -13,6 +13,8 @@ describe('Bot-scoped routes', () => {
   it('filters the registry and confines reads and writes to the authorized Bot', async () => {
     const alpha = new FakeService().add(ticket({ id: 'tk-1', goal: 'alpha' }))
     const beta = new FakeService().add(ticket({ id: 'tk-1', goal: 'beta' }))
+    alpha.kinds = [{ kind: 'slack', instances: ['left'] }, { kind: 'onebot', instances: [] }]
+    beta.kinds = [{ kind: 'onebot', instances: ['right'] }]
     const bots = new Map([['alpha', alpha], ['beta', beta]])
     const panel = createBotPanel(
       { base: BASE, endedLimit: 20, sseIntervalMs: 2000 },
@@ -32,6 +34,13 @@ describe('Bot-scoped routes', () => {
       expect((await hit('/api/tickets/tk-1/cancel?botId=alpha', { method: 'POST', body: { reason: 'test' } })).response.status).toBe(200)
       expect(alpha.cancelled).toEqual([{ id: 'tk-1', reason: 'test' }])
       expect(beta.cancelled).toEqual([])
+      expect((await hit('/api/settings?botId=alpha')).json).toEqual({
+        documentPath: '',
+        sections: [{ id: 'slack', title: 'slack', order: 0, group: '适配器', entries: [], groups: [] }],
+      })
+      expect((await hit('/api/sources/slack/left/reconnect?botId=alpha', { method: 'POST' })).response.status).toBe(200)
+      expect(alpha.reconnected).toEqual([['slack', 'left']])
+      expect(beta.reconnected).toEqual([])
       expect((await hit('/api/settings/super110-core?botId=alpha', { method: 'POST' })).response.status).toBe(403)
     } finally {
       panel.close()

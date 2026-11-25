@@ -128,14 +128,12 @@ export function buildWorkerTask(
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
+  priorContext?: string,
 ): string {
   const places = ticket.threads
     .map((entry) => (entry.thread.channelName === undefined ? `${entry.thread.channel}:${entry.thread.channelId}` : `${entry.thread.channelName}(${entry.thread.channelId})`))
     .join('、')
-  const brief = [
-    '【任务目标】',
-    ticket.goal,
-    '',
+  const supplemental = [
     '【上下文】',
     `会话：${places === '' ? '（未提供）' : places}`,
     ...(trigger === undefined ? [] : [
@@ -143,9 +141,30 @@ export function buildWorkerTask(
       `${original === undefined ? '原话' : 'Bot 补充说明'}：${trigger.text}`,
     ]),
   ].join('\n')
-  if (original === undefined) return brief
-  const request = '【用户原话】\n' + original
-  const task = request + '\n\n' + brief
-  if (Buffer.byteLength(task) <= byteLimit) return task
-  return Buffer.byteLength(request) <= byteLimit ? request : original
+  let task = ''
+  for (const [body, heading, reserved = 0] of [
+    [original, '【用户原话】\n', 2 + Buffer.byteLength(ticket.goal)],
+    [ticket.goal, '【任务目标】\n'],
+    [priorContext, ''],
+    [supplemental, ''],
+  ] as const) {
+    if (body === undefined) continue
+    const separator = task === '' ? '' : '\n\n'
+    const remaining = byteLimit - Buffer.byteLength(task + separator)
+    if (remaining <= 0) break
+    if (Buffer.byteLength(heading + body) <= remaining - reserved) {
+      task += separator + heading + body
+    } else {
+      const bytes = Buffer.from(body)
+      if (bytes.length <= remaining) {
+        task += separator + body
+        continue
+      }
+      let end = remaining
+      while ((bytes[end]! & 0xc0) === 0x80) end--
+      if (end > 0) task += separator + bytes.subarray(0, end).toString('utf8')
+      break
+    }
+  }
+  return task
 }

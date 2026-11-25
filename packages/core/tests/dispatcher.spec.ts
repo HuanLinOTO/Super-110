@@ -26,10 +26,11 @@ interface FakeSpawner extends WorkerSpawner {
   failNext: boolean
 }
 
-function fakeSpawner(): FakeSpawner {
+function fakeSpawner(taskByteLimit?: number): FakeSpawner {
   const jobs: WorkerJob[] = []
   const settled: ((result: WorkerResult) => void)[] = []
   const spawner: FakeSpawner = {
+    ...(taskByteLimit === undefined ? {} : { taskByteLimit }),
     jobs,
     settled,
     disposed: [],
@@ -68,10 +69,10 @@ function fakeSpawner(): FakeSpawner {
   return spawner
 }
 
-function harness(maxWorkers = 2) {
+function harness(maxWorkers = 2, taskByteLimit?: number) {
   const board = new TicketBoard()
   const pool = new WorkerPool(maxWorkers)
-  const spawner = fakeSpawner()
+  const spawner = fakeSpawner(taskByteLimit)
   const settledTickets: string[] = []
   const dispatcher = new Dispatcher({
     board,
@@ -100,6 +101,31 @@ describe('Dispatcher dispatch', () => {
     const { ticket } = await h.dispatcher.dispatch(request({ originalRequest: original }))
     expect(ticket.originalRequest).toBe(original)
     expect(buildWorkerTask(ticket, request().trigger, original, 16_000)).toBe(original)
+  })
+
+  it('keeps the goal when supplemental context or its headings would exhaust the budget', async () => {
+    const h = harness(2, 64)
+    const original = 'x'.repeat(57)
+    await h.dispatcher.dispatch(request({
+      goal: 'goal', originalRequest: original, trigger: { sender: 'user', text: 'extra'.repeat(100) },
+    }))
+    expect(h.spawner.jobs[0]?.task).toBe(original + '\n\ngoal')
+  })
+
+  it('trims continuation history before the request or goal, without splitting UTF-8', async () => {
+    const h = harness(2, 512)
+    await h.dispatcher.dispatch(request({
+      goal: 'Current goal', originalRequest: 'Current request',
+      trigger: { sender: 'user', text: 'Supplemental context' },
+      continuation: { sessionId: 'prior-session', request: 'Prior request', result: '🍐'.repeat(512) },
+    }))
+    const task = h.spawner.jobs[0]!.task
+    expect(task).toContain('Current request\n\n【任务目标】\nCurrent goal')
+    expect(task).toContain('🍐')
+    expect(task).not.toContain('�')
+    expect(task).not.toContain('Supplemental context')
+    expect(Buffer.byteLength(task)).toBeGreaterThan(508)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(512)
   })
 
   it('creates a ticket, takes a slot and starts a worker', async () => {

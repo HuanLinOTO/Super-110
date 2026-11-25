@@ -36,7 +36,8 @@ export interface GitHubCommandResult {
 
 export interface GitHubToolOptions {
   /** The token gh should authenticate with; undefined leaves gh's own credential alone. */
-  readonly token: () => string | undefined
+  readonly token: (sessionId: string) => string | undefined
+  readonly requireToken?: boolean
   /** The directory to run in, so `--repo` can be left off inside a checkout. */
   readonly cwd?: () => string | undefined
   /** Injected so a test never needs a real gh binary. */
@@ -82,7 +83,7 @@ export function githubTool(options: GitHubToolOptions) {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) {
+    async execute(args, exec) {
       const argv = (args.args ?? []).map((part) => String(part))
       if (argv.length === 0) {
         return { ok: false, reason: 'empty', message: 'args 是空的。要跑什么命令？比如 ["pr","list"]。' }
@@ -90,7 +91,10 @@ export function githubTool(options: GitHubToolOptions) {
       const asked = Number(args.timeout_ms ?? DEFAULT_TIMEOUT_MS)
       const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1000), MAX_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS
       const cwd = String(args.repo_dir ?? '').trim() === '' ? options.cwd?.() : String(args.repo_dir).trim()
-      const token = options.token()
+      const token = options.token(String(exec?.agent?.id ?? ''))
+      if (options.requireToken && token === undefined) {
+        return { ok: false, reason: 'no-source', message: '当前票据没有可用的 GitHub 连接。' }
+      }
       const result = await run(argv, envFor(token, timeoutMs), cwd)
       if (result.missing === true) {
         return { ok: false, reason: 'no-gh', message: '找不到 gh 命令。装上 GitHub CLI（gh），再 gh auth login 一次。' }

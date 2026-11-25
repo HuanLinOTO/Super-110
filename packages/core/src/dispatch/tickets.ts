@@ -31,7 +31,7 @@ export class TicketBoard {
    *   here rather than at each call site: a mutation that nobody remembered to
    *   save is the classic way a durable board silently diverges.
    */
-  constructor(private readonly onChanged?: TicketChanged) {}
+  constructor(private readonly onChanged?: TicketChanged, private readonly botId?: string) {}
 
   /**
    * Forget every ticket.
@@ -64,6 +64,7 @@ export class TicketBoard {
     if (this.tickets.has(input.id)) throw new Error(`super110: ticket "${input.id}" already exists`)
     const ticket: Ticket = {
       ...input,
+      ...(this.botId === undefined ? {} : { botId: this.botId }),
       reports: input.reports ?? [],
       revision: 1,
       heartbeatAt: input.heartbeatAt ?? now,

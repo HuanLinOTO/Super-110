@@ -210,6 +210,40 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 
 听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。
 
+### 单进程运行多个 Bot
+
+在核心配置行 `super110-core` 添加 `bots`，然后在相应适配器配置行添加
+`instances`。例如，以下是分别合入核心和 Slack 两行的配置片段：
+
+```yaml
+# super110-core
+bots:
+  - id: support
+    persona: 负责支持
+    sources: [slack/support-app]
+  - id: triage
+    persona: 负责分类
+    sources: [slack/triage-app]
+# super110-slack
+instances:
+  - id: support-app
+    botId: support
+    credentials:
+      botToken: ${SUPPORT_SLACK_BOT_TOKEN}
+      appToken: ${SUPPORT_SLACK_APP_TOKEN}
+  - id: triage-app
+    botId: triage
+    credentials:
+      botToken: ${TRIAGE_SLACK_BOT_TOKEN}
+      appToken: ${TRIAGE_SLACK_APP_TOKEN}
+```
+
+每个连接实例只绑定一个 Bot。Bot 可以覆盖 `model: { provider, model }`
+和 `permissions: { preset, policy }`，省略则沿用部署配置。各 Bot 有独立
+的常驻会话、工作目录、看板、记忆和 Worker 池；在面板中选择要查看的 Bot。
+多 Bot 的部署级设置仍从 profile 修改，不通过单个 Bot 的面板写入。
+没有配置 `bots` 和 `instances` 时，原有连接和状态继续由默认 Bot 使用。
+
 ## 文档
 
 - [实现计划](docs/plans/2026-11-08-super-110-superagent-qq-bot.md)

@@ -37,6 +37,8 @@ export class SourceRouter {
   private readonly hosts = new Map<string, Source>()
   private readonly observers = new Set<(event: DeliveryEvent) => void>()
 
+  constructor(private readonly botId?: string) {}
+
   /**
    * Watch every delivery attempt.
    *
@@ -94,6 +96,9 @@ export class SourceRouter {
    * @throws when that source is not currently bound.
    */
   async deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
+    if (thread.botId !== this.botId && !(this.botId === 'default' && thread.botId === undefined)) {
+      throw new Error('super110: destination belongs to another Bot')
+    }
     const key = threadOwner(thread)
     const host = this.hosts.get(key)
     if (!host) {
@@ -103,6 +108,9 @@ export class SourceRouter {
     let receipt: DeliverReceipt
     try {
       receipt = await host.deliver(thread, message)
+      if (this.botId !== undefined) {
+        receipt = { ...receipt, thread: { ...receipt.thread, botId: this.botId, source: thread.source, instance: thread.instance } }
+      }
     } catch (error: unknown) {
       this.tell({
         at: Date.now(),

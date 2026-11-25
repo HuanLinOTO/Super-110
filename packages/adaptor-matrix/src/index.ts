@@ -11,8 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { MATRIX_KIND } from './normalize.ts'
 import { MatrixSource } from './source.ts'
 
@@ -27,7 +27,7 @@ export const name = 'super110-matrix'
 /** The core owns admission and routing; this plugin only needs it to exist. */
 export const inject = ['super110']
 
-export interface Config {
+interface Credentials {
   /** Client-Server API base, e.g. `https://matrix.example.org`. */
   homeserverUrl: string
   /** Long-lived access token. Preferred: it does not need the account password. */
@@ -45,7 +45,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   homeserverUrl: Schema.string()
     .description('服务器地址')
     .comment('Client-Server API 根地址，例如 https://matrix.org')
@@ -87,8 +87,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(500),
 })
 
-/** The instance name a single configured account reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -110,21 +116,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  if (config.homeserverUrl.trim() === '') {
-    // Loud, but not fatal: a profile may legitimately ship this row disabled and
-    // fill the address in later. Nothing is started, so nothing syncs.
-    console.warn('[super110/matrix] homeserverUrl is empty; no account will be synced')
-    return
-  }
-  if (config.accessToken.trim() === '' && (config.userId.trim() === '' || config.password === '')) {
-    console.warn('[super110/matrix] neither an access token nor a user id + password is configured; no account will be synced')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: MATRIX_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new MatrixSource(
         {
           instance,
@@ -148,14 +143,30 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(MATRIX_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/matrix] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(MATRIX_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    if (credentials.homeserverUrl.trim() === '') {
+      // Loud, but not fatal: a profile may legitimately ship this row disabled and
+      // fill the address in later. Nothing is started, so nothing syncs.
+      console.warn('[super110/matrix] homeserverUrl is empty; no account will be synced')
+      continue
     }
-  })
+    if (credentials.accessToken.trim() === '' && (credentials.userId.trim() === '' || credentials.password === '')) {
+      console.warn('[super110/matrix] neither an access token nor a user id + password is configured; no account will be synced')
+      continue
+    }
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(MATRIX_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/matrix] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(MATRIX_KIND, id)
+      }
+    })
+  }
 }

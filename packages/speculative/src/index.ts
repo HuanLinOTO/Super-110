@@ -25,7 +25,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, threadKey, type SettingsGroupClaim, type Super110, type Trigger } from '@super110/core'
+import { claimSettingsSection, threadKey, type Orchestrator, type SettingsGroupClaim, type Trigger } from '@super110/core'
 import { renderNotice, renderSpeculationTask, summarize, verdictOf } from './task.ts'
 import { AmbientWindows, dueReason, type WindowPolicy } from './window.ts'
 
@@ -119,7 +119,15 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  const core: Super110 = ctx.super110
+  const core = ctx.super110
+  ctx.effect(() => typeof core.useBots === 'function'
+    ? core.useBots((bot) => watch(bot, config))
+    : watch(core, config))
+}
+
+type SpeculationBot = Pick<Orchestrator, 'observe' | 'spawnDetached' | 'notify'>
+
+function watch(core: SpeculationBot, config: Config): () => void {
   const windows = new AmbientWindows()
   const lastRunAt = new Map<string, number>()
   const budget = new Budget(config.hourlyBudget)
@@ -168,8 +176,6 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
 
-  ctx.effect(() => stop)
-
   // Said out loud because a silent observer is indistinguishable from one that
   // failed to mount: this package does nothing at all until a conversation goes
   // wrong in public, and "it did nothing" is the normal state.
@@ -177,10 +183,11 @@ export function apply(ctx: Context, config: Config): void {
     '[speculative] watching for conversations worth joining（每小时最多 ' +
       String(config.hourlyBudget) + ' 次，一个会话至少 ' + String(config.minMessages) + ' 条）',
   )
+  return stop
 }
 
 interface SpeculationInput {
-  readonly core: Super110
+  readonly core: SpeculationBot
   readonly key: string
   readonly where: string
   readonly lines: readonly import('./window.ts').AmbientLine[]

@@ -25,7 +25,7 @@ import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, threadKey, type SettingsGroupClaim, type Super110 } from '@super110/core'
+import { claimSettingsSection, threadKey, type Orchestrator, type SettingsGroupClaim, type Super110 } from '@super110/core'
 import { MemoryStore } from './store.ts'
 import { recallTool } from './tool.ts'
 
@@ -97,14 +97,22 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  const core: Super110 = ctx.super110
-  const store = new MemoryStore({ root: resolveRoot(config.root, core.stateDir) })
+  const core = ctx.super110
+  if (typeof core.useBots === 'function') {
+    ctx.effect(() => core.useBots((bot) => mountMemory(bot, bot.legacyState ? config.root : '')))
+  } else {
+    mountMemory(core, config.root)
+  }
+}
+
+function mountMemory(core: Orchestrator | Super110, root: string): () => void {
+  const store = new MemoryStore({ root: resolveRoot(root, core.stateDir) })
 
   // One value, two readers: a dreaming pass appends to the same inbox the live
   // session does, and neither needs its own copy of the layout rules.
   Object.defineProperty(core, 'memory', { value: store, configurable: true, enumerable: false })
 
-  core.useSuperAgent((agentCtx) => {
+  const stop = core.useSuperAgent((agentCtx) => {
     agentCtx.effect(() => agentCtx.tools.register(recallTool(store)))
     // A *context*, not a section: it is re-evaluated at every assembly, which is
     // how a topic written overnight shows up in the next reply without a
@@ -124,6 +132,10 @@ export function apply(ctx: Context, config: Config): void {
       }),
     )
   })
+  return () => {
+    stop()
+    Reflect.deleteProperty(core, 'memory')
+  }
 }
 
 /**

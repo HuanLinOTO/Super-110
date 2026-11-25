@@ -23,6 +23,7 @@ export { parseListSpec, specNamesThread, type ListSpec } from './list-spec.ts'
  * must not need a second lookup that could disagree with this one.
  */
 export const threadRefSchema = z.object({
+  botId: z.string().min(1).optional(),
   /** Source kind that owns this thread (`onebot`). */
   source: z.string().min(1),
   /** Which configured instance of that kind owns it. */
@@ -166,6 +167,7 @@ export type AssignmentStatus = z.infer<typeof assignmentStatusSchema>
  * is a ticket's `goal`; this records only how far along that ticket is.
  */
 export const ticketSchema = z.object({
+  botId: z.string().min(1).optional(),
   id: z.string().min(1),
   /** Compare-and-set value; every mutation increments it. */
   revision: z.number().int().nonnegative(),

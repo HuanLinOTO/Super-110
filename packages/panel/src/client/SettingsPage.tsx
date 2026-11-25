@@ -25,6 +25,7 @@ interface Note {
 }
 
 export interface SettingsPageProps {
+  readonly botId: string
   readonly snapshot: SettingsSnapshot | undefined
   readonly catalog: ModelCatalog | undefined
   /** Section id — or a row id — to show; owned by the dashboard so a card can link in. */
@@ -134,12 +135,14 @@ function NoteLine({ note }: { readonly note: Note | undefined }): ReactElement |
 
 /** One config row: its title, its schema-driven fields and its own save button. */
 function EntryCard({
+  botId,
   entry,
   groups,
   showTitle,
   choices,
   onReload,
 }: {
+  readonly botId: string
   readonly entry: ConfigEntry
   readonly groups: readonly GroupClaim[]
   /** Whether the section shows more than one row; one row is already named by the rail. */
@@ -156,7 +159,7 @@ function EntryCard({
     setBusy(true)
     setNote(undefined)
     try {
-      const result = await saveSettings(entry.ns, patch, entry.revision)
+      const result = await saveSettings(entry.ns, patch, entry.revision, botId)
       if (result.ok) {
         setPatch({})
         setNote({ tone: 'ok', text: '已保存' })
@@ -207,10 +210,12 @@ function EntryCard({
 
 /** Every row of a section that draws itself as schema-driven cards. */
 function GenericSection({
+  botId,
   section,
   choices,
   onReload,
 }: {
+  readonly botId: string
   readonly section: SettingsSection
   readonly choices?: ChoiceTable | undefined
   readonly onReload: () => void
@@ -221,6 +226,7 @@ function GenericSection({
     <>
       {section.entries.map((entry) => (
         <EntryCard
+          botId={botId}
           key={entry.ns}
           entry={entry}
           groups={groups}
@@ -240,6 +246,7 @@ function GenericSection({
  * @returns the rail and the open section.
  */
 export function SettingsPage({
+  botId,
   snapshot,
   catalog,
   activeId,
@@ -321,7 +328,7 @@ export function SettingsPage({
               />
             )}
         {Claimed === undefined
-          ? <GenericSection section={section} choices={choices} onReload={onReload} />
+          ? <GenericSection botId={botId} section={section} choices={choices} onReload={onReload} />
           : <Claimed section={section} catalog={catalog} onReload={onReload} />}
       </div>
     </div>

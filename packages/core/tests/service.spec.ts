@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
-import { Orchestrator } from '../src/service.ts'
+import { Orchestrator, Super110 } from '../src/service.ts'
 import type { InboundEvent, Source } from '../src/source/contract.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
@@ -76,6 +79,7 @@ function makeService(
     },
   }
   const ctx = {
+    reflect: { provide: () => {} },
     workspaceRegistry: {
       create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
     },
@@ -109,7 +113,7 @@ function makeService(
   } as unknown as Context
 
   const service = new Orchestrator({ ctx, config: config(options.config), stateDir: '/tmp/super110' })
-  return { service, record }
+  return { service, record, ctx }
 }
 
 function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -233,6 +237,64 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
     },
   })
 }
+
+describe('Bot registry', () => {
+  it('routes simultaneous inputs to their owner and preserves independent sessions on restart', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const { ctx } = makeService()
+    const settings = config({ bots: [
+      { id: 'alpha' },
+      { id: 'beta', permissions: { policy: { 'chat.wake': 'owner' } } },
+    ] })
+    const service = new Super110(ctx, { stateDir, config: settings })
+    try {
+      const alpha = service.bots.get('alpha')!
+      const beta = service.bots.get('beta')!
+      const alphaTriggers: ThreadRef[] = []
+      const betaTriggers: ThreadRef[] = []
+      alpha.observe((trigger) => alphaTriggers.push(trigger.thread))
+      beta.observe((trigger) => betaTriggers.push(trigger.thread))
+      service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      const outcomes = await Promise.all([
+        service.ingest('onebot', 'left', event({ thread: { ...group, botId: 'beta' } })),
+        service.ingest('onebot', 'right', event({ thread: { ...group, botId: 'alpha' } })),
+      ])
+      expect(outcomes).toEqual(['woken', 'dropped-not-authorized'])
+      expect(alphaTriggers).toEqual([{ ...group, instance: 'left', botId: 'alpha' }])
+      expect(betaTriggers).toEqual([{ ...group, instance: 'right', botId: 'beta' }])
+      await expect(alpha.deliver({ ...alphaTriggers[0]!, botId: 'beta' }, { text: 'no' })).rejects.toThrow(/another Bot/)
+      await expect(alpha.deliver(alphaTriggers[0]!, { text: 'yes' })).resolves.toMatchObject({ thread: alphaTriggers[0] })
+      expect(alpha.stateDir).toBe(join(stateDir, 'bots', 'alpha'))
+      expect(beta.stateDir).toBe(join(stateDir, 'bots', 'beta'))
+      expect(beta.session.sessionId).toBe('super110-bot-beta')
+      const { sessionId } = await alpha.resetSession()
+      expect(sessionId).toMatch(/^super110-bot-alpha--reset-/)
+      await service.dispose()
+
+      const restarted = new Super110(makeService().ctx, { stateDir, config: settings })
+      try {
+        await restarted.start()
+        expect(restarted.bots.get('alpha')?.session.sessionId).toBe(sessionId)
+        expect(restarted.bots.get('beta')?.session.sessionId).toBe('super110-bot-beta')
+        const gamma = await restarted.bots.create({ id: 'gamma' })
+        expect(gamma.session.sessionId).toBe('super110-bot-gamma')
+        const replacement = await restarted.bots.configure('gamma', { persona: 'Support' })
+        expect(replacement).not.toBe(gamma)
+        expect(replacement.session.sessionId).toBe(gamma.session.sessionId)
+        await expect(restarted.bots.remove('gamma')).resolves.toBe(true)
+        expect(restarted.bots.list()).toEqual(['alpha', 'beta'])
+      } finally {
+        await restarted.dispose()
+      }
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('Super110 routing', () => {
   it('reports registered source kinds after a real registration', () => {

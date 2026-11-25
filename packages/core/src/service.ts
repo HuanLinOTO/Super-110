@@ -1983,6 +1983,18 @@ export class Super110 extends Service {
       if (this.started) await this.launch(entry)
       return entry.core
     }),
+    updateProfile: (id: string, changes: Pick<BotConfig, 'name' | 'persona' | 'model'>): Promise<Orchestrator> => this.mutate(async () => {
+      const entry = this.entries.get(id)
+      if (entry === undefined) throw new Error('super110: unknown Bot: ' + id)
+      const config = BotConfig({ ...entry.config, ...changes, id })
+      await entry.core.session.updateProfile({
+        botName: config.name,
+        persona: config.persona ?? this.options.config.persona,
+        model: config.model ?? entry.config.model,
+      })
+      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model ?? entry.config.model })
+      return entry.core
+    }),
     remove: (id: string): Promise<boolean> => this.mutate(async () => {
       const entry = this.entries.get(id)
       if (entry === undefined) return false

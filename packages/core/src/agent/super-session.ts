@@ -172,6 +172,7 @@ export class SuperSession {
   private handle: AgentHandle | undefined
   private opening: Promise<AgentHandle> | undefined
   private disposal: Promise<void> | undefined
+  private profile: Pick<SuperSessionOptions, 'botName' | 'persona' | 'model'>
 
   /**
    * Plugins that contribute to the resident agent's own scope.
@@ -189,6 +190,7 @@ export class SuperSession {
   private currentId: SessionId
 
   constructor(private readonly options: SuperSessionOptions) {
+    this.profile = options
     this.idFile = join(options.stateDir, SESSION_ID_FILE)
     this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile, this.baseId))
   }
@@ -230,6 +232,20 @@ export class SuperSession {
   /** The live session, once {@link ensure} has run. */
   peek(): Agent | undefined {
     return this.handle?.agent
+  }
+
+  async updateProfile(profile: Pick<SuperSessionOptions, 'botName' | 'persona' | 'model'>): Promise<void> {
+    const agent = (this.handle ?? await this.opening)?.agent
+    if (agent !== undefined) {
+      const model = profile.model
+      if (model !== undefined && (model.provider !== this.profile.model?.provider || model.model !== this.profile.model?.model)) {
+        await agent.model.select(model)
+      }
+      if (profile.botName !== this.profile.botName) {
+        this.options.ctx.sessionTitle.rename(agent.session, profile.botName?.trim() || superTitle(agent.session.header.createdAt))
+      }
+    }
+    this.profile = profile
   }
 
   /**
@@ -336,7 +352,7 @@ export class SuperSession {
     // fine while the resident session was always resumed — then "delete the
     // conversation" created the first genuinely new session in the process's
     // life, and the bot could not answer until a restart.
-    const route = this.options.model ?? defaultRoute(ctx)
+    const route = this.profile.model ?? defaultRoute(ctx)
     const agentOptions = {
       maxTokens: this.options.maxTokens,
       ...(route === undefined ? {} : route),
@@ -406,8 +422,8 @@ export class SuperSession {
       // may already have it attached, which is not an error.
       await workspace.attachSession(sessionId).catch(() => undefined)
       ctx.permissionPresets.set(handle.agent.session, this.options.permissionPreset)
-      if (this.options.model !== undefined) await handle.agent.model.select(this.options.model)
-      ctx.sessionTitle.rename(handle.agent.session, this.options.botName?.trim() || superTitle(handle.agent.session.header.createdAt))
+      if (this.profile.model !== undefined) await handle.agent.model.select(this.profile.model)
+      ctx.sessionTitle.rename(handle.agent.session, this.profile.botName?.trim() || superTitle(handle.agent.session.header.createdAt))
     } catch (error) {
       await handle.dispose().catch(() => undefined)
       throw error
@@ -426,11 +442,10 @@ export class SuperSession {
    */
   private installPrompt(agentCtx: Context): void {
     const prompt = agentCtx.systemPrompt
-    const override = (this.options.persona ?? '').trim()
     prompt.section({
       name: PERSONA_SECTION,
       order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-      text: override === '' ? PERSONA : override,
+      text: () => this.profile.persona?.trim() || PERSONA,
     })
     prompt.section({ name: 'super110:sensitive', order: ORDER.sensitive, text: SENSITIVE_RULE })
     prompt.section({ name: 'super110:send-rules', order: ORDER.send, text: SEND_RULES })

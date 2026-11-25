@@ -67,7 +67,9 @@ export class NearBotControl {
     const config = { ...bot, sources: [NEARBOT_KIND + '/' + instance] }
     const previous = this.managed.get(id)
     if (previous !== undefined) {
-      if (JSON.stringify(previous) !== JSON.stringify(bot)) await this.service.bots.configure(id, config)
+      if (JSON.stringify(previous) !== JSON.stringify(bot)) {
+        await this.service.bots.updateProfile(id, { name: bot.name, persona: bot.persona, model: bot.model })
+      }
     } else {
       if (this.service.bots.get(id) !== undefined) throw new Error('Bot ID is already configured outside NearBot control')
       try {

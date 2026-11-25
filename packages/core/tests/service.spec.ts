@@ -45,8 +45,10 @@ interface Recorder {
   status: 'idle' | 'running'
 }
 
+type ToolExecute = (args: Record<string, unknown>) => Promise<unknown>
+
 function makeService(
-  options: { config?: Partial<Config>; status?: 'idle' | 'running'; storage?: boolean } = {},
+  options: { config?: Partial<Config>; status?: 'idle' | 'running'; storage?: boolean; captureTools?: (name: string, execute: ToolExecute) => void } = {},
 ) {
   const record: Recorder = { followups: [], cancels: [], tools: [], status: options.status ?? 'idle' }
   const table = {
@@ -102,8 +104,9 @@ function makeService(
       context: () => () => {},
     },
     tools: {
-      register: (definition: { name: string }) => {
+      register: (definition: { name: string; execute: ToolExecute }) => {
         record.tools.push(definition.name)
+        options.captureTools?.(definition.name, definition.execute)
         return () => {}
       },
     },
@@ -239,6 +242,31 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
 }
 
 describe('Bot registry', () => {
+  it('resolves an allowlisted short address through the selected Bot’s source only', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const replies: ToolExecute[] = []
+    const { ctx } = makeService({ captureTools: (name, execute) => {
+      if (name === 'super110_reply') replies.push(execute)
+    } })
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }, { id: 'beta' }],
+      listen: ['onebot:left:group:42', 'onebot:right:group:42'],
+    }) })
+    try {
+      const sent: string[] = []
+      service.registerSource({ kind: 'onebot', create: (instance) => sourceOf(() => sent.push(instance))(instance) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      expect(await Promise.all(replies.map((reply) => reply({ text: 'ok', to: 'group:42' }))))
+        .toMatchObject([{ ok: true }, { ok: true }])
+      expect(sent.sort()).toEqual(['left', 'right'])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it('routes simultaneous inputs to their owner and preserves independent sessions on restart', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     const { ctx } = makeService()

@@ -901,13 +901,10 @@ export class Orchestrator {
           })
         }
       }
-      // A message that called the bot does not stop at the worker. The worker
-      // needs it as context, but answering the person is still Super's job —
-      // swallowing it here would leave a person talking to a bot that went quiet
-      // because it happened to have work in progress. Ambient traffic stops here:
-      // a worker following a group should not make the bot chattier.
-      if (!called) return this.finish(trigger, 'fanned-out')
     }
+    // Following a thread admits ambient traffic as context, not as a request
+    // for Super, even if its workers are waiting for an explicit answer.
+    if (!called) return this.finish(trigger, 'fanned-out')
 
     const handle = await this.superSession.ensure()
     const agent = handle.agent
@@ -1661,13 +1658,18 @@ export class Orchestrator {
     }
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread)
-      if (ticketId === undefined && candidates.length > 1) {
+      const implicit = reply.thread.replyToMessageId === undefined
+        ? candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
+        : candidates
+      if (ticketId === undefined && implicit.length > 1) {
         return {
           ok: false, reason: 'ambiguous-ticket',
-          message: '多张票正在回复这条消息，请指定 ticket_id：' + candidates.map(({ id }) => id).join('、'),
+          message: '多张票正在回复这条消息，请指定 ticket_id：' + implicit.map(({ id }) => id).join('、'),
         } as const
       }
-      const ticket = ticketId === undefined ? candidates[0] : candidates.find(({ id }) => id === ticketId)
+      const ticket = ticketId === undefined
+        ? implicit.find((entry) => entry.reports.at(-1)?.kind === 'ready')
+        : candidates.find(({ id }) => id === ticketId)
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }

@@ -44,7 +44,7 @@ interface ToolLike {
 
 type WorkerResult = { stopReason: string; output: { type: string; text: string }[] }
 
-function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerResult> | (() => Promise<WorkerResult>)) {
+function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerResult> | (() => Promise<WorkerResult>), sourceKind = 'mem') {
   let sourceHost: SourceHost | undefined
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const definitions = new Map<string, ToolLike>()
@@ -60,6 +60,7 @@ function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerR
   const ctx = {
     workspaceRegistry: { create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }) },
     agents: {
+      get: () => ({ status: 'running', whenIdle: async () => {} }),
       resume: async (o: { setup?: (c: Context) => void }) => {
         o.setup?.(ctx as unknown as Context)
         return { agent, dispose: async () => {} }
@@ -95,11 +96,11 @@ function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerR
   } as unknown as Context
 
   const source: SourceFactory = {
-    kind: 'mem',
+    kind: sourceKind,
     create: (instance, _config, host) => {
       sourceHost = host
       return {
-        kind: 'mem',
+        kind: sourceKind,
         instance,
         start: async () => {},
         stop: async () => {},
@@ -131,11 +132,11 @@ function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): Inboun
 const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
 const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '200', channelName: '乙群' }
 
-async function readyWith(overrides: Partial<Config> = {}, workerResult?: Parameters<typeof harness>[1]): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
-  const h = harness(overrides, workerResult)
+async function readyWith(overrides: Partial<Config> = {}, workerResult?: Parameters<typeof harness>[1], sourceKind = 'mem'): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
+  const h = harness(overrides, workerResult, sourceKind)
   await h.service.start()
   h.service.registerSource(h.source)
-  await h.service.startSource('mem', 'default', {}, h.source)
+  await h.service.startSource(sourceKind, 'default', {}, h.source)
   const reply = h.definitions.get('super110_reply')
   if (reply === undefined) throw new Error('super110_reply was not registered')
   return { ...h, reply }
@@ -209,6 +210,31 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'other' }, { eventId: 'other', text: '今天星期几？' }))
     expect(h.workerMessages).toEqual([])
     worker.resolve({ stopReason: 'completed', output: [] })
+  })
+
+  it.each(['telegram', 'discord', 'nearbot'])('resumes an idle %s worker with the question actually delivered and its answer', async (source) => {
+    const worker = Promise.withResolvers<WorkerResult>()
+    const thread = { ...groupA, source, channel: source === 'nearbot' ? 'session' : groupA.channel }
+    const address = `${source}:default:${thread.channel}:100`
+    const initial = source === 'nearbot' ? { ...thread, replyToMessageId: 'one' } : thread
+    const answer = source === 'nearbot' ? { ...thread, replyToMessageId: 'two' } : thread
+    const h = await readyWith({ listen: [address] }, worker.promise, source)
+    await h.service.ingest(source, 'default', event(initial, { eventId: 'one' }))
+    const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
+    const question = '要哪种格式？'
+    h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true })
+    worker.resolve({ stopReason: 'completed', output: [] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.stage).not.toBe('working'))
+    expect(await h.reply.execute({ text: question })).toMatchObject({ ok: true })
+    expect(h.delivered).toEqual([{ thread: initial, message: { text: question } }])
+
+    await h.service.ingest(source, 'default', event(answer, { eventId: 'two', text: '用纯文本' }))
+    const forwarded = h.workerMessages.slice()
+    expect(await h.definitions.get('super110_tell')!.execute({
+      ticket_id: id, message: '用纯文本', reply_to: source === 'nearbot' ? address + '#reply=two' : address,
+    })).toMatchObject({ ok: true, woken: true })
+    expect(forwarded).toEqual([])
+    expect(h.workerMessages).toEqual([expect.stringContaining('Clarification — Q: 要哪种格式？\nA: 用纯文本')])
   })
 
   it('pairs a late answer with the delivered question, not a newer undelivered question', async () => {

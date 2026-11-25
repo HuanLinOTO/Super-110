@@ -21,7 +21,7 @@ export function tellTool(options: TellToolOptions) {
   return defineTool({
     name: 'super110_tell',
     description:
-      '给这张票的下属发一句话，必要时唤醒原 worker。只有当用户消息明确回答了这张票的澄清问题，才传该消息的 reply_to；结果会回到这条用户消息。澄清答复可等待槽位，普通指示没有槽位时需重试。',
+      '给这张票的下属发一句话，必要时唤醒原 worker。只有当用户消息明确回答了这张票的澄清问题，才传该消息的 reply_to；结果会回到该消息所在的会话，支持逐条回复的平台会回复该消息。澄清答复可等待槽位，普通指示没有槽位时需重试。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '票据号。' },
       message: { type: 'string', required: true, description: '要对它说的话。' },

@@ -194,6 +194,31 @@ describe('Dispatcher dispatch', () => {
     expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
   })
 
+  it('keeps a complete inventory and bodies even when the inventory is over 1024 bytes', () => {
+    const ticket = { ...request(), id: 'ticket-1' }
+    const artifacts = Array.from({ length: 20 }, (_, i) => ({
+      name: `artifact-${i}-${'摘'.repeat(25)}.md`, body: `body ${i} ✓`,
+    }))
+    const prior = { sessionId: 'prior-session', request: 'Prior request', result: 'Prior result', artifacts }
+    const task = buildWorkerTask(ticket, undefined, 'Current request', 4096, prior)
+    expect(task).toContain(artifacts.map(({ name, body }) => `文件名："${name}"\n${body}`).join('\n\n'))
+    expect(task).not.toContain('另有')
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(4096)
+  })
+
+  it('keeps names and gives a short artifact its whole body when not every body fits', () => {
+    const ticket = { ...request(), id: 'ticket-1' }
+    const artifacts = [{ name: 'large.md', body: '梨'.repeat(500) }, { name: 'small.md', body: 'x' }]
+    const prior = { sessionId: 'prior-session', request: 'Prior request', result: 'Prior result', artifacts }
+    const namesOnly = buildWorkerTask(ticket, undefined, 'Current request', Infinity, {
+      ...prior, artifacts: artifacts.map(({ name }) => ({ name, body: '' })),
+    })
+    const limit = Buffer.byteLength(namesOnly) + 4
+    const task = buildWorkerTask(ticket, undefined, 'Current request', limit, prior)
+    expect(task).toMatch(/文件名："large.md"\n\n文件名："small.md"\nx$/)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(limit)
+  })
+
   it('summarizes an oversized artifact inventory without truncating the new request', async () => {
     const original = 'R'.repeat(900) + 'LAST REQUIREMENT'
     const continuation = {

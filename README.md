@@ -173,6 +173,33 @@ dsh --profile dev --no-open
 `link:dev` 做的是那串 `dsh plugin --profile dev add link:packages/*`，写在 `scripts/dev-link.mjs` 里。
 为什么必须隔离：共用一个 `DSH_HOME` 会和操作员的日常实例抢 credentials、抢 state 目录、抢端口；他的 profile 里也会混进不属于他的东西。
 
+### NearBot 会话
+
+在 NearBot 中创建 Bot，在 Resources 为它预留 Sandbox 并签发 bridge token。
+启用 bundle 的 `super110-nearbot` 行（独立安装：`dsh plugin add @super110/adaptor-nearbot`），
+并把每个 token 配到一个 Super-110 Bot：
+
+```yaml
+- id: super110-nearbot
+  disabled: false
+  config:
+    instances:
+      - id: support-inbox
+        botId: support
+        url: https://neartoken.example.com
+        token: <support 的 NearBot bridge token>
+```
+
+在 `super110-core` 的 `bots` 中配置 `id: support`；如设置了 `sources`，加入
+`nearbot/support-inbox`。每个实例使用不同的 token；本地 Bot ID 不必与 NearBot 的 Bot ID 相同。
+令牌只写到私有 profile，不提交到 Git；24 小时到期后换新令牌。远端连接使用 HTTPS。
+如设置了监听白名单，用 `nearbot:support-inbox:session:<sessionId>` 放行会话。
+
+每条 NearBot 消息只接受一次纯文本结论（最多 16,000 UTF-8 字节）；不支持主动发送、
+进度消息或附件。未回复的消息保留在 NearBot 队列，续租不会在同一连接中重复唤醒 Bot；
+连接重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
+权限的 worker 向对应 NearBot 的 Inbox 提交提议；它不会执行提议的操作。
+
 ### 验证上游 provider
 
 这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：

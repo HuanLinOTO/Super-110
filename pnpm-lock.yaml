@@ -348,6 +348,21 @@ importers:
         specifier: workspace:^
         version: link:../core
 
+  packages/adaptor-nearbot:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/dsh-tools':
+        specifier: ^0.2.2-rc.1
+        version: 0.2.2-rc.1(71e9b8099add9aaf7bb42662f07c41a3)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
+
   packages/adaptor-onebot:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -434,6 +449,9 @@ importers:
       '@super110/adaptor-matrix':
         specifier: workspace:^
         version: link:../adaptor-matrix
+      '@super110/adaptor-nearbot':
+        specifier: workspace:^
+        version: link:../adaptor-nearbot
       '@super110/adaptor-onebot':
         specifier: workspace:^
         version: link:../adaptor-onebot

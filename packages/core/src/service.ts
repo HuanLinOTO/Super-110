@@ -363,11 +363,13 @@ export class Orchestrator {
               this.repliesSent += 1
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind !== 'conclusion') return
-              this.awaitingReply.delete(threadKey(thread))
+              const key = threadKey(thread)
+              if (this.awaitingReply.get(key)?.replyToMessageId === thread.replyToMessageId) this.awaitingReply.delete(key)
               // The turn's question is answered, so the next wake has to name
               // its own source instead of inheriting this one: a panel poke
               // after a delivery must not speak into the last answered group.
-              if (this.turnThread !== undefined && threadKey(this.turnThread) === threadKey(thread)) {
+              if (this.turnThread !== undefined && threadKey(this.turnThread) === key &&
+                  this.turnThread.replyToMessageId === thread.replyToMessageId) {
                 this.turnThread = undefined
               }
               this.closeDelivered(thread)
@@ -1002,7 +1004,8 @@ export class Orchestrator {
         // is the model's call, not a rule about which thread got the words.
         if (this.repliesSent !== sentAtWake) return
         // Answered or retired by other means: there is nothing to remind about.
-        if (!this.awaitingReply.has(threadKey(thread))) return
+        const pending = this.awaitingReply.get(threadKey(thread))
+        if (pending === undefined || pending.replyToMessageId !== thread.replyToMessageId) return
         const waiting = [...this.awaitingReply.values()]
         this.hostLog('warn', 'super ended a turn without replying; reminding it (' + String(waiting.length) + ' waiting)')
         this.notify(

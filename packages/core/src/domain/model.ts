@@ -34,6 +34,8 @@ export const threadRefSchema = z.object({
   channelId: z.string().min(1),
   /** Human label (a group name). Workers get this so a report can name the place. */
   channelName: z.string().optional(),
+  /** Platform message to answer when the source requires correlated replies. Not part of the thread identity. */
+  replyToMessageId: z.string().min(1).optional(),
 })
 
 export type ThreadRef = z.infer<typeof threadRefSchema>

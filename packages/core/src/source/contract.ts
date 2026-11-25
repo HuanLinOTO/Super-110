@@ -35,6 +35,8 @@ export type OutboundAttachmentRef = string | OutboundAttachment
 
 /** One chunk of a reply on the way out. */
 export interface OutboundMessage {
+  /** Whether a correlated reply is an update rather than the final answer. */
+  progress?: boolean
   /** Prose for people. Empty when the reply is attachments only. */
   text?: string
   /** Pictures and documents the source should attach, in order. */

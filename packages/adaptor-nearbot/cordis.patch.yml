@@ -1,0 +1,4 @@
+- insert:
+    - id: super110-nearbot
+      name: '@super110/adaptor-nearbot'
+      disabled: true

@@ -7,7 +7,7 @@ import { NearBotBridge } from './source.ts'
 import { NearBotWorker } from './worker.ts'
 
 export const name = 'super110-nearbot-worker'
-export const inject = ['agents', 'tools', 'permissionPresets']
+export const inject = ['agents', 'agentPresets', 'tools', 'permissionPresets']
 export const Config = Schema.object({})
 
 export function apply(ctx: Context): void {

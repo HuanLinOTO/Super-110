@@ -1,11 +1,14 @@
 import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentHandle } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { reportTool } from '../tools/report.ts'
 import { defaultRoute } from './default-route.ts'
+
+const WORKER_PRESET = 'super110-worker'
 
 export class StandaloneWorkerAgent {
   private readonly sessionId: SessionId
@@ -68,7 +71,8 @@ export class StandaloneWorkerAgent {
     if (this.handle !== undefined) return this.handle
     await mkdir(this.cwd, { recursive: true, mode: 0o700 })
     const agentOptions = defaultRoute(this.ctx) ?? {}
-    const setup = (scope: Context) => {
+    const setup = async (scope: Context) => {
+      await this.ctx.agentPresets.mount(scope, WORKER_PRESET)
       scope.tools.register(reportTool({
         reportFromWorker: ({ sessionId, text, needReply }) => {
           if (sessionId !== this.sessionId || this.turn === undefined) return { ok: false, reason: 'no-ticket' }
@@ -99,7 +103,7 @@ export class StandaloneWorkerAgent {
       this.handle = await this.ctx.agents.create({
         sessionId: this.sessionId,
         agentOptions,
-        meta: { cwd: this.cwd, agentPreset: 'super110-worker' },
+        meta: { cwd: this.cwd, agentPreset: WORKER_PRESET },
         setup,
       })
     }

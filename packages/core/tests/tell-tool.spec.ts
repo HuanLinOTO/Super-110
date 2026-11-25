@@ -14,13 +14,20 @@ const thread: ThreadRef = { source: 'onebot', instance: 'default', channel: 'gro
 function harness(maxWorkers = 2) {
   const board = new TicketBoard()
   const sends: { sessionId: string; content: string }[] = []
+  const jobs: WorkerJob[] = []
   const settle: ((r: WorkerResult) => void)[] = []
   /** Releasers for the woken-turn waits, so a test decides when that turn ended. */
   const waits: (() => void)[] = []
   const interrupted: string[] = []
   let refuseWith: unknown
+  let failSpawn = false
   const spawner: WorkerSpawner = {
     async spawn(job: WorkerJob) {
+      jobs.push(job)
+      if (failSpawn) {
+        failSpawn = false
+        throw new Error('worker failed to start')
+      }
       return {
         sessionId: 'worker-' + job.ticketId,
         result: new Promise<WorkerResult>((resolve) => settle.push(resolve)),
@@ -49,6 +56,7 @@ function harness(maxWorkers = 2) {
     board,
     dispatcher,
     sends,
+    jobs,
     settle,
     waits,
     interrupted,
@@ -57,6 +65,7 @@ function harness(maxWorkers = 2) {
     refuse(error: unknown) {
       refuseWith = error
     },
+    failNextSpawn() { failSpawn = true },
   }
 }
 
@@ -221,6 +230,30 @@ describe('Dispatcher.tell', () => {
     expect(h.sends).toEqual([{ sessionId: 'worker-' + id, content: expect.stringContaining('用纯文本') }])
     expect(h.board.get(id)?.threads[0]?.thread).toEqual(answer)
     expect(h.board.get(id)?.pendingAnswer).toBeUndefined()
+  })
+
+  it('restarts with the original task and pending answer after the old worker is not resumable', async () => {
+    const h = harness(1)
+    const id = await clarification(h, 'request')
+    await dispatched(h, '占用槽位')
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    h.refuse(Object.assign(new Error('no continuation state'), { code: 'NOT_RESUMABLE' }))
+    await finishedFirstTurn(h)
+    await vi.waitFor(() => expect(h.board.get(id)?.reports.at(-1)?.kind).toBe('failed'))
+    expect(h.board.get(id)?.workerSessionId).toBeUndefined()
+    h.failNextSpawn()
+    await h.dispatcher.retry(id)
+    expect(h.jobs).toHaveLength(3)
+    expect(h.jobs[2]?.task).toContain(h.jobs[0]!.task)
+    expect(h.jobs[2]?.task).toContain('用纯文本')
+    expect(h.board.get(id)?.pendingAnswer).toEqual({ message: '用纯文本', thread: answer })
+    await h.dispatcher.retry(id)
+    expect(h.jobs[3]?.task).toBe(h.jobs[2]?.task)
+    expect(h.sends).toEqual([])
+    expect(h.board.get(id)?.threads[0]?.thread).toEqual(answer)
+    expect(h.board.get(id)?.pendingAnswer).toBeUndefined()
+    expect(h.board.get(id)?.reports.at(-1)?.kind).toBe('progress')
   })
 
   it('does not turn a budget-expired queued answer into a result for wait', async () => {

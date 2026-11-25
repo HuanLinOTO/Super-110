@@ -177,7 +177,7 @@ export class Dispatcher {
     // Already live: a retry must never run a second worker beside the first.
     if (this.controllers.has(id)) return ticket
     if (ticket.pendingAnswer !== undefined) {
-      if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverPending(ticket, true)
+      if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverPending(ticket, true, true)
       return board.get(id)
     }
 
@@ -224,8 +224,6 @@ export class Dispatcher {
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
-    const sessionId = ticket.workerSessionId
-    if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
     if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
     if (ticket.pendingAnswer !== undefined) {
       if (answer === undefined || replyAddress(ticket.pendingAnswer.thread) !== replyAddress(answer) ||
@@ -233,6 +231,8 @@ export class Dispatcher {
       if (this.deps.pool.waiting.includes(id)) return { ok: true, woken: false, queued: true }
       return this.deliverPending(ticket, false)
     }
+    const sessionId = ticket.workerSessionId
+    if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
     if (answer === undefined) return this.send(ticket, sessionId, message)
 
     if (board.hasReplyClaim(id, answer)) return { ok: false, reason: 'answer-claimed' }
@@ -387,12 +387,18 @@ export class Dispatcher {
     )
 
     try {
+      const task = ticket.plan ?? buildWorkerTask(ticket)
+      const answer = ticket.pendingAnswer
       const handle = await spawner.spawn({
         ticketId,
         goal: ticket.goal,
-        task: ticket.plan ?? buildWorkerTask(ticket),
+        task: answer === undefined ? task : task + '\n\n用户对澄清问题的答复：\n' + answer.message,
         signal: controller.signal,
       })
+      if (this.controllers.get(ticketId) !== controller) {
+        await handle.dispose().catch(() => undefined)
+        return
+      }
       this.handles.set(ticketId, handle)
       board.update(
         ticketId,
@@ -400,6 +406,12 @@ export class Dispatcher {
         undefined,
         this.now,
       )
+      if (answer !== undefined) {
+        board.acceptFollowup(ticketId)
+        if (board.get(ticketId)?.reports.length === ticket.reports.length) {
+          board.report(ticketId, { kind: 'progress', text: '新下属已接收原任务和澄清答复。', at: this.now }, this.now)
+        }
+      }
       void handle.result.then(
         (result) => this.settle(ticketId, controller, result),
         (error: unknown) => this.settle(ticketId, controller, {
@@ -409,6 +421,7 @@ export class Dispatcher {
         }),
       )
     } catch (error: unknown) {
+      if (this.controllers.get(ticketId) !== controller) return
       // A worker that never started is a failed ticket, not a queued one: the
       // slot is released and the reason is recorded.
       //
@@ -433,6 +446,7 @@ export class Dispatcher {
         this.now,
       )
       this.deps.onSettled?.(board.get(ticketId) ?? ticket)
+      if (ticket.pendingAnswer !== undefined) this.deps.onQueuedAnswerFailed?.(ticketId, ticket.pendingAnswer.thread)
     }
   }
 
@@ -481,18 +495,32 @@ export class Dispatcher {
     await this.deliverPending(ticket, true)
   }
 
-  private async deliverPending(ticket: Ticket, notifyFailure: boolean): Promise<TellOutcome> {
-    const { board } = this.deps
+  private async deliverPending(ticket: Ticket, notifyFailure: boolean, restart = false): Promise<TellOutcome> {
+    const { board, pool } = this.deps
     const { id, workerSessionId, pendingAnswer } = ticket
-    if (pendingAnswer === undefined || workerSessionId === undefined) {
-      this.release(id)
-      return { ok: false, reason: 'no-worker' }
+    if (pendingAnswer === undefined) return { ok: false, reason: 'not-awaiting-answer' }
+    if (workerSessionId === undefined) {
+      const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false, queue: true })
+      if (!grant.ok) {
+        board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
+        return { ok: true, woken: false, queued: true }
+      }
+      await this.launch(id)
+      const current = board.get(id)
+      if (current?.status !== 'open') return { ok: false, reason: 'closed' }
+      return current.pendingAnswer === undefined ? { ok: true, woken: true } : { ok: false, reason: 'no-worker' }
     }
     const outcome = await this.send(ticket, workerSessionId, pendingAnswer.message, pendingAnswer.thread)
     if (outcome.ok || board.get(id)?.status !== 'open' || this.controllers.has(id)) return outcome
-    board.update(id, (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }), undefined, this.now)
+    const unresumable = outcome.reason === 'unresumable'
+    board.update(id, (current) => ({
+      ...current,
+      ...(unresumable ? { workerSessionId: undefined } : {}),
+      assignment: { status: 'ended', endedAt: this.now, slot: false },
+    }), undefined, this.now)
     const failed = board.report(id, { kind: 'failed', text: '澄清答复未能送达：' + outcome.reason, at: this.now }, this.now)
     this.deps.onSettled?.(failed)
+    if (unresumable && restart) return this.deliverPending(failed, notifyFailure)
     if (notifyFailure) this.deps.onQueuedAnswerFailed?.(id, pendingAnswer.thread)
     return outcome
   }

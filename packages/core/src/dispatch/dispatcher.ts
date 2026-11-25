@@ -14,7 +14,7 @@
 import { replyAddress, type ThreadRef, type Ticket } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
-import { buildWorkerTask, outcomeOf, type WorkerHandle, type WorkerSpawner } from './spawner.ts'
+import { buildWorkerTask, outcomeOf, type WorkerHandle, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
 import { TicketBoard } from './tickets.ts'
 
 export interface DispatchRequest {
@@ -27,7 +27,7 @@ export interface DispatchRequest {
   /** The message that started it, for the worker's self-contained task text. */
   readonly trigger?: { text: string; sender: string }
   readonly originalRequest?: string
-  readonly continuation?: { sessionId: string; request: string; result: string; clarifications?: string }
+  readonly continuation?: WorkerTaskContinuation
 }
 
 export type DispatchResult =
@@ -113,17 +113,7 @@ export class Dispatcher {
    */
   async dispatch(request: DispatchRequest): Promise<DispatchResult> {
     const { board, pool, spawner } = this.deps
-    const prior = request.continuation
-    const context = prior === undefined ? undefined : [
-      '【上一轮 Worker Session：' + prior.sessionId + '】',
-      '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
-      '上一轮的请求：',
-      prior.request,
-      '上一轮的 Worker 结果：',
-      prior.result,
-      ...(prior.clarifications === undefined ? [] : ['上一轮的澄清问答：', prior.clarifications]),
-    ].join('\n')
-    const task = buildWorkerTask(request, request.trigger, request.originalRequest, spawner.taskByteLimit, context)
+    const task = buildWorkerTask(request, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
 
     const ticket = board.create(
       {

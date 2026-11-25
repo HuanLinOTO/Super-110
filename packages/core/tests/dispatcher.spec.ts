@@ -95,37 +95,72 @@ function request(overrides: Partial<Parameters<Dispatcher['dispatch']>[0]> = {})
 }
 
 describe('Dispatcher dispatch', () => {
-  it('keeps every byte of the user request when it fills the worker task budget', async () => {
-    const h = harness()
+  it('keeps the original request on the ticket when it must be truncated in the Worker task', async () => {
+    const h = harness(2, 16_000)
     const original = '检'.repeat(5333) + '!'
     const { ticket } = await h.dispatcher.dispatch(request({ originalRequest: original }))
     expect(ticket.originalRequest).toBe(original)
-    expect(buildWorkerTask(ticket, request().trigger, original, 16_000)).toBe(original)
+    expect(h.spawner.jobs[0]?.task).toMatch(/【用户原话】\n检+…\n\n【任务目标】\n找到移动端白屏的根因/)
   })
 
   it('keeps the goal when supplemental context or its headings would exhaust the budget', async () => {
-    const h = harness(2, 64)
-    const original = 'x'.repeat(57)
+    const h = harness(2, 256)
+    const original = 'x'.repeat(300)
     await h.dispatcher.dispatch(request({
       goal: 'goal', originalRequest: original, trigger: { sender: 'user', text: 'extra'.repeat(100) },
     }))
-    expect(h.spawner.jobs[0]?.task).toBe(original + '\n\ngoal')
+    expect(h.spawner.jobs[0]?.task).toMatch(/x+…\n\n【任务目标】\ngoal\n\n【上下文】\nBot 补充说明：extra/)
   })
 
-  it('trims continuation history before the request or goal, without splitting UTF-8', async () => {
+  it('keeps the result even when the previous request could fill the history budget', async () => {
     const h = harness(2, 512)
     await h.dispatcher.dispatch(request({
       goal: 'Current goal', originalRequest: 'Current request',
       trigger: { sender: 'user', text: 'Supplemental context' },
-      continuation: { sessionId: 'prior-session', request: 'Prior request', result: '🍐'.repeat(512) },
+      continuation: { sessionId: 'prior-session', request: '梨'.repeat(512), result: '🍐'.repeat(512) },
     }))
     const task = h.spawner.jobs[0]!.task
     expect(task).toContain('Current request\n\n【任务目标】\nCurrent goal')
+    expect(task).toMatch(/上一轮的请求：\n梨+…/)
     expect(task).toContain('🍐')
     expect(task).not.toContain('�')
-    expect(task).not.toContain('Supplemental context')
+    expect(task).toMatch(/【上下文】\nBot 补充说明：Supplemental.*…$/)
     expect(Buffer.byteLength(task)).toBeGreaterThan(508)
     expect(Buffer.byteLength(task)).toBeLessThanOrEqual(512)
+  })
+
+  it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
+    const labels = ['【用户原话】', '【任务目标】', '上一轮的请求：', '上一轮的 Worker 结果：', '上一轮的澄清问答：', '【上下文】']
+    const codepoints = ['⛅', '界', '梨', '🍐', '答', '📝']
+    const counts = [0, 1, 54, 6500]
+    for (let sample = 0; sample < 256; sample++) {
+      const input = codepoints.map((char, index) => char.repeat(
+        sample === 255 ? counts[3]! : counts[((sample >>> ((index % 4) * 2)) + index) % counts.length]!,
+      ))
+      const base = request({ goal: input[1]! })
+      const trigger = { text: input[5]!, sender: 'user' }
+      const prior = { sessionId: 'prior-session', request: input[2]!, result: input[3]!, clarifications: input[4]! }
+      const limit = sample % 2 === 0 ? 512 : 16_000
+      const task = buildWorkerTask(base, trigger, input[0], limit, prior)
+      expect(Buffer.byteLength(task)).toBeLessThanOrEqual(limit)
+      expect(task).not.toContain('�')
+      const complete = buildWorkerTask(base, trigger, input[0], Infinity, prior)
+      for (const [index, label] of labels.entries()) {
+        const afterHeading = (text: string) => text.split(label + '\n')[1]?.split('\n\n')[0]
+        const expected = afterHeading(complete)
+        const actual = afterHeading(task)
+        if (index === 5 || input[index]) {
+          expect(actual).toBeDefined()
+          expect(expected).toBeDefined()
+          if (actual !== expected) {
+            expect(actual).toMatch(/.+…$/s)
+            expect(expected!.startsWith(actual!.slice(0, -1))).toBe(true)
+          }
+        } else {
+          expect(actual).toBeUndefined()
+        }
+      }
+    }
   })
 
   it('creates a ticket, takes a slot and starts a worker', async () => {

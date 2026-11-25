@@ -128,43 +128,71 @@ export function buildWorkerTask(
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
-  priorContext?: string,
+  prior?: WorkerTaskContinuation,
 ): string {
   const places = ticket.threads
     .map((entry) => (entry.thread.channelName === undefined ? `${entry.thread.channel}:${entry.thread.channelId}` : `${entry.thread.channelName}(${entry.thread.channelId})`))
     .join('、')
   const supplemental = [
-    '【上下文】',
-    `会话：${places === '' ? '（未提供）' : places}`,
     ...(trigger === undefined ? [] : [
-      `发起人：${trigger.sender}`,
       `${original === undefined ? '原话' : 'Bot 补充说明'}：${trigger.text}`,
+      `发起人：${trigger.sender}`,
     ]),
+    `会话：${places === '' ? '（未提供）' : places}`,
   ].join('\n')
-  let task = ''
-  for (const [body, heading, reserved = 0] of [
-    [original, '【用户原话】\n', 2 + Buffer.byteLength(ticket.goal)],
-    [ticket.goal, '【任务目标】\n'],
-    [priorContext, ''],
-    [supplemental, ''],
-  ] as const) {
-    if (body === undefined) continue
-    const separator = task === '' ? '' : '\n\n'
-    const remaining = byteLimit - Buffer.byteLength(task + separator)
-    if (remaining <= 0) break
-    if (Buffer.byteLength(heading + body) <= remaining - reserved) {
-      task += separator + heading + body
-    } else {
-      const bytes = Buffer.from(body)
-      if (bytes.length <= remaining) {
-        task += separator + body
-        continue
-      }
-      let end = remaining
-      while ((bytes[end]! & 0xc0) === 0x80) end--
-      if (end > 0) task += separator + bytes.subarray(0, end).toString('utf8')
-      break
-    }
-  }
-  return task
+  const priorHeading = prior === undefined ? '' : [
+    '【上一轮 Worker Session：' + prior.sessionId + '】',
+    '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
+    '',
+  ].join('\n')
+  return budgetTaskSections([
+    ['【用户原话】', original],
+    ['【任务目标】', ticket.goal],
+    [priorHeading + '上一轮的请求：', prior?.request],
+    [(prior?.request ? '' : priorHeading) + '上一轮的 Worker 结果：', prior?.result],
+    [(prior?.request || prior?.result ? '' : priorHeading) + '上一轮的澄清问答：', prior?.clarifications],
+    ['【上下文】', supplemental],
+  ], byteLimit)
+}
+
+export interface WorkerTaskContinuation {
+  readonly sessionId: string
+  readonly request: string
+  readonly result: string
+  readonly clarifications?: string
+}
+
+const sectionSeparator = '\n\n'
+const truncationMarker = '…'
+const markerBytes = Buffer.byteLength(truncationMarker)
+const reservedSectionBytes = 256
+
+function budgetTaskSections(sections: readonly (readonly [string, string | undefined])[], byteLimit: number): string {
+  const included = sections.flatMap(([heading, body]) => {
+    if (!body) return []
+    const bytes = Buffer.from(body)
+    const minimum = Math.min(bytes.length, Buffer.byteLength(String.fromCodePoint(body.codePointAt(0)!)) + markerBytes)
+    return [{ heading, bytes, minimum }]
+  })
+  const overhead = included.reduce((sum, { heading }) => sum + Buffer.byteLength(heading + '\n'), 0) +
+    Math.max(0, included.length - 1) * Buffer.byteLength(sectionSeparator)
+  const available = byteLimit - overhead
+  const minimum = included.reduce((sum, section) => sum + section.minimum, 0)
+  if (available < minimum) throw new RangeError('Worker task limit is too small to represent all sections')
+  const share = Math.min(reservedSectionBytes, Math.floor((available - minimum) / included.length))
+  const reserved = included.map(({ bytes, minimum }) => fitSection(bytes, Math.min(bytes.length, minimum + share)))
+  let remaining = available - reserved.reduce((sum, body) => sum + Buffer.byteLength(body), 0)
+  return included.map(({ heading, bytes }, index) => {
+    const reservedBytes = Buffer.byteLength(reserved[index]!)
+    const body = fitSection(bytes, reservedBytes + remaining)
+    remaining -= Buffer.byteLength(body) - reservedBytes
+    return heading + '\n' + body
+  }).join(sectionSeparator)
+}
+
+function fitSection(bytes: Buffer, limit: number): string {
+  if (bytes.length <= limit) return bytes.toString('utf8')
+  let end = limit - markerBytes
+  while ((bytes[end]! & 0xc0) === 0x80) end--
+  return bytes.subarray(0, end).toString('utf8') + truncationMarker
 }

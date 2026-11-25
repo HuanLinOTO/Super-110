@@ -124,13 +124,14 @@ export class TicketBoard {
     }))
   }
 
-  followupTicket(thread: ThreadRef): Ticket | undefined {
-    if (thread.replyToMessageId === undefined) return undefined
+  awaitsFollowup(id: string, thread?: ThreadRef): boolean {
+    const ticket = this.tickets.get(id)
+    if (ticket?.status !== 'open') return false
+    if (thread === undefined) return ticket.threads.some((entry) => entry.awaitingFollowup)
+    if (thread.replyToMessageId === undefined) return false
     const key = threadKey(thread)
-    const waiting = [...this.tickets.values()].filter((ticket) => ticket.status === 'open' &&
-      ticket.threads.some((entry) => entry.key === key && entry.awaitingFollowup &&
-        entry.thread.replyToMessageId !== thread.replyToMessageId))
-    return waiting.length === 1 ? waiting[0] : undefined
+    return ticket.threads.some((entry) => entry.key === key && entry.awaitingFollowup &&
+      entry.thread.replyToMessageId !== thread.replyToMessageId)
   }
 
   acceptFollowup(id: string, thread: ThreadRef): void {

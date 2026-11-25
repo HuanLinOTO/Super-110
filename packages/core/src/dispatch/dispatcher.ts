@@ -11,7 +11,7 @@
  * @module @super110/core/dispatch/dispatcher
  */
 
-import type { Ticket } from '../domain/model.ts'
+import type { ThreadRef, Ticket } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
 import { buildWorkerTask, outcomeOf, type WorkerHandle, type WorkerSpawner } from './spawner.ts'
@@ -35,10 +35,10 @@ export type DispatchResult =
 /** What one {@link Dispatcher.tell} did. */
 export type TellOutcome =
   /**
-   * The message reached the worker. `woken` is true when its turn had already
-   * ended, so this delivery started a new one.
+   * The message reached the worker or a clarification answer was queued.
+   * `woken` is true when delivery started a new turn.
    */
-  | { readonly ok: true; readonly woken: boolean }
+  | { readonly ok: true; readonly woken: boolean; readonly queued?: true }
   | {
       readonly ok: false
       /**
@@ -46,7 +46,7 @@ export type TellOutcome =
        * retry with the same ticket: its session has no continuation state, so no
        * amount of waiting will make the same worker answer again.
        */
-      readonly reason: 'not-found' | 'closed' | 'no-worker' | 'no-slot' | 'unresumable'
+      readonly reason: 'not-found' | 'closed' | 'no-worker' | 'no-slot' | 'unresumable' | 'not-awaiting-answer'
     }
 
 export interface DispatcherDeps {
@@ -78,6 +78,7 @@ function resumable(error: unknown): boolean {
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
+  private readonly answers = new Map<string, { message: string; thread: ThreadRef }>()
 
   constructor(private readonly deps: DispatcherDeps) {}
 
@@ -141,8 +142,9 @@ export class Dispatcher {
     const { board, pool } = this.deps
     this.controllers.get(id)?.abort(new Error(reason))
     this.controllers.delete(id)
+    this.answers.delete(id)
     pool.forget(id)
-    pool.release(id)
+    this.release(id)
     const handle = this.handles.get(id)
     this.handles.delete(id)
     if (handle) await handle.dispose().catch(() => undefined)
@@ -174,7 +176,7 @@ export class Dispatcher {
     const ticket = board.get(id)
     if (!ticket || ticket.status !== 'open') return undefined
     // Already live: a retry must never run a second worker beside the first.
-    if (this.controllers.has(id)) return ticket
+    if (this.controllers.has(id) || this.answers.has(id)) return ticket
 
     pool.forget(id)
     const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: true })
@@ -211,18 +213,22 @@ export class Dispatcher {
    *
    * @param id - ticket id.
    * @param message - what to say to the worker.
+   * @param answer - the correlated user message that explicitly answers the ticket's clarification.
    * @returns whether it was delivered, and whether the delivery woke the worker.
    */
-  async tell(id: string, message: string): Promise<TellOutcome> {
+  async tell(id: string, message: string, answer?: ThreadRef): Promise<TellOutcome> {
     const { board, pool } = this.deps
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
     const sessionId = ticket.workerSessionId
     if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
+    if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
+    if (this.answers.has(id)) return { ok: false, reason: 'no-slot' }
 
     const live = this.controllers.get(id)
     if (live !== undefined) {
+      const before = ticket.reports.length
       try {
         await this.deps.spawner.send(sessionId, message, live.signal)
       } catch {
@@ -230,17 +236,27 @@ export class Dispatcher {
       }
       // Written down, and it moves the heartbeat: somebody is steering this
       // ticket right now, so the watchdog must not read the silence as a wedge.
-      board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
+      if (answer !== undefined) board.acceptFollowup(id, answer)
+      if (board.get(id)?.reports.length === before) {
+        board.report(id, { kind: 'progress', text: '上级指示：' + message, at: this.now }, this.now)
+      }
       return { ok: true, woken: false }
     }
 
-    const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false })
-    if (!grant.ok) return { ok: false, reason: 'no-slot' }
+    const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false, queue: answer !== undefined })
+    if (!grant.ok) {
+      if (answer === undefined) return { ok: false, reason: 'no-slot' }
+      this.answers.set(id, { message, thread: answer })
+      board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
+      return { ok: true, woken: false, queued: true }
+    }
+    return this.resume(id, sessionId, message, ticket.reports.length, answer)
+  }
+
+  private async resume(id: string, sessionId: string, message: string, before: number, answer?: ThreadRef): Promise<TellOutcome> {
+    const { board } = this.deps
     const controller = new AbortController()
     this.controllers.set(id, controller)
-    // Counted before the wake line lands, so the watcher can tell what the worker
-    // itself said from what this method wrote.
-    const before = ticket.reports.length
     try {
       await this.deps.spawner.send(
         sessionId,
@@ -248,19 +264,22 @@ export class Dispatcher {
         controller.signal,
       )
     } catch (error: unknown) {
+      if (this.controllers.get(id) !== controller) return { ok: false, reason: 'closed' }
       this.controllers.delete(id)
-      const admitted = pool.release(id)
-      if (admitted !== undefined) void this.launch(admitted.id)
+      this.release(id)
       return { ok: false, reason: resumable(error) ? 'no-worker' : 'unresumable' }
     }
+    if (this.controllers.get(id) !== controller) return { ok: false, reason: 'closed' }
     board.update(
       id,
       (current) => ({ ...current, assignment: { status: 'running', startedAt: this.now, slot: true } }),
       undefined,
       this.now,
     )
-    board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
-    void this.followup(id, sessionId, controller, before + 1)
+    if (answer !== undefined) board.acceptFollowup(id, answer)
+    const logWake = board.get(id)?.reports.length === before
+    if (logWake) board.report(id, { kind: 'progress', text: '上级叫它继续：' + message, at: this.now }, this.now)
+    void this.followup(id, sessionId, controller, before + Number(logWake))
     return { ok: true, woken: true }
   }
 
@@ -283,8 +302,9 @@ export class Dispatcher {
     controller: AbortController,
     reportedFrom: number,
   ): Promise<void> {
-    const { board, pool } = this.deps
+    const { board } = this.deps
     const idle = await this.deps.spawner.waitIdle(sessionId, controller.signal)
+    if (this.controllers.get(id) !== controller) return
     this.controllers.delete(id)
     const ticket = board.get(id)
     if (ticket === undefined || ticket.status !== 'open') return
@@ -292,7 +312,8 @@ export class Dispatcher {
     if (!idle) return
 
     const fresh = ticket.reports.slice(reportedFrom)
-    const settled = fresh.some((entry) => entry.kind === 'ready' || entry.kind === 'failed' || entry.kind === 'dropped')
+    const settled = fresh.some((entry) => entry.kind === 'ready' || entry.kind === 'failed' || entry.kind === 'dropped') ||
+      fresh.at(-1)?.kind === 'blocked'
     if (!settled) {
       const said = fresh.filter((entry) => entry.kind === 'progress').at(-1)?.text
       board.report(
@@ -314,8 +335,7 @@ export class Dispatcher {
       undefined,
       this.now,
     )
-    const admitted = pool.release(id)
-    if (admitted !== undefined) void this.launch(admitted.id)
+    this.release(id)
     this.deps.onSettled?.(board.get(id) ?? ticket)
   }
 
@@ -365,8 +385,8 @@ export class Dispatcher {
         this.now,
       )
       void handle.result.then(
-        (result) => this.settle(ticketId, result),
-        (error: unknown) => this.settle(ticketId, {
+        (result) => this.settle(ticketId, controller, result),
+        (error: unknown) => this.settle(ticketId, controller, {
           stopReason: 'error',
           output: '',
           diagnostic: error instanceof Error ? error.message : String(error),
@@ -380,7 +400,7 @@ export class Dispatcher {
       // like a duplicate of a live run, so a ticket whose first start failed
       // could never be restarted — the exact case retry exists for.
       this.controllers.delete(ticketId)
-      this.deps.pool.release(ticketId)
+      this.release(ticketId)
       board.report(
         ticketId,
         {
@@ -400,8 +420,9 @@ export class Dispatcher {
     }
   }
 
-  private settle(ticketId: string, result: Parameters<typeof outcomeOf>[0]): void {
-    const { board, pool } = this.deps
+  private settle(ticketId: string, controller: AbortController, result: Parameters<typeof outcomeOf>[0]): void {
+    const { board } = this.deps
+    if (this.controllers.get(ticketId) !== controller) return
     this.controllers.delete(ticketId)
     this.handles.delete(ticketId)
     const outcome = outcomeOf(result)
@@ -413,8 +434,11 @@ export class Dispatcher {
           : { kind: 'failed' as const, text: outcome.reason, at: this.now }
 
     const ticket = board.get(ticketId)
-    if (!ticket) return
-    board.report(ticketId, report, this.now)
+    if (ticket?.status !== 'open') {
+      this.release(ticketId)
+      return
+    }
+    if (report.kind !== 'ready' || ticket.reports.at(-1)?.kind !== 'blocked') board.report(ticketId, report, this.now)
     board.update(
       ticketId,
       (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }),
@@ -422,14 +446,29 @@ export class Dispatcher {
       this.now,
     )
 
-    // Handing the slot on can start the next queued ticket, which is a dispatch
-    // rather than a resumption, so it goes through launch again.
-    const admitted = pool.release(ticketId)
-    if (admitted !== undefined) {
-      // Admitted work takes the slot that just freed; the reserved slot is for a
-      // person's wake and is never handed to queued work.
-      void this.launch(admitted.id)
-    }
+    this.release(ticketId)
     this.deps.onSettled?.(board.get(ticketId) ?? ticket)
+  }
+
+  private release(id: string): void {
+    const next = this.deps.pool.release(id)
+    if (next !== undefined) void this.admit(next.id)
+  }
+
+  private async admit(id: string): Promise<void> {
+    const answer = this.answers.get(id)
+    if (answer === undefined) return this.launch(id)
+    this.answers.delete(id)
+    const { board } = this.deps
+    const ticket = board.get(id)
+    if (ticket?.status !== 'open' || ticket.workerSessionId === undefined || !board.awaitsFollowup(id, answer.thread)) {
+      this.release(id)
+      return
+    }
+    const outcome = await this.resume(id, ticket.workerSessionId, answer.message, ticket.reports.length, answer.thread)
+    if (outcome.ok || board.get(id)?.status !== 'open') return
+    board.update(id, (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }), undefined, this.now)
+    board.report(id, { kind: 'failed', text: '澄清答复未能送达：' + outcome.reason, at: this.now }, this.now)
+    this.deps.onSettled?.(board.get(id) ?? ticket)
   }
 }

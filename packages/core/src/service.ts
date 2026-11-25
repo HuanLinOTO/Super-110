@@ -373,7 +373,10 @@ export class Orchestrator {
         agentCtx.tools.register(statusTool(shared))
         agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
         agentCtx.tools.register(cancelTool(shared))
-        agentCtx.tools.register(tellTool({ dispatcher: this.dispatcher }))
+        agentCtx.tools.register(tellTool({
+          dispatcher: this.dispatcher,
+          resolveAnswer: (address) => this.awaitingReply.get(address),
+        }))
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         agentCtx.tools.register(historyTool({
@@ -847,10 +850,10 @@ export class Orchestrator {
     // conversation from re-litigating the request on every follow-up.
     const followers = this.board.followers(trigger.thread).filter((id) => {
       const ticket = this.board.get(id)
-      return ticket?.workerSessionId !== undefined
+      return ticket?.workerSessionId !== undefined && !(trigger.thread.replyToMessageId !== undefined &&
+        (this.board.awaitsFollowup(id) || ticket.reports.at(-1)?.kind === 'blocked'))
     })
     if (followers.length > 0) {
-      const clarification = this.board.followupTicket(trigger.thread)
       const text = renderInbound({
         thread: trigger.thread,
         sender: trigger.sender,
@@ -865,12 +868,9 @@ export class Orchestrator {
         const ticket = this.board.get(id)
         const sessionId = ticket?.workerSessionId
         const signal = this.dispatcher.signalOf(id)
-        const answeringClarification = id === clarification?.id
-        if (sessionId === undefined || (signal === undefined && !answeringClarification)) continue
+        if (sessionId === undefined || signal === undefined) continue
         try {
-          if (signal !== undefined) await this.spawner.send(sessionId, text, signal)
-          else if (!(await this.dispatcher.tell(id, text)).ok) continue
-          if (answeringClarification) this.board.acceptFollowup(id, trigger.thread)
+          await this.spawner.send(sessionId, text, signal)
         } catch (error) {
           // A worker that cannot take the message is a failed ticket, not a
           // reason to lose the person's message silently.
@@ -1125,7 +1125,8 @@ export class Orchestrator {
     this.notify(
       input.needReply
         ? '<notice>' + head + '停下来等答复：' + input.text +
-          '。要回它就 super110_tell；答案要给人看就 super110_reply。</notice>'
+          '。要回它就 super110_tell；答案要给人看就 super110_reply。' +
+          '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
         : '<notice>' + head + '报了一句进展：' + input.text +
           '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
       (input.needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,

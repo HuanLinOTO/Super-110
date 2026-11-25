@@ -135,6 +135,32 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it('keeps a clarification open when the worker finishes before the question is delivered', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '要哪种格式？' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.stage).not.toBe('working'))
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    expect(h.service.getTicket(id)).toMatchObject({ status: 'open', latestReport: { kind: 'blocked' } })
+  })
+
+  it('does not forward an unrelated command to a worker awaiting clarification', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'other' }, { eventId: 'other', text: '今天星期几？' }))
+    expect(h.workerMessages).toEqual([])
+    worker.resolve({ stopReason: 'completed', output: [] })
+  })
+
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)
@@ -147,6 +173,10 @@ describe('reply routing when several conversations wait', () => {
     expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
     expect(h.service.getTicket(id)?.status).toBe('open')
     await h.service.ingest('mem', 'default', event(followup, { eventId: 'two', text: '用纯文本' }))
+    const tell = h.definitions.get('super110_tell')!
+    expect(h.workerMessages).toEqual([])
+    expect(await tell.execute({ ticket_id: id, message: '用纯文本', reply_to: 'mem:default:group:100#reply=two' }))
+      .toMatchObject({ ok: true })
     expect(h.workerMessages).toEqual([expect.stringContaining('用纯文本')])
     worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '这是结果' }] })
     await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))

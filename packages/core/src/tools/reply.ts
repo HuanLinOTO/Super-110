@@ -16,7 +16,7 @@ import { attachmentOf } from '../outbound/reply.ts'
 import type { ReplyKind, ReplyOrchestrator } from '../outbound/reply.ts'
 
 export interface ReplyToolOptions {
-  readonly orchestrator: ReplyOrchestrator
+  readonly orchestrator: Pick<ReplyOrchestrator, 'send'>
   /**
    * The conversation the current turn was woken for — where a reply goes when
    * none is named.

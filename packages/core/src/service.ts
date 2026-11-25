@@ -269,6 +269,7 @@ export class Orchestrator {
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
   private readonly settledReplies = new SeenTriggers()
+  private readonly outgoingClarifications = new Map<string, NonNullable<ReturnType<TicketBoard['clarificationFor']>>>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -364,7 +365,16 @@ export class Orchestrator {
         this.applySupervisorBoundary(agentCtx)
         agentCtx.tools.register(
           replyTool({
-            orchestrator: this.replies,
+            orchestrator: { send: (reply) => {
+              if (reply.kind === 'conclusion') {
+                const address = replyAddress(reply.thread)
+                const clarification = this.board.clarificationFor(reply.thread)
+                if (clarification !== undefined && !this.outgoingClarifications.has(address)) {
+                  this.outgoingClarifications.set(address, clarification)
+                }
+              }
+              return this.replies.send(reply)
+            } },
             currentThread: () => this.turnThread,
             resolveThread: (hint) => this.findReplyTarget(hint),
             awaiting: () => [...this.awaitingReply.values()],
@@ -1458,6 +1468,7 @@ export class Orchestrator {
     const dropped = this.board.clear()
     void this.persistence.forget(dropped)
     this.awaitingReply.clear()
+    this.outgoingClarifications.clear()
     this.lastAttachments = []
     this.lastThread = undefined
     this.turnThread = undefined
@@ -1680,11 +1691,15 @@ export class Orchestrator {
    * @param thread - the conversation that just received a conclusion.
    */
   private closeDelivered(thread: ThreadRef): void {
-    const delivered = this.board.delivered(thread)
-    if (delivered === undefined) {
-      this.board.expectFollowup(thread)
+    const address = replyAddress(thread)
+    const clarification = this.outgoingClarifications.get(address)
+    this.outgoingClarifications.delete(address)
+    if (clarification !== undefined) {
+      this.board.expectFollowup(thread, clarification)
       return
     }
+    const delivered = this.board.delivered(thread)
+    if (delivered === undefined) return
     this.board.end(delivered.id, 'super', '结论已发出', Date.now())
     this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }

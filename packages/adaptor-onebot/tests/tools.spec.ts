@@ -17,7 +17,7 @@ const entry: GroupFileEntry = {
   id: '/aa11',
   name: '周报.pdf',
   bytes: 2048,
-  uploadedAt: Date.UTC(2023, 10, 14, 22, 13, 20),
+  uploadedAt: new Date(2023, 10, 15, 12).getTime(),
   uploaderName: '小明同学',
   downloads: 3,
 }

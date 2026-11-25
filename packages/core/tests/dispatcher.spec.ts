@@ -3,7 +3,7 @@ import type { ThreadRef } from '../src/domain/model.ts'
 import { Dispatcher } from '../src/dispatch/dispatcher.ts'
 import { WorkerPool } from '../src/dispatch/pool.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
-import type { WorkerHandle, WorkerJob, WorkerResult, WorkerSpawner } from '../src/dispatch/spawner.ts'
+import { buildWorkerTask, type WorkerHandle, type WorkerJob, type WorkerResult, type WorkerSpawner } from '../src/dispatch/spawner.ts'
 import { Watchdog } from '../src/watchdog/watchdog.ts'
 
 const NOW = 1_700_000_000_000
@@ -94,6 +94,14 @@ function request(overrides: Partial<Parameters<Dispatcher['dispatch']>[0]> = {})
 }
 
 describe('Dispatcher dispatch', () => {
+  it('keeps every byte of the user request when it fills the worker task budget', async () => {
+    const h = harness()
+    const original = '检'.repeat(5333) + '!'
+    const { ticket } = await h.dispatcher.dispatch(request({ originalRequest: original }))
+    expect(ticket.originalRequest).toBe(original)
+    expect(buildWorkerTask(ticket, request().trigger, original, 16_000)).toBe(original)
+  })
+
   it('creates a ticket, takes a slot and starts a worker', async () => {
     const h = harness()
     const result = await h.dispatcher.dispatch(request())

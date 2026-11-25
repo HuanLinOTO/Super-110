@@ -12,6 +12,7 @@ function titleOf(goal: string): string {
 
 export class NearBotWorkerSpawner implements WorkerSpawner {
   readonly remote = true
+  readonly taskByteLimit = 16_000
 
   constructor(
     private readonly bridge: NearBotBridge,
@@ -22,7 +23,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
     const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
       type: 'worker.session.create', botId: this.botId, title: titleOf(job.goal),
-      task: validateText(job.task, 'Worker task', 16_000), requestId: job.requestId ?? job.ticketId,
+      task: validateText(job.task, 'Worker task', this.taskByteLimit), requestId: job.requestId ?? job.ticketId,
     })
     if (response.status !== 201) await this.bridge.fail(response, 'Worker Session create')
     const { id } = await response.json() as { id?: unknown }

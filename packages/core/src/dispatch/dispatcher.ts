@@ -26,6 +26,7 @@ export interface DispatchRequest {
   readonly originTriggerId: string
   /** The message that started it, for the worker's self-contained task text. */
   readonly trigger?: { text: string; sender: string }
+  readonly originalRequest?: string
 }
 
 export type DispatchResult =
@@ -102,7 +103,7 @@ export class Dispatcher {
    * @returns the ticket plus whether it started immediately.
    */
   async dispatch(request: DispatchRequest): Promise<DispatchResult> {
-    const { board, pool } = this.deps
+    const { board, pool, spawner } = this.deps
     const ticket = board.create(
       {
         id: board.nextId(),
@@ -113,13 +114,14 @@ export class Dispatcher {
         ...(request.deadline === undefined ? {} : { deadline: request.deadline }),
         threads: request.threads,
         originTriggerId: request.originTriggerId,
+        ...(request.originalRequest === undefined ? {} : { originalRequest: request.originalRequest }),
       },
       this.now,
     )
 
     // The ticket remembers what the worker was told, because a resumed or
     // retried worker must receive the same task rather than a reconstruction.
-    const task = buildWorkerTask(ticket, request.trigger)
+    const task = buildWorkerTask(ticket, request.trigger, request.originalRequest, spawner.taskByteLimit)
     board.update(ticket.id, (current) => ({ ...current, plan: task }), undefined, this.now)
 
     const grant = pool.acquire({

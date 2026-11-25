@@ -51,6 +51,7 @@ export interface WorkerHandle {
 export interface WorkerSpawner {
   /** A durable worker reports settlement through the bridge and survives a Bot process restart. */
   readonly remote?: true
+  readonly taskByteLimit?: number
   spawn(job: WorkerJob): Promise<WorkerHandle>
   cancelAttempt?(job: WorkerJob, sessionId?: string): Promise<string>
   /**
@@ -122,16 +123,29 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @param trigger - the message that started it, if it started one.
  * @returns the task text.
  */
-export function buildWorkerTask(ticket: Ticket, trigger?: { text: string; sender: string; channel?: string }): string {
+export function buildWorkerTask(
+  ticket: Ticket,
+  trigger?: { text: string; sender: string; channel?: string },
+  original?: string,
+  byteLimit = Infinity,
+): string {
   const places = ticket.threads
     .map((entry) => (entry.thread.channelName === undefined ? `${entry.thread.channel}:${entry.thread.channelId}` : `${entry.thread.channelName}(${entry.thread.channelId})`))
     .join('、')
-  return [
+  const brief = [
     '【任务目标】',
     ticket.goal,
     '',
     '【上下文】',
     `会话：${places === '' ? '（未提供）' : places}`,
-    ...(trigger === undefined ? [] : [`发起人：${trigger.sender}`, `原话：${trigger.text}`]),
+    ...(trigger === undefined ? [] : [
+      `发起人：${trigger.sender}`,
+      `${original === undefined ? '原话' : 'Bot 补充说明'}：${trigger.text}`,
+    ]),
   ].join('\n')
+  if (original === undefined) return brief
+  const request = '【用户原话】\n' + original
+  const task = request + '\n\n' + brief
+  if (Buffer.byteLength(task) <= byteLimit) return task
+  return Buffer.byteLength(request) <= byteLimit ? request : original
 }

@@ -266,6 +266,7 @@ export class Orchestrator {
    * A thread stays here until a conclusion goes out for it.
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
+  private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
   private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
@@ -381,9 +382,15 @@ export class Orchestrator {
         )
         const shared: DispatchToolOptions = {
           dispatcher: {
-            dispatch: (request) => this.handleInbound(
-              request.threads[0]?.thread, () => this.dispatcher.dispatch(request), () => true,
-            ),
+            dispatch: (request) => {
+              const thread = request.threads[0]?.thread
+              const address = thread === undefined ? undefined : replyAddress(thread)
+              const originalRequest = address !== undefined && this.turnThread !== undefined &&
+                replyAddress(this.turnThread) === address ? this.dispatchRequests.get(address) : undefined
+              return this.handleInbound(thread, () => this.dispatcher.dispatch({
+                ...request, ...(originalRequest === undefined ? {} : { originalRequest }),
+              }), () => true)
+            },
             retry: (id, note) => this.dispatcher.retry(id, note),
             cancel: (id, reason) => this.dispatcher.cancel(id, reason),
           },
@@ -1024,6 +1031,9 @@ export class Orchestrator {
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
     this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
+    if (this.spawner.remote && trigger.thread.source === 'nearbot') {
+      this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
+    }
     this.turnThread = trigger.thread
     if (called) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
@@ -1489,6 +1499,7 @@ export class Orchestrator {
     const dropped = this.board.clear()
     void this.persistence.forget(dropped)
     this.awaitingReply.clear()
+    this.dispatchRequests.clear()
     this.unhandledWakes.clear()
     this.outgoingReplies.clear()
     this.lastAttachments = []
@@ -1733,6 +1744,7 @@ export class Orchestrator {
     this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
     if (kind !== 'conclusion') return
     this.awaitingReply.delete(address)
+    this.dispatchRequests.delete(address)
     if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
       this.turnThread = undefined
     }

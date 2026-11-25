@@ -206,6 +206,7 @@ export const ticketSchema = z.object({
     }),
   ),
   originTriggerId: z.string().min(1),
+  originalRequest: z.string().optional(),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
   remoteWorkerAttempt: z.number().int().nonnegative().optional(),

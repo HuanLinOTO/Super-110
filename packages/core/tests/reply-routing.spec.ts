@@ -216,23 +216,25 @@ describe('reply routing when several conversations wait', () => {
     worker.resolve({ stopReason: 'completed', output: [] })
   })
 
-  it('does not let ambient chatter near a blocked worker interfere with another chat’s reply', async () => {
+  it('lets Super match an unquoted OneBot group message to a delivered clarification', async () => {
     const worker = Promise.withResolvers<WorkerResult>()
-    const h = await readyWith({}, worker.promise)
-    await h.service.ingest('mem', 'default', event(groupA))
+    const thread = { ...groupA, source: 'onebot' }
+    const address = 'onebot:default:group:100'
+    const h = await readyWith({ listen: [address] }, worker.promise, 'onebot')
+    await h.service.ingest('onebot', 'default', event(thread))
     const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
     const question = '要哪种格式？'
     h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true })
     expect(await h.reply.execute({ text: question, ticket_id: id })).toMatchObject({ ok: true })
-    await h.service.ingest('mem', 'default', event(groupA, { eventId: 'two', addressed: false, text: '路过' }))
-
-    await h.service.ingest('mem', 'default', event(groupB))
-    expect(await h.reply.execute({ text: '另一群的回复' })).toMatchObject({ ok: true })
-    expect(h.delivered).toEqual([
-      { thread: groupA, message: { text: question } },
-      { thread: groupB, message: { text: '另一群的回复' } },
-    ])
+    expect(h.delivered).toEqual([{ thread, message: { text: question } }])
+    const answer = '用纯文本'
+    await h.service.ingest('onebot', 'default', event(thread, { eventId: 'two', addressed: false, text: answer }))
+    expect(h.notices).toContainEqual(expect.stringContaining(answer))
     expect(h.workerMessages).toEqual([])
+    expect(await h.definitions.get('super110_tell')!.execute({
+      ticket_id: id, message: answer, reply_to: address,
+    })).toMatchObject({ ok: true })
+    expect(h.workerMessages).toEqual([expect.stringContaining('Clarification — Q: 要哪种格式？\nA: 用纯文本')])
     worker.resolve({ stopReason: 'completed', output: [] })
   })
 

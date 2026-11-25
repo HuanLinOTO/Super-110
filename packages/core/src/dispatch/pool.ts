@@ -26,6 +26,8 @@ export interface SlotRequest {
   readonly priority: Ticket['priority']
   /** Whether this wake came from a person, who may use the reserved slot. */
   readonly fromPerson: boolean
+  /** True waits even if preemption is possible; false never enters the queue. */
+  readonly queue?: boolean
 }
 
 export type SlotGrant =
@@ -85,12 +87,12 @@ export class WorkerPool {
       this.holders.set(request.id, { priority: request.priority })
       return { ok: true, slot: 'reserved' }
     }
-    if (request.priority === 'urgent') {
+    if (request.priority === 'urgent' && request.queue !== true) {
       const victim = this.lowestHolder()
       if (victim !== undefined) return { ok: false, reason: 'no-slot', preemptable: victim }
     }
 
-    this.queue.push({ ...request, sequence: this.sequence++ })
+    if (request.queue !== false) this.queue.push({ ...request, sequence: this.sequence++ })
     return { ok: false, reason: 'no-slot' }
   }
 
@@ -101,7 +103,7 @@ export class WorkerPool {
    * @returns the ticket that took the freed slot, if any.
    */
   release(id: string): Waiting | undefined {
-    this.holders.delete(id)
+    if (!this.holders.delete(id) || this.holders.size >= this.maxWorkers) return undefined
     return this.admitNext()
   }
 

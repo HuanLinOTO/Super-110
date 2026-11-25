@@ -16,6 +16,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
+import { BotChooser } from './BotChooser.tsx'
 import { fetchFlow, type FlowDispatchView, type FlowEntryView } from './api.ts'
 import { FLOW_STYLES } from './styles.ts'
 
@@ -229,6 +230,10 @@ function Card({ entry, onOpen }: { readonly entry: FlowEntryView; readonly onOpe
  * @returns the tab body.
  */
 export function FlowView(): ReactElement {
+  return <BotChooser render={(botId) => <BotFlowView key={botId} botId={botId} />} />
+}
+
+function BotFlowView({ botId }: { botId: string }): ReactElement {
   const [entries, setEntries] = useState<readonly FlowEntryView[]>([])
   const [error, setError] = useState<string | undefined>(undefined)
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -240,7 +245,7 @@ export function FlowView(): ReactElement {
     let live = true
     const load = async (): Promise<void> => {
       try {
-        const next = await fetchFlow(PAGE)
+        const next = await fetchFlow(PAGE, botId)
         if (!live) return
         setEntries(next)
         setError(undefined)
@@ -254,7 +259,7 @@ export function FlowView(): ReactElement {
       live = false
       clearInterval(timer)
     }
-  }, [])
+  }, [botId])
 
   // Only on the first fill: re-running this on every poll would yank a reader
   // back to the bottom while they were reading something above it.

@@ -173,6 +173,34 @@ dsh --profile dev --no-open
 `link:dev` 做的是那串 `dsh plugin --profile dev add link:packages/*`，写在 `scripts/dev-link.mjs` 里。
 为什么必须隔离：共用一个 `DSH_HOME` 会和操作员的日常实例抢 credentials、抢 state 目录、抢端口；他的 profile 里也会混进不属于他的东西。
 
+### NearBot 会话
+
+在 NearBot 中创建 Bot，在 Resources 为它预留 Sandbox 并签发 bridge token。
+启用 bundle 的 `super110-nearbot` 行（独立安装：`dsh plugin add @super110/adaptor-nearbot`），
+并把每个 token 配到一个 Super-110 Bot：
+
+```yaml
+- id: super110-nearbot
+  disabled: false
+  config:
+    instances:
+      - id: support-inbox
+        botId: support
+        url: https://neartoken.pko.svcfusion.com
+        token: <support 的 NearBot bridge token>
+```
+
+在 `super110-core` 的 `bots` 中配置 `id: support`；如设置了 `sources`，加入
+`nearbot/support-inbox`。每个实例使用不同的 token；本地 Bot ID 不必与 NearBot 的 Bot ID 相同。
+令牌只写到私有 profile，不提交到 Git；24 小时到期后换新令牌。远端连接使用 HTTPS。
+如设置了监听白名单，用 `nearbot:support-inbox:session:<sessionId>` 放行会话。
+
+每条 NearBot 消息只接受一次纯文本结论（最多 16,000 UTF-8 字节）；不支持主动发送、
+进度消息或附件。同一会话有多条未回复消息时，复制消息各自的 `reply_to`，不要只填会话 ID。
+未回复的消息保留在 NearBot 队列；在同一个 Super-110 进程中续租或重新连接不会重复唤醒 Bot。
+进程重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
+权限的 worker 向对应 NearBot 的 Inbox 提交提议；它不会执行提议的操作。
+
 ### 验证上游 provider
 
 这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：
@@ -209,6 +237,40 @@ SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
 | `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
 
 听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。
+
+### 单进程运行多个 Bot
+
+在核心配置行 `super110-core` 添加 `bots`，然后在相应适配器配置行添加
+`instances`。例如，以下是分别合入核心和 Slack 两行的配置片段：
+
+```yaml
+# super110-core
+bots:
+  - id: support
+    persona: 负责支持
+    sources: [slack/support-app]
+  - id: triage
+    persona: 负责分类
+    sources: [slack/triage-app]
+# super110-slack
+instances:
+  - id: support-app
+    botId: support
+    credentials:
+      botToken: ${SUPPORT_SLACK_BOT_TOKEN}
+      appToken: ${SUPPORT_SLACK_APP_TOKEN}
+  - id: triage-app
+    botId: triage
+    credentials:
+      botToken: ${TRIAGE_SLACK_BOT_TOKEN}
+      appToken: ${TRIAGE_SLACK_APP_TOKEN}
+```
+
+每个连接实例只绑定一个 Bot。Bot 可以覆盖 `model: { provider, model }`
+和 `permissions: { preset, policy }`，省略则沿用部署配置。各 Bot 有独立
+的常驻会话、工作目录、看板、记忆和 Worker 池；在面板中选择要查看的 Bot。
+多 Bot 的部署级设置仍从 profile 修改，不通过单个 Bot 的面板写入。
+没有配置 `bots` 和 `instances` 时，原有连接和状态继续由默认 Bot 使用。
 
 ## 文档
 

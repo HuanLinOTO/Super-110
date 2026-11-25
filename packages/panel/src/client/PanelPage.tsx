@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import {
-  BASE,
+  botUrl,
   fetchChoices,
   fetchDebug,
   fetchModels,
@@ -38,6 +38,7 @@ import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './mod
 import { CORE_NS, MODEL_NS } from './names.ts'
 import { SettingsPage } from './SettingsPage.tsx'
 import { STYLES } from './styles.ts'
+import { BotChooser } from './BotChooser.tsx'
 
 interface TicketRow {
   readonly id: string
@@ -273,6 +274,10 @@ function PolicyGroup({ label, ids }: { readonly label: string; readonly ids: rea
  * @returns the ticket board and its three summary cards.
  */
 export function PanelPage(): ReactElement {
+  return <BotChooser render={(botId) => <BotPanelPage key={botId} botId={botId} />} />
+}
+
+function BotPanelPage({ botId }: { botId: string }): ReactElement {
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY)
   const [error, setError] = useState<string | undefined>(undefined)
   const [view, setView] = useState<'dashboard' | 'tickets' | 'settings' | 'debug'>('dashboard')
@@ -291,69 +296,69 @@ export function PanelPage(): ReactElement {
 
   const refreshTickets = useCallback(async (): Promise<void> => {
     try {
-      const response = await fetch(BASE + '/api/tickets')
+      const response = await fetch(botUrl('/api/tickets', botId))
       if (!response.ok) throw new Error('HTTP ' + response.status)
       setSnapshot((await response.json()) as Snapshot)
       setError(undefined)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   const dropConversation = useCallback(async (): Promise<void> => {
     try {
-      await resetSession()
+      await resetSession(botId)
       setConfirmingDelete(false)
       await refreshTickets()
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [refreshTickets])
+  }, [botId, refreshTickets])
 
   const refreshSettings = useCallback(async (): Promise<void> => {
     try {
-      setSettings(await fetchSettings())
+      setSettings(await fetchSettings(botId))
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   const refreshModels = useCallback(async (): Promise<void> => {
     try {
-      setCatalog(await fetchModels())
+      setCatalog(await fetchModels(botId))
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   const refreshChoices = useCallback(async (): Promise<void> => {
     try {
-      setChoices(await fetchChoices())
+      setChoices(await fetchChoices(botId))
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   const refreshSources = useCallback(async (): Promise<void> => {
     try {
-      const report = await fetchSources()
+      const report = await fetchSources(botId)
       setSources(report.sources)
       setKinds(report.kinds)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   // Read on arrival, like health and for the same reason: these numbers answer
   // "right now", and a cached one is a comfortable lie.
   const refreshDebug = useCallback(async (): Promise<void> => {
     try {
-      setDebug(await fetchDebug())
+      setDebug(await fetchDebug(botId))
       setError(undefined)
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   // A dream is a whole model session, so the button stays disabled until it
   // answers; the debug read that follows is what turns the fresh memory state
@@ -361,14 +366,14 @@ export function PanelPage(): ReactElement {
   const startDream = useCallback((): void => {
     setDreamError(undefined)
     setDreaming(true)
-    void runDream()
+    void runDream(botId)
       .then((result) => {
         setDream(result)
         return refreshDebug()
       })
       .catch((cause: unknown) => setDreamError(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setDreaming(false))
-  }, [refreshDebug])
+  }, [botId, refreshDebug])
 
   // Restarting an adapter is a request, not a guess: the page asks the host and
   // then re-reads the health it just disturbed, so the dot moves on its own
@@ -376,27 +381,27 @@ export function PanelPage(): ReactElement {
   const reconnect = useCallback((kind: string, instance: string): void => {
     void (async () => {
       try {
-        await reconnectSource(kind, instance)
+        await reconnectSource(kind, instance, botId)
         await refreshSources()
         setError(undefined)
       } catch (cause: unknown) {
         setError(cause instanceof Error ? cause.message : String(cause))
       }
     })()
-  }, [refreshSources])
+  }, [botId, refreshSources])
 
   const onAct = useCallback((id: string, action: 'cancel' | 'retry'): void => {
-    void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {})
+    void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {}, botId)
       .then(() => refreshTickets())
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-  }, [refreshTickets])
+  }, [botId, refreshTickets])
 
   useEffect(() => {
     void refreshTickets()
     void refreshSettings()
     // The stream is the fast path; the fetches above cover a shell without it.
     if (typeof EventSource === 'undefined') return undefined
-    const stream = new EventSource(BASE + '/api/events')
+    const stream = new EventSource(botUrl('/api/events', botId))
     stream.onmessage = (event: MessageEvent) => {
       try {
         const data = JSON.parse(String(event.data)) as { tickets?: Snapshot }
@@ -406,7 +411,11 @@ export function PanelPage(): ReactElement {
       }
     }
     return () => stream.close()
-  }, [refreshTickets, refreshSettings])
+  }, [botId, refreshTickets, refreshSettings])
+
+  useEffect(() => {
+    if (view === 'settings') void refreshSettings()
+  }, [view, refreshSettings])
 
   // Both are only read by the settings view, so they are fetched on arrival
   // rather than on every dashboard load.
@@ -513,6 +522,7 @@ export function PanelPage(): ReactElement {
 
       {view === 'settings' ? (
         <SettingsPage
+          botId={botId}
           snapshot={settings}
           catalog={catalog}
           choices={choices}

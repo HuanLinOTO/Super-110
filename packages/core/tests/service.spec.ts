@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
-import { Orchestrator } from '../src/service.ts'
+import { Orchestrator, Super110 } from '../src/service.ts'
 import type { InboundEvent, Source } from '../src/source/contract.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
@@ -42,8 +46,10 @@ interface Recorder {
   status: 'idle' | 'running'
 }
 
+type ToolExecute = (args: Record<string, unknown>) => Promise<unknown>
+
 function makeService(
-  options: { config?: Partial<Config>; status?: 'idle' | 'running'; storage?: boolean } = {},
+  options: { config?: Partial<Config>; status?: 'idle' | 'running'; storage?: boolean; captureTools?: (name: string, execute: ToolExecute) => void } = {},
 ) {
   const record: Recorder = { followups: [], cancels: [], tools: [], status: options.status ?? 'idle' }
   const table = {
@@ -76,6 +82,7 @@ function makeService(
     },
   }
   const ctx = {
+    reflect: { provide: () => {} },
     workspaceRegistry: {
       create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
     },
@@ -98,8 +105,9 @@ function makeService(
       context: () => () => {},
     },
     tools: {
-      register: (definition: { name: string }) => {
+      register: (definition: { name: string; execute: ToolExecute }) => {
         record.tools.push(definition.name)
+        options.captureTools?.(definition.name, definition.execute)
         return () => {}
       },
     },
@@ -109,7 +117,7 @@ function makeService(
   } as unknown as Context
 
   const service = new Orchestrator({ ctx, config: config(options.config), stateDir: '/tmp/super110' })
-  return { service, record }
+  return { service, record, ctx }
 }
 
 function event(overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -233,6 +241,177 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
     },
   })
 }
+
+describe('Bot registry', () => {
+  it('keeps an offline bound room ambiguous and exposes its instance for reconnect', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    let reply: ToolExecute | undefined
+    const { ctx } = makeService({ captureTools: (name, execute) => {
+      if (name === 'super110_reply') reply = execute
+    } })
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }],
+      listen: ['onebot:left:group:42', 'onebot:right:group:42'],
+    }) })
+    let offline = true
+    const sent: string[] = []
+    try {
+      service.registerSource({ kind: 'onebot', create: (instance) => ({
+        ...sourceOf(() => sent.push(instance))(instance),
+        start: async () => {
+          if (instance === 'right' && offline) throw new Error('offline')
+        },
+      }) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await expect(service.startSource('onebot', 'right', {}, 'alpha')).rejects.toThrow('offline')
+      const bot = service.bots.get('alpha')!
+      expect.soft(bot.listSources()).toEqual([{ kind: 'onebot', instances: ['left', 'right'] }])
+      expect.soft(await reply!({ text: 'ok', to: 'group:42' })).toMatchObject({ ok: false, reason: 'unknown-target' })
+      expect.soft(sent).toEqual([])
+      offline = false
+      await bot.reconnectSource('onebot', 'right')
+      await service.stopSource('onebot', 'right')
+      expect(bot.listSources()).toEqual([{ kind: 'onebot', instances: ['left'] }])
+      await expect(bot.reconnectSource('onebot', 'right')).rejects.toThrow(/never started/)
+      expect(await reply!({ text: 'ok', to: 'group:42' })).toMatchObject({ ok: true })
+      expect(sent).toEqual(['left'])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('routes a ticketless activation through its live owner without borrowing the resident turn', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const { ctx } = makeService()
+    const service = new Super110(ctx, { stateDir, config: config({ bots: [{ id: 'alpha' }, { id: 'beta' }] }) })
+    let detachedOwner: Agent | undefined
+    const resume = ctx.agents.resume.bind(ctx.agents)
+    Object.assign(ctx.agents, {
+      resume: async (options: Parameters<typeof resume>[0]) => {
+        const handle = await resume(options)
+        return { ...handle, agent: Object.create(handle.agent) as Agent }
+      },
+      isOwnedBy: (id: string, agent: Agent) => id === 'detached-child' && agent === detachedOwner,
+    })
+    const resolved: (string | undefined)[] = []
+    Object.assign(ctx, {
+      subagents: {
+        startActivation: async ({ request }: { request: { parent: Agent } }) => {
+          detachedOwner = request.parent
+          expect(service.botOfWorker('detached-child')).toBeUndefined()
+          resolved.push(service.sourceForSession('detached-child', 'onebot')?.instance)
+          return {
+            childId: 'detached-child',
+            result: Promise.resolve({ stopReason: 'completed', output: [] }),
+            dispose: async () => { detachedOwner = undefined },
+          }
+        },
+      },
+    })
+    try {
+      service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      const beta = service.bots.get('beta')!
+      await beta.spawnDetached({ label: 'speculate', task: 'test' })
+      expect(resolved).toEqual(['right'])
+      expect(service.sourceForSession('detached-child', 'onebot')).toBeUndefined()
+
+      await service.startSource('onebot', 'second', {}, 'beta')
+      await service.ingest('onebot', 'right', event())
+      expect(service.sourceForSession(beta.session.sessionId, 'onebot')?.instance).toBe('right')
+      await beta.spawnDetached({ label: 'speculate', task: 'test' })
+      expect(resolved).toEqual(['right', undefined])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves an allowlisted short address through the selected Bot’s source only', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const replies: ToolExecute[] = []
+    const { ctx } = makeService({ captureTools: (name, execute) => {
+      if (name === 'super110_reply') replies.push(execute)
+    } })
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }, { id: 'beta' }],
+      listen: ['onebot:left:group:42', 'onebot:right:group:42'],
+    }) })
+    try {
+      const sent: string[] = []
+      service.registerSource({ kind: 'onebot', create: (instance) => sourceOf(() => sent.push(instance))(instance) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      expect(await Promise.all(replies.map((reply) => reply({ text: 'ok', to: 'group:42' }))))
+        .toMatchObject([{ ok: true }, { ok: true }])
+      expect(sent.sort()).toEqual(['left', 'right'])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('routes simultaneous inputs to their owner and preserves independent sessions on restart', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const { ctx } = makeService()
+    const settings = config({ bots: [
+      { id: 'alpha' },
+      { id: 'beta', permissions: { policy: { 'chat.wake': 'owner' } } },
+    ] })
+    const service = new Super110(ctx, { stateDir, config: settings })
+    try {
+      const alpha = service.bots.get('alpha')!
+      const beta = service.bots.get('beta')!
+      const alphaTriggers: ThreadRef[] = []
+      const betaTriggers: ThreadRef[] = []
+      alpha.observe((trigger) => alphaTriggers.push(trigger.thread))
+      beta.observe((trigger) => betaTriggers.push(trigger.thread))
+      service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await service.startSource('onebot', 'right', {}, 'beta')
+      const outcomes = await Promise.all([
+        service.ingest('onebot', 'left', event({ thread: { ...group, botId: 'beta' } })),
+        service.ingest('onebot', 'right', event({ thread: { ...group, botId: 'alpha' } })),
+      ])
+      expect(outcomes).toEqual(['woken', 'dropped-not-authorized'])
+      expect(alphaTriggers).toEqual([{ ...group, instance: 'left', botId: 'alpha' }])
+      expect(betaTriggers).toEqual([{ ...group, instance: 'right', botId: 'beta' }])
+      await expect(alpha.deliver({ ...alphaTriggers[0]!, botId: 'beta' }, { text: 'no' })).rejects.toThrow(/another Bot/)
+      await expect(alpha.deliver(alphaTriggers[0]!, { text: 'yes' })).resolves.toMatchObject({ thread: alphaTriggers[0] })
+      expect(alpha.stateDir).toBe(join(stateDir, 'bots', 'alpha'))
+      expect(beta.stateDir).toBe(join(stateDir, 'bots', 'beta'))
+      expect(beta.session.sessionId).toBe('super110-bot-beta')
+      const { sessionId } = await alpha.resetSession()
+      expect(sessionId).toMatch(/^super110-bot-alpha--reset-/)
+      await service.dispose()
+
+      const restarted = new Super110(makeService().ctx, { stateDir, config: settings })
+      try {
+        await restarted.start()
+        expect(restarted.bots.get('alpha')?.session.sessionId).toBe(sessionId)
+        expect(restarted.bots.get('beta')?.session.sessionId).toBe('super110-bot-beta')
+        const gamma = await restarted.bots.create({ id: 'gamma' })
+        expect(gamma.session.sessionId).toBe('super110-bot-gamma')
+        const replacement = await restarted.bots.configure('gamma', { persona: 'Support' })
+        expect(replacement).not.toBe(gamma)
+        expect(replacement.session.sessionId).toBe(gamma.session.sessionId)
+        await expect(restarted.bots.remove('gamma')).resolves.toBe(true)
+        expect(restarted.bots.list()).toEqual(['alpha', 'beta'])
+      } finally {
+        await restarted.dispose()
+      }
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('Super110 routing', () => {
   it('reports registered source kinds after a real registration', () => {

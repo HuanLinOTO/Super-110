@@ -23,6 +23,7 @@ export { parseListSpec, specNamesThread, type ListSpec } from './list-spec.ts'
  * must not need a second lookup that could disagree with this one.
  */
 export const threadRefSchema = z.object({
+  botId: z.string().min(1).optional(),
   /** Source kind that owns this thread (`onebot`). */
   source: z.string().min(1),
   /** Which configured instance of that kind owns it. */
@@ -33,6 +34,8 @@ export const threadRefSchema = z.object({
   channelId: z.string().min(1),
   /** Human label (a group name). Workers get this so a report can name the place. */
   channelName: z.string().optional(),
+  /** Platform message to answer when the source requires correlated replies. Not part of the thread identity. */
+  replyToMessageId: z.string().min(1).optional(),
 })
 
 export type ThreadRef = z.infer<typeof threadRefSchema>
@@ -64,6 +67,11 @@ export function threadKey(thread: ThreadRef): string {
  */
 export function threadLabel(thread: ThreadRef): string {
   return thread.source + ':' + thread.instance + ':' + thread.channel + ':' + thread.channelId
+}
+
+export function replyAddress(thread: ThreadRef): string {
+  const address = threadLabel(thread)
+  return thread.replyToMessageId === undefined ? address : address + '#reply=' + encodeURIComponent(thread.replyToMessageId)
 }
 
 /**
@@ -166,6 +174,7 @@ export type AssignmentStatus = z.infer<typeof assignmentStatusSchema>
  * is a ticket's `goal`; this records only how far along that ticket is.
  */
 export const ticketSchema = z.object({
+  botId: z.string().min(1).optional(),
   id: z.string().min(1),
   /** Compare-and-set value; every mutation increments it. */
   revision: z.number().int().nonnegative(),
@@ -190,11 +199,14 @@ export const ticketSchema = z.object({
       thread: threadRefSchema,
       /** Context-only subscriptions deliver messages but hand over no ownership. */
       contextOnly: z.boolean().optional(),
+      /** A clarification consumed this command's reply; the worker needs a follow-up. */
+      awaitingFollowup: z.literal(true).optional(),
     }),
   ),
   originTriggerId: z.string().min(1),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
+  clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),
   assignment: z
     .object({
       status: assignmentStatusSchema,
@@ -205,7 +217,7 @@ export const ticketSchema = z.object({
     })
     .optional(),
   reports: z.array(reportSchema),
-  /** Short, revisable plan. Rewritten as the work proceeds. */
+  /** Worker task text, including clarifications received since dispatch. */
   plan: z.string().optional(),
   /** Liveness for the watchdog. */
   heartbeatAt: z.number().int().nonnegative(),

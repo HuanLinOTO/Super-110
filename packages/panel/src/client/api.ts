@@ -12,6 +12,14 @@
 /** Mount point of the server half; keep in step with its `Config.path`. */
 export const BASE = '/super110'
 
+export function botUrl(path: string, botId: string): string {
+  return BASE + path + (path.includes('?') ? '&' : '?') + 'botId=' + encodeURIComponent(botId)
+}
+
+export async function fetchBots(): Promise<readonly string[]> {
+  return (await readJson<{ bots: string[] }>(await fetch(BASE + '/api/bots'), '读取 Bot')).bots
+}
+
 /** One config row as `GET /api/settings` reports it. */
 export interface ConfigEntry {
   /** Profile patch row id, for example `super110-core`. */
@@ -81,7 +89,7 @@ export interface ModelCatalog {
   readonly failures: readonly unknown[]
 }
 
-/** One registered source kind and its live instance names. */
+/** One registered source kind and its configured instance names. */
 export interface SourceKind {
   readonly kind: string
   readonly instances: readonly string[]
@@ -171,8 +179,8 @@ async function readJson<T>(response: Response, what: string): Promise<T> {
  *
  * @returns the settings document.
  */
-export async function fetchSettings(): Promise<SettingsSnapshot> {
-  return readJson<SettingsSnapshot>(await fetch(BASE + '/api/settings'), '读取设置')
+export async function fetchSettings(botId = 'default'): Promise<SettingsSnapshot> {
+  return readJson<SettingsSnapshot>(await fetch(botUrl('/api/settings', botId)), '读取设置')
 }
 
 /**
@@ -180,8 +188,8 @@ export async function fetchSettings(): Promise<SettingsSnapshot> {
  *
  * @returns the id of the session that replaced it.
  */
-export async function resetSession(): Promise<ResetView> {
-  return readJson<ResetView>(await fetch(BASE + '/api/session/reset', { method: 'POST' }), '删除对话')
+export async function resetSession(botId = 'default'): Promise<ResetView> {
+  return readJson<ResetView>(await fetch(botUrl('/api/session/reset', botId), { method: 'POST' }), '删除对话')
 }
 
 /**
@@ -189,8 +197,8 @@ export async function resetSession(): Promise<ResetView> {
  *
  * @returns the resident conversation, the state directory and the memory run.
  */
-export async function fetchDebug(): Promise<DebugView> {
-  return readJson<DebugView>(await fetch(BASE + '/api/debug'), '读取调试信息')
+export async function fetchDebug(botId = 'default'): Promise<DebugView> {
+  return readJson<DebugView>(await fetch(botUrl('/api/debug', botId)), '读取调试信息')
 }
 
 /**
@@ -202,8 +210,8 @@ export async function fetchDebug(): Promise<DebugView> {
  *
  * @returns what the dream wrote.
  */
-export async function runDream(): Promise<DreamView> {
-  return readJson<DreamView>(await fetch(BASE + '/api/dream', { method: 'POST' }), '做梦')
+export async function runDream(botId = 'default'): Promise<DreamView> {
+  return readJson<DreamView>(await fetch(botUrl('/api/dream', botId), { method: 'POST' }), '做梦')
 }
 
 /**
@@ -211,8 +219,8 @@ export async function runDream(): Promise<DreamView> {
  *
  * @returns providers and the routes that failed.
  */
-export async function fetchModels(): Promise<ModelCatalog> {
-  return readJson<ModelCatalog>(await fetch(BASE + '/api/models'), '读取模型')
+export async function fetchModels(botId = 'default'): Promise<ModelCatalog> {
+  return readJson<ModelCatalog>(await fetch(botUrl('/api/models', botId)), '读取模型')
 }
 
 /**
@@ -229,8 +237,8 @@ export interface SourceReport {
 }
 
 /** Read what each live source says about itself, and which kinds exist at all. */
-export async function fetchSources(): Promise<SourceReport> {
-  const body = await readJson<SourceReport>(await fetch(BASE + '/api/sources'), '读取适配器状态')
+export async function fetchSources(botId = 'default'): Promise<SourceReport> {
+  const body = await readJson<SourceReport>(await fetch(botUrl('/api/sources', botId)), '读取适配器状态')
   return { sources: body.sources ?? [], kinds: body.kinds ?? [] }
 }
 
@@ -240,8 +248,8 @@ export async function fetchSources(): Promise<SourceReport> {
  * @param kind - source kind, e.g. `onebot`.
  * @param instance - configured instance name.
  */
-export async function reconnectSource(kind: string, instance: string): Promise<void> {
-  const response = await fetch(BASE + '/api/sources/' + encodeURIComponent(kind) + '/' + encodeURIComponent(instance) + '/reconnect', { method: 'POST' })
+export async function reconnectSource(kind: string, instance: string, botId = 'default'): Promise<void> {
+  const response = await fetch(botUrl('/api/sources/' + encodeURIComponent(kind) + '/' + encodeURIComponent(instance) + '/reconnect', botId), { method: 'POST' })
   await readJson<{ ok: boolean }>(response, '重连适配器')
 }
 
@@ -250,8 +258,8 @@ export async function reconnectSource(kind: string, instance: string): Promise<v
  *
  * @returns one list per schema role that has one.
  */
-export async function fetchChoices(): Promise<ChoiceTable> {
-  return readJson<ChoiceTable>(await fetch(BASE + '/api/choices'), '读取可选项')
+export async function fetchChoices(botId = 'default'): Promise<ChoiceTable> {
+  return readJson<ChoiceTable>(await fetch(botUrl('/api/choices', botId)), '读取可选项')
 }
 
 /**
@@ -269,10 +277,11 @@ export async function saveSettings(
   ns: string,
   patch: Record<string, unknown>,
   revision: string,
+  botId = 'default',
 ): Promise<SaveResult> {
   let response: Response
   try {
-    response = await fetch(BASE + '/api/settings/' + encodeURIComponent(ns), {
+    response = await fetch(botUrl('/api/settings/' + encodeURIComponent(ns), botId), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patch, revision }),
@@ -395,9 +404,9 @@ export type FlowEntryView = FlowInboundView | FlowOutboundView | FlowDispatchVie
  * @param limit - how many rows to ask for.
  * @returns what arrived, what was delegated, and what left.
  */
-export async function fetchFlow(limit = 80): Promise<readonly FlowEntryView[]> {
+export async function fetchFlow(limit = 80, botId = 'default'): Promise<readonly FlowEntryView[]> {
   const body = await readJson<{ flow?: FlowEntryView[] }>(
-    await fetch(BASE + '/api/flow?limit=' + String(limit)),
+    await fetch(botUrl('/api/flow?limit=' + String(limit), botId)),
     '读取消息轨迹',
   )
   return body.flow ?? []
@@ -415,8 +424,9 @@ export async function postTicketAction(
   id: string,
   action: 'cancel' | 'retry',
   body: unknown = {},
+  botId = 'default',
 ): Promise<void> {
-  const response = await fetch(BASE + '/api/tickets/' + encodeURIComponent(id) + '/' + action, {
+  const response = await fetch(botUrl('/api/tickets/' + encodeURIComponent(id) + '/' + action, botId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

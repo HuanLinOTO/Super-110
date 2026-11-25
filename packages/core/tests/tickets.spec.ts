@@ -127,6 +127,16 @@ describe('TicketBoard', () => {
     expect(board.delivered(draft().threads[0]!.thread)?.id).toBe('tk-1')
   })
 
+  it('does not treat a conclusion for a newer command as delivery of the earlier ticket', () => {
+    const board = new TicketBoard()
+    const [subscription] = draft().threads
+    const earlier = { ...subscription!.thread, replyToMessageId: 'one' }
+    board.create(draft({ threads: [{ ...subscription!, thread: earlier }] }), NOW)
+    board.report('tk-1', { kind: 'ready', text: '结果', at: NOW + 1 }, NOW + 1)
+    expect(board.delivered({ ...earlier, replyToMessageId: 'two' })).toBeUndefined()
+    expect(board.delivered(earlier)?.id).toBe('tk-1')
+  })
+
   it('filters by status and by thread', () => {
     const board = new TicketBoard()
     board.create(draft({ id: 'tk-1' }), NOW)

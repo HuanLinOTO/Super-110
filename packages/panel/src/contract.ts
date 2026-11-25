@@ -404,6 +404,15 @@ export interface WebServerService {
   register(route: WebServerRoute): () => void
 }
 
+export interface PanelBotRegistry {
+  list(): readonly string[]
+  get(id: string): PanelService | undefined
+}
+
+export interface PanelConnection {
+  requestRejection(request: PanelRequest): number | undefined
+}
+
 /**
  * A request, as much of it as a route needs.
  *

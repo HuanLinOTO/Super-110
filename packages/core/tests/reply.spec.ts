@@ -192,6 +192,18 @@ describe('ReplyOrchestrator', () => {
     expect(w.sent.map((sent) => sent.message.text).join(' ').replace(/\s+/g, '')).toBe(long.replace(/\s+/g, ''))
   })
 
+  it('preserves a correlated reply as one message and marks progress', async () => {
+    const w = wire()
+    const correlated = { ...thread, replyToMessageId: 'one' }
+    const text = '一句话。'.repeat(40)
+    await w.reply.send({ thread: correlated, kind: 'conclusion', text })
+    await w.reply.send({ thread: correlated, kind: 'progress', text: 'working' })
+    expect(w.sent).toEqual([
+      { thread: correlated, message: { text } },
+      { thread: correlated, message: { text: 'working', progress: true } },
+    ])
+  })
+
   it('does not split a code review, where the paragraphs are the point', async () => {
     const w = wire('github')
     const body = '这次改动把票据的出口补上了。'.repeat(20)

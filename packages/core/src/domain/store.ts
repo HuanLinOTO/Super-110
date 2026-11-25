@@ -53,6 +53,7 @@ export const SEEN_DOMAIN = defineDomain({
   layout: 'per-record',
   tables: {
     thread: domainTable<string, SeenThread>(z.object({
+      botId: z.string().min(1).optional(),
       key: z.string().min(1),
       thread: threadRefSchema,
       /** Epoch milliseconds of the most recent message heard there. */
@@ -87,6 +88,7 @@ export function seenRecordKey(thread: ThreadRef): string {
 
 /** One remembered conversation, as it is written down. */
 export interface SeenThread {
+  readonly botId?: string | undefined
   readonly key: string
   readonly thread: ThreadRef
   readonly at: number

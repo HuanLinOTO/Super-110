@@ -35,6 +35,8 @@ export type OutboundAttachmentRef = string | OutboundAttachment
 
 /** One chunk of a reply on the way out. */
 export interface OutboundMessage {
+  /** Whether a correlated reply is an update rather than the final answer. */
+  progress?: boolean
   /** Prose for people. Empty when the reply is attachments only. */
   text?: string
   /** Pictures and documents the source should attach, in order. */
@@ -91,6 +93,8 @@ export type InboundEvent = Omit<Trigger, 'id' | 'receivedAt'> & {
 export interface SourceHost {
   /** Report one inbound event. Always resolves: admission is the core's decision. */
   ingest(event: InboundEvent): Promise<void>
+  /** A conclusion accepted after the original delivery call returned an error. */
+  onReplyDelivered?(thread: ThreadRef): void
   /** Source-scoped logging; the source never reaches for a logger itself. */
   log(level: 'info' | 'warn' | 'error', message: string, detail?: unknown): void
 }

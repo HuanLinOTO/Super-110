@@ -231,7 +231,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.events.at(-1)).toEqual({ type: 'session.reply', commandId: 'unready', leaseId: 'l2', body: 'answer' })
   expect(names.get(firstSession)).toBe('First')
   const original = h.core.bots.get(create.botId)!
-  f.queue.push(command('worker-request', 'w1'))
+  const originalRequest = 'Write the full table.\n  发布完整 UTF-8 artifact, including all five rows.'
+  f.queue.push({ ...command('worker-request', 'w1'), body: originalRequest })
   await vi.waitFor(() => expect(calls).toHaveLength(3))
   const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket' })
   expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
@@ -267,6 +268,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
     if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
     expect(body).toContain('Keep working on this ticket')
+    expect(body).toContain('【用户原话】\n' + originalRequest)
     publish('正在检查'.repeat(2000))
     await worker.artifact('findings.md', '# Findings')
     return { status: 'blocked', body: 'Which version?' }

@@ -17,7 +17,18 @@ export interface MessageCommand {
   body: string
 }
 
-export type BridgeCommand = MessageCommand |
+export interface WorkerResultCommand {
+  type: 'worker.result'
+  id: string
+  leaseId: string
+  botId: string
+  sessionId: string
+  requestId: string
+  status: 'completed' | 'failed' | 'blocked'
+  body: string
+}
+
+export type BridgeCommand = MessageCommand | WorkerResultCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; model?: { provider: string; model: string } } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
@@ -55,7 +66,12 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status } = (raw ?? {}) as Record<string, unknown>
+  if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
+      typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
+      (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
+    return { type, id, leaseId, botId, sessionId, requestId, status, body }
+  }
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }
     if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
@@ -73,7 +89,7 @@ function readCommand(raw: unknown): BridgeCommand {
   throw new Error('invalid NearBot command')
 }
 
-function validateText(text: string, field: string, limit: number): string {
+export function validateText(text: string, field: string, limit: number): string {
   text = text.trim()
   if (!text || Buffer.byteLength(text, 'utf8') > limit) {
     throw new Error(`NearBot ${field} must contain 1–${limit} UTF-8 bytes`)
@@ -104,11 +120,17 @@ export class NearBotBridge {
   }
 
   async poll(signal: AbortSignal, accept: (command: BridgeCommand) => Promise<void>, warn: (message: string) => void): Promise<void> {
+    return this.pollCommands(signal, readCommand, accept, warn)
+  }
+
+  async pollCommands<T>(
+    signal: AbortSignal, parse: (raw: unknown) => T, accept: (command: T) => Promise<void>, warn: (message: string) => void,
+  ): Promise<void> {
     let backoff = 1000
     while (!signal.aborted) {
       try {
         const res = await this.post('commands', signal, 20_000)
-        if (res.status === 200) await accept(readCommand(await res.json().catch(() => undefined)))
+        if (res.status === 200) await accept(parse(await res.json().catch(() => undefined)))
         else if (res.status !== 204) await this.fail(res, 'commands')
         backoff = 1000
         this.link = 'up'
@@ -196,7 +218,7 @@ export class NearBotSource implements Source {
     this.bridge.link = 'down'
   }
 
-  async accept(command: MessageCommand): Promise<void> {
+  async accept(command: MessageCommand, recover?: (thread: ThreadRef) => boolean): Promise<void> {
     this.activeSignal()
     const remoteBot = this.config.managedBotId ?? this.state.remoteBot
     if (remoteBot !== undefined && remoteBot !== command.botId) {
@@ -216,9 +238,14 @@ export class NearBotSource implements Source {
     }
     this.state.commands.set(command.id, { sessionId: command.sessionId, leaseId: command.leaseId })
     this.inbound.hit()
+    const thread = {
+      ...(this.config.managedBotId === undefined ? {} : { botId: this.config.managedBotId }),
+      source: this.kind, instance: this.instance, channel: 'session', channelId: command.sessionId, replyToMessageId: command.id,
+    }
+    if (recover?.(thread)) return
     await this.host.ingest({
       eventId: command.id,
-      thread: { source: this.kind, instance: this.instance, channel: 'session', channelId: command.sessionId, replyToMessageId: command.id },
+      thread,
       sender: { id: command.sessionId, name: 'NearBot user' },
       text: command.body,
       attachments: [],

@@ -27,6 +27,7 @@
     "@super110/adaptor-wecom": "link:/opt/super-110/packages/adaptor-wecom",
     "@super110/adaptor-qqbot": "link:/opt/super-110/packages/adaptor-qqbot",
     "@super110/adaptor-github": "link:/opt/super-110/packages/adaptor-github",
+    "@super110/adaptor-nearbot": "link:/opt/super-110/packages/adaptor-nearbot",
     "dsh-neartoken": "^0.24.0"
   },
   "dsh": {
@@ -50,6 +51,7 @@
         "@super110/adaptor-qqbot",
         "@super110/adaptor-dingtalk",
         "@super110/adaptor-github",
+        "@super110/adaptor-nearbot",
         "dsh-neartoken"
       ]
     }

@@ -1,0 +1,9 @@
+- id: super110-core
+  disabled: true
+- id: super110-nearbot
+  disabled: true
+- id: super110-panel
+  disabled: true
+- insert:
+    - id: super110-nearbot-worker
+      name: '@super110/adaptor-nearbot/worker'

@@ -7,7 +7,16 @@
 set -eu
 
 DSH_HOME="${DSH_HOME:-/srv/super110-dsh}"
+export DSH_HOME
 PROFILE="${SUPER110_PROFILE:-prod}"
+WORKER_PATCH=""
+if [ "${1:-}" = "--worker" ]; then
+  : "${NEARBOT_URL:?NEARBOT_URL is required}"
+  : "${NEARBOT_WORKER_TOKEN:?NEARBOT_WORKER_TOKEN is required}"
+  : "${NEARBOT_SESSION_ID:?NEARBOT_SESSION_ID is required}"
+  PROFILE="${SUPER110_PROFILE:-worker}"
+  WORKER_PATCH="/opt/profile-seed/nearbot-worker.patch.yml"
+fi
 TARGET="$DSH_HOME/profiles/$PROFILE"
 
 if [ "${SUPER110_RESET_PROFILE:-0}" = "1" ] || [ ! -d "$TARGET" ]; then
@@ -38,6 +47,9 @@ LOCAL_PATCH="${SUPER110_LOCAL_PATCH:-$DSH_HOME/local.patch.yml}"
 if [ -f "$LOCAL_PATCH" ]; then
   echo "[super110] local overlay: $LOCAL_PATCH"
   PATCH_ARGS="--patch $LOCAL_PATCH"
+fi
+if [ -n "$WORKER_PATCH" ]; then
+  PATCH_ARGS="$PATCH_ARGS --patch $WORKER_PATCH"
 fi
 
 echo "[super110] dsh $(dsh --version 2>/dev/null || echo '?') / DSH_HOME=$DSH_HOME / profile=$PROFILE"

@@ -195,6 +195,31 @@ describe('reply routing when several conversations wait', () => {
     worker.resolve({ stopReason: 'completed', output: [] })
   })
 
+  it('pairs a late answer with the delivered question, not a newer undelivered question', async () => {
+    const first = Promise.withResolvers<WorkerResult>()
+    const second = Promise.withResolvers<WorkerResult>()
+    const turns = [first, second]
+    const h = await readyWith({}, () => turns.shift()!.promise)
+    const initial = { ...groupA, replyToMessageId: 'one' }
+    const answer = { ...groupA, replyToMessageId: 'two' }
+    await h.service.ingest('mem', 'default', event(initial, { eventId: 'one' }))
+    const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    expect(await h.reply.execute({ text: '要哪种格式？' })).toMatchObject({ ok: true })
+    first.resolve({ stopReason: 'completed', output: [] })
+    await vi.waitFor(async () => {
+      await h.service.retryTicket(id)
+      expect(turns).toHaveLength(0)
+    })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要用哪种语言？', needReply: true })
+    await h.service.ingest('mem', 'default', event(answer, { eventId: 'two', text: '用纯文本' }))
+    expect(await h.definitions.get('super110_tell')!.execute({
+      ticket_id: id, message: '用纯文本', reply_to: 'mem:default:group:100#reply=two',
+    })).toMatchObject({ ok: true })
+    expect(h.workerMessages).toEqual([expect.stringContaining('Clarification — Q: 要哪种格式？\nA: 用纯文本')])
+    second.resolve({ stopReason: 'completed', output: [] })
+  })
+
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

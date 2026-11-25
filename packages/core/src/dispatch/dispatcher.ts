@@ -236,7 +236,7 @@ export class Dispatcher {
     if (answer === undefined) return this.send(ticket, sessionId, message)
 
     if (board.hasReplyClaim(id, answer)) return { ok: false, reason: 'answer-claimed' }
-    const question = ticket.reports.findLast((report) => report.kind === 'blocked')?.text
+    const question = board.followupQuestion(id, answer)?.text
     if (question === undefined) return { ok: false, reason: 'not-awaiting-answer' }
     const task = (ticket.plan ?? buildWorkerTask(ticket)) + '\n\n'
     const pending = board.update(id, (current) => ({

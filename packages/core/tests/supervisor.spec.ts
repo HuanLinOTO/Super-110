@@ -489,7 +489,7 @@ describe('startup recovery', () => {
     const h = harness({
       config: { listenMode: 'denylist', listen: [] },
       tickets: [ticket({
-        threads: [{ key: threadKey(initial), thread: initial, awaitingFollowup: true }],
+        threads: [{ key: threadKey(initial), thread: initial, awaitingFollowup: { kind: 'blocked', text: '要哪种格式？', at: 0 } }],
         workerSessionId: 'previous-worker',
         plan: originalTask + 'Clarification — Q: 要哪种格式？\nA: 用纯文本',
         clarificationDelivery: { thread: answer, planOffset: originalTask.length },

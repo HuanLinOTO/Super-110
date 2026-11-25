@@ -200,7 +200,7 @@ export const ticketSchema = z.object({
       /** Context-only subscriptions deliver messages but hand over no ownership. */
       contextOnly: z.boolean().optional(),
       /** A clarification consumed this command's reply; the worker needs a follow-up. */
-      awaitingFollowup: z.literal(true).optional(),
+      awaitingFollowup: z.union([reportSchema, z.literal(true).transform(() => undefined)]).optional(),
     }),
   ),
   originTriggerId: z.string().min(1),

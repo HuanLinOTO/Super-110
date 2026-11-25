@@ -113,14 +113,26 @@ export class TicketBoard {
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
   }
 
-  expectFollowup(thread: ThreadRef): void {
-    if (thread.replyToMessageId === undefined) return
+  clarificationFor(thread: ThreadRef): { id: string; question: Report } | undefined {
+    if (thread.replyToMessageId === undefined) return undefined
     const ticket = this.replyTicket(thread, 'blocked')
     const key = threadKey(thread)
-    if (ticket === undefined || !ticket.threads.some((entry) => entry.key === key && !entry.contextOnly)) return
+    const question = ticket?.reports.at(-1)
+    if (ticket === undefined || question === undefined ||
+        !ticket.threads.some((entry) => entry.key === key && !entry.contextOnly)) return undefined
+    return { id: ticket.id, question }
+  }
+
+  expectFollowup(thread: ThreadRef, delivered = this.clarificationFor(thread)): void {
+    if (delivered === undefined) return
+    const key = threadKey(thread)
+    const ticket = this.tickets.get(delivered.id)
+    if (ticket?.status !== 'open') return
     this.update(ticket.id, (current) => ({
       ...current,
-      threads: current.threads.map((entry) => entry.key === key ? { ...entry, awaitingFollowup: true } : entry),
+      threads: current.threads.map((entry) =>
+        entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId
+          ? { ...entry, awaitingFollowup: delivered.question } : entry),
     }))
   }
 
@@ -128,10 +140,15 @@ export class TicketBoard {
     const ticket = this.tickets.get(id)
     if (ticket?.status !== 'open') return false
     if (thread === undefined) return ticket.threads.some((entry) => entry.awaitingFollowup)
-    if (thread.replyToMessageId === undefined) return false
+    return this.followupQuestion(id, thread) !== undefined
+  }
+
+  followupQuestion(id: string, thread: ThreadRef): Report | undefined {
+    const ticket = this.tickets.get(id)
+    if (ticket?.status !== 'open' || thread.replyToMessageId === undefined) return undefined
     const key = threadKey(thread)
-    return ticket.threads.some((entry) => entry.key === key && entry.awaitingFollowup &&
-      entry.thread.replyToMessageId !== thread.replyToMessageId)
+    return ticket.threads.find((entry) => entry.key === key && entry.awaitingFollowup !== undefined &&
+      entry.thread.replyToMessageId !== thread.replyToMessageId)?.awaitingFollowup
   }
 
   hasReplyClaim(id: string, thread: ThreadRef): boolean {

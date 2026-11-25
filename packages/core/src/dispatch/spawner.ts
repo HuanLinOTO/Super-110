@@ -157,18 +157,19 @@ export function buildWorkerTask(
     Math.max(0, sections.length - 1) * Buffer.byteLength(sectionSeparator)
   const protectedBytes = sections.reduce((sum, { bytes, minimum, current }) => sum + (current ? bytes.length : minimum), 0)
   const artifacts = prior?.artifacts ?? []
-  const inventory = budgetArtifactInventory(
-    artifacts, proseBudget - proseOverhead - protectedBytes - Buffer.byteLength(sectionSeparator),
-  )
-  const inventoryBytes = inventory === undefined ? 0 : Buffer.byteLength(sectionSeparator + inventory.text)
+  const inventoryFloor = budgetArtifactInventory(artifacts, Math.min(reservedSectionBytes,
+    proseBudget - proseOverhead - protectedBytes - Buffer.byteLength(sectionSeparator)))
+  const floorBytes = inventoryFloor === undefined ? 0 : Buffer.byteLength(sectionSeparator + inventoryFloor.text)
   const prose = budgetTaskSections(
-    inventory === undefined ? sections : sections.map((section) =>
+    inventoryFloor === undefined ? sections : sections.map((section) =>
       section.current ? { ...section, minimum: section.bytes.length } : section),
-    proseBudget - proseOverhead - inventoryBytes,
+    proseBudget - proseOverhead - floorBytes,
   )
   const task = prose === '' ? routing : header + prose
+  const artifactBudget = byteLimit - Buffer.byteLength(task + sectionSeparator)
+  const inventory = budgetArtifactInventory(artifacts, artifactBudget)
   if (inventory === undefined) return task
-  const bodyBudget = byteLimit - Buffer.byteLength(task) - inventoryBytes
+  const bodyBudget = artifactBudget - Buffer.byteLength(inventory.text)
   return task + sectionSeparator + renderArtifactInventory(inventory, artifacts, bodyBudget)
 }
 
@@ -206,10 +207,13 @@ function budgetTaskSections(prose: readonly ReturnType<typeof taskSection>[], av
   }).join(sectionSeparator)
 }
 
-const artifactHeading = '上一轮的产物（可按需用提供的正文在当前工作区重建；截断部分不代表原文件完整内容）：\n'
+function artifactHeading(count: number): string {
+  return `上一轮的产物（共 ${count} 个；可在当前工作区重建，截断正文不是完整文件）：\n`
+}
 
 function budgetArtifactInventory(artifacts: readonly WorkerArtifact[], byteLimit: number) {
-  const available = byteLimit - Buffer.byteLength(artifactHeading)
+  const heading = artifactHeading(artifacts.length)
+  const available = byteLimit - Buffer.byteLength(heading)
   if (artifacts.length === 0 || available <= 0) return undefined
   const names = artifacts.map(({ name }) => '文件名：' + JSON.stringify(name))
   const nameBytes = Buffer.byteLength(names.join(sectionSeparator))
@@ -225,9 +229,9 @@ function budgetArtifactInventory(artifacts: readonly WorkerArtifact[], byteLimit
     }
     const summary = omitted(names.length - prefix)
     if (used + Buffer.byteLength(summary) > available) return undefined
-    return { text: artifactHeading + [...names.slice(0, prefix), summary].join(sectionSeparator), names: undefined }
+    return { text: heading + [...names.slice(0, prefix), summary].join(sectionSeparator), names: undefined }
   }
-  return { text: artifactHeading + names.join(sectionSeparator), names }
+  return { text: heading + names.join(sectionSeparator), names }
 }
 
 function renderArtifactInventory(
@@ -247,7 +251,7 @@ function renderArtifactInventory(
     remaining -= 1 + Buffer.byteLength(body)
     renderedFiles[index] += '\n' + body
   }
-  return artifactHeading + renderedFiles.join(sectionSeparator)
+  return artifactHeading(artifacts.length) + renderedFiles.join(sectionSeparator)
 }
 
 function fitSection(bytes: Buffer, limit: number): string {

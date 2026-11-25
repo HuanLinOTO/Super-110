@@ -252,6 +252,22 @@ describe('Dispatcher dispatch', () => {
     expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
   })
 
+  it('keeps a small artifact inventory but gives prior findings and Q/A the remaining prose budget', () => {
+    const ticket = { ...request({ goal: 'Extend the report' }), id: 'ticket-1' }
+    const clarifications = 'Q: Which sample?\nA: Use the complete sample.'
+    const prior = {
+      sessionId: 'prior-session', request: 'Prior request', result: 'R'.repeat(12_000), clarifications,
+      artifacts: Array.from({ length: 100 }, (_, i) => ({ name: `previous-file-${i}.md`, body: 'Artifact body' })),
+    }
+    const task = buildWorkerTask(ticket, undefined, 'Current request', 2048, prior)
+    expect(task).toContain('【用户原话】\nCurrent request')
+    expect(task).toContain('【任务目标】\nExtend the report')
+    expect(task).toMatch(/上一轮的 Worker 结果：\nR{1000,}…/)
+    expect(task).toContain(clarifications)
+    expect(task).toMatch(/上一轮的产物（共 100 个[^\n]*\n文件名："previous-file-0.md"[\s\S]*…另有 \d+ 个产物$/)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(2048)
+  })
+
   it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
     const labels = ['【用户原话】', '【任务目标】', '上一轮的请求：', '上一轮的 Worker 结果：', '上一轮的澄清问答：', '【上下文】']
     const codepoints = ['⛅', '界', '梨', '🍐', '答', '📝']

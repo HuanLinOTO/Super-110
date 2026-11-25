@@ -245,18 +245,18 @@ describe('a turn that ends without using the tool', () => {
     expect(h.delivered).toHaveLength(0)
   })
 
-  it('does not retry a command that updated an existing ticket', async () => {
+  it.each(['retry', 'cancel'])('re-prompts when %s does not answer the new command', async (action) => {
     const h = await ready()
-    await h.service.ingest('mem', 'default', event(groupA))
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'original' }))
     const { ticket_id } = await h.definitions.get('super110_dispatch')!.execute({ goal: '查请求' })
     h.goIdle()
     await settle()
-    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'retry' }))
-    expect(await h.definitions.get('super110_retry')!.execute({ ticket_id })).toMatchObject({ ok: true })
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: action }))
+    expect(await h.definitions.get('super110_' + action)!.execute({ ticket_id })).toMatchObject({ ok: true })
     const beforeIdle = h.inbox.length
     h.goIdle()
     await settle()
-    expect(h.inbox).toHaveLength(beforeIdle)
+    expect(h.inbox.slice(beforeIdle)).toEqual([expect.stringContaining('mem:default:group:100#reply=' + action)])
   })
 
   it('does not retry a command whose clarification answer was queued by tell', async () => {

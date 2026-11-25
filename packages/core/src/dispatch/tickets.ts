@@ -117,15 +117,7 @@ export class TicketBoard {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  clarificationFor(thread: ThreadRef): { id: string; question: Report } | undefined {
-    const ticket = this.replyCandidates(thread).find((entry) => entry.reports.at(-1)?.kind === 'blocked')
-    const question = ticket?.reports.at(-1)
-    if (ticket === undefined || question === undefined) return undefined
-    return { id: ticket.id, question }
-  }
-
-  expectFollowup(thread: ThreadRef, delivered = this.clarificationFor(thread)): void {
-    if (delivered === undefined) return
+  expectFollowup(thread: ThreadRef, delivered: { id: string; question: Report }): void {
     const key = threadKey(thread)
     const ticket = this.tickets.get(delivered.id)
     if (ticket?.status !== 'open') return

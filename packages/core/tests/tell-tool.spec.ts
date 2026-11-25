@@ -93,9 +93,10 @@ async function clarification(h: ReturnType<typeof harness>, command: string) {
     threads: [{ key: threadKey(initial), thread: initial }],
     originTriggerId: command,
   })
-  h.board.report(ticket.id, { kind: 'blocked', text: '要哪种格式？', at: NOW }, NOW)
+  const question = { kind: 'blocked', text: '要哪种格式？', at: NOW } as const
+  h.board.report(ticket.id, question, NOW)
   await finishedFirstTurn(h)
-  h.board.expectFollowup(initial)
+  h.board.expectFollowup(initial, { id: ticket.id, question })
   return ticket.id
 }
 
@@ -172,10 +173,11 @@ describe('Dispatcher.tell', () => {
       threads: [{ key: threadKey(initial), thread: initial }],
       originTriggerId: 'request',
     })
-    h.board.report(first.id, { kind: 'blocked', text: '要哪种格式？', at: NOW }, NOW)
+    const question = { kind: 'blocked', text: '要哪种格式？', at: NOW } as const
+    h.board.report(first.id, question, NOW)
     await finishedFirstTurn(h)
     expect(h.board.get(first.id)?.reports.at(-1)?.kind).toBe('blocked')
-    h.board.expectFollowup(initial)
+    h.board.expectFollowup(initial, { id: first.id, question })
     await dispatched(h, '占用唯一的槽位')
     expect(await h.dispatcher.tell(first.id, '用纯文本', answer)).toEqual({ ok: true, woken: false, queued: true })
     expect(h.sends).toEqual([])

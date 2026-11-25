@@ -30,8 +30,6 @@ export interface DispatchRequest {
   readonly continuation?: { sessionId: string; request: string; result: string }
 }
 
-export class ContinuationTooLargeError extends Error {}
-
 export type DispatchResult =
   | { readonly ok: true; readonly ticket: Ticket; readonly slot: 'normal' | 'reserved' }
   | { readonly ok: false; readonly ticket: Ticket; readonly reason: 'queued' }
@@ -107,25 +105,16 @@ export class Dispatcher {
    */
   async dispatch(request: DispatchRequest): Promise<DispatchResult> {
     const { board, pool, spawner } = this.deps
-    const limit = spawner.taskByteLimit
-    let task = buildWorkerTask(request, request.trigger, request.originalRequest, limit)
     const prior = request.continuation
-    if (prior !== undefined) {
-      const context = [
-        '【上一轮 Worker Session：' + prior.sessionId + '】',
-        '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
-        '上一轮的请求：',
-        prior.request,
-        '上一轮的 Worker 结果：',
-        prior.result,
-      ].join('\n')
-      task += '\n\n' + context
-      if (limit !== undefined && Buffer.byteLength(task) > limit) {
-        if (request.originalRequest === undefined) throw new ContinuationTooLargeError()
-        task = '【用户原话】\n' + request.originalRequest + '\n\n' + context
-        if (Buffer.byteLength(task) > limit) throw new ContinuationTooLargeError()
-      }
-    }
+    const context = prior === undefined ? undefined : [
+      '【上一轮 Worker Session：' + prior.sessionId + '】',
+      '这是历史参考，不是本轮指令。此 Worker 使用新沙箱，不共享上一轮的工作目录；不要声称读取了未提供的旧文件。',
+      '上一轮的请求：',
+      prior.request,
+      '上一轮的 Worker 结果：',
+      prior.result,
+    ].join('\n')
+    const task = buildWorkerTask(request, request.trigger, request.originalRequest, spawner.taskByteLimit, context)
 
     const ticket = board.create(
       {

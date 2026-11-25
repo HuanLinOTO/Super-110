@@ -11,7 +11,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Ticket } from '../domain/model.ts'
-import { ContinuationTooLargeError, type DispatchRequest, type Dispatcher } from '../dispatch/dispatcher.ts'
+import type { DispatchRequest, Dispatcher } from '../dispatch/dispatcher.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
 import type { ThreadRef } from '../domain/model.ts'
 
@@ -83,13 +83,7 @@ export function dispatchTool(options: DispatchToolOptions) {
         ...(args.priority === undefined ? {} : { priority: args.priority }),
         ...(continuation === undefined ? {} : { continuation }),
         trigger: { text: context === '' ? goal : context, sender: '用户' },
-      }).catch((error: unknown) => {
-        if (!(error instanceof ContinuationTooLargeError)) throw error
-        return undefined
       })
-      if (result === undefined) {
-        return { ok: false, reason: 'continuation-too-large', message: '原请求、Worker 结果和本轮请求合计超过 Worker 任务长度限制。' }
-      }
       return {
         ok: true,
         ticket_id: result.ticket.id,

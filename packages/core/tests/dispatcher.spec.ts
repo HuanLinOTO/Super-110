@@ -214,6 +214,19 @@ describe('Dispatcher dispatch', () => {
     expect(buildWorkerTask(ticket, undefined, original, Buffer.byteLength(prose), continuation)).toBe(prose)
   })
 
+  it('reserves the artifact names even when a long prior report fills the prose budget', () => {
+    const ticket = { ...request({ goal: 'Extend the report' }), id: 'ticket-1' }
+    const prior = {
+      sessionId: 'prior-session', request: 'Prior request', result: '旧'.repeat(16_000),
+      artifacts: [{ name: 'first.md', body: 'First body' }, { name: '明细.md', body: 'Second body' }],
+    }
+    const task = buildWorkerTask(ticket, undefined, 'Current request', 1024, prior)
+    expect(task).toContain('【用户原话】\nCurrent request')
+    expect(task).toMatch(/上一轮的 Worker 结果：\n旧+…/)
+    expect(task).toMatch(/文件名："first.md"\n\n文件名："明细.md"$/)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
+  })
+
   it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
     const labels = ['【用户原话】', '【任务目标】', '上一轮的请求：', '上一轮的 Worker 结果：', '上一轮的澄清问答：', '【上下文】']
     const codepoints = ['⛅', '界', '梨', '🍐', '答', '📝']

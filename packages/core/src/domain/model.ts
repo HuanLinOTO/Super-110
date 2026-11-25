@@ -201,6 +201,8 @@ export const ticketSchema = z.object({
       contextOnly: z.boolean().optional(),
       /** A clarification consumed this command's reply; the worker needs a follow-up. */
       awaitingFollowup: z.union([reportSchema, z.literal(true).transform(() => undefined)]).optional(),
+      /** Monotonic question delivery identity within a thread without message-specific replies. */
+      clarificationSequence: z.number().int().positive().optional(),
     }),
   ),
   originTriggerId: z.string().min(1),

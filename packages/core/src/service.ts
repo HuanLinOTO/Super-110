@@ -870,8 +870,8 @@ export class Orchestrator {
     // conversation from re-litigating the request on every follow-up.
     const followers = this.board.followers(trigger.thread).filter((id) => {
       const ticket = this.board.get(id)
-      return ticket?.workerSessionId !== undefined && !(trigger.thread.replyToMessageId !== undefined &&
-        (this.board.awaitsFollowup(id) || ticket.reports.at(-1)?.kind === 'blocked'))
+      return ticket?.workerSessionId !== undefined &&
+        !this.board.awaitsFollowup(id) && ticket.reports.at(-1)?.kind !== 'blocked'
     })
     if (followers.length > 0) {
       const text = renderInbound({
@@ -1096,7 +1096,7 @@ export class Orchestrator {
     const only = threads.size === 1 ? [...threads.values()][0] : undefined
     this.notify(
       '<notice>下属已经干完，结果还没交给人：' + lines +
-        '。用 super110_status 看它的报告，把结果回给问你的人；已经回过的跳过。</notice>',
+        '。用 super110_status 看它的报告，用 super110_reply 指定 ticket_id 把结果回给问你的人；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
       only,
     )
@@ -1661,17 +1661,13 @@ export class Orchestrator {
     }
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread)
-      if (ticketId === undefined && reply.thread.replyToMessageId !== undefined && candidates.length > 1) {
+      if (ticketId === undefined && candidates.length > 1) {
         return {
           ok: false, reason: 'ambiguous-ticket',
           message: '多张票正在回复这条消息，请指定 ticket_id：' + candidates.map(({ id }) => id).join('、'),
         } as const
       }
-      const ticket = ticketId !== undefined
-        ? candidates.find(({ id }) => id === ticketId)
-        : reply.thread.replyToMessageId === undefined
-          ? candidates.find((entry) => entry.reports.at(-1)?.kind === 'ready')
-          : candidates[0]
+      const ticket = ticketId === undefined ? candidates[0] : candidates.find(({ id }) => id === ticketId)
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }

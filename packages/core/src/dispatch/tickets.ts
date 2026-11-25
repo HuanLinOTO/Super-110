@@ -125,15 +125,20 @@ export class TicketBoard {
   }
 
   expectFollowup(thread: ThreadRef, delivered = this.clarificationFor(thread)): void {
-    if (thread.replyToMessageId === undefined || delivered === undefined) return
+    if (delivered === undefined) return
     const key = threadKey(thread)
     const ticket = this.tickets.get(delivered.id)
     if (ticket?.status !== 'open') return
     this.update(ticket.id, (current) => ({
       ...current,
       threads: current.threads.map((entry) =>
-        entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId
-          ? { ...entry, awaitingFollowup: delivered.question } : entry),
+        !entry.contextOnly && entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId
+          ? {
+              ...entry,
+              awaitingFollowup: delivered.question,
+              ...(thread.replyToMessageId === undefined ? { clarificationSequence: (entry.clarificationSequence ?? 0) + 1 } : {}),
+            }
+          : entry),
     }))
   }
 
@@ -146,13 +151,16 @@ export class TicketBoard {
 
   followupQuestion(id: string, thread: ThreadRef): Report | undefined {
     const ticket = this.tickets.get(id)
-    if (ticket?.status !== 'open' || thread.replyToMessageId === undefined) return undefined
+    if (ticket?.status !== 'open') return undefined
     const key = threadKey(thread)
     return ticket.threads.find((entry) => entry.key === key && entry.awaitingFollowup !== undefined &&
-      entry.thread.replyToMessageId !== thread.replyToMessageId)?.awaitingFollowup
+      (thread.replyToMessageId === undefined
+        ? entry.thread.replyToMessageId === undefined
+        : entry.thread.replyToMessageId !== undefined && entry.thread.replyToMessageId !== thread.replyToMessageId))?.awaitingFollowup
   }
 
   hasReplyClaim(id: string, thread: ThreadRef): boolean {
+    if (thread.replyToMessageId === undefined) return false
     const key = threadKey(thread)
     const matches = (candidate: ThreadRef) => threadKey(candidate) === key && candidate.replyToMessageId === thread.replyToMessageId
     return [...this.tickets.values()].some((ticket) => ticket.id !== id && ticket.status === 'open' && (

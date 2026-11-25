@@ -93,6 +93,8 @@ export type InboundEvent = Omit<Trigger, 'id' | 'receivedAt'> & {
 export interface SourceHost {
   /** Report one inbound event. Always resolves: admission is the core's decision. */
   ingest(event: InboundEvent): Promise<void>
+  /** A conclusion accepted after the original delivery call returned an error. */
+  onReplyDelivered?(thread: ThreadRef): void
   /** Source-scoped logging; the source never reaches for a logger itself. */
   log(level: 'info' | 'warn' | 'error', message: string, detail?: unknown): void
 }

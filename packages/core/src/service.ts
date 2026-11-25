@@ -36,7 +36,7 @@ import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './
 import { landImages } from './inbound/land.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
-import { ReplyOrchestrator } from './outbound/reply.ts'
+import { ReplyOrchestrator, type ReplyKind } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
@@ -268,6 +268,7 @@ export class Orchestrator {
    * A thread stays here until a conclusion goes out for it.
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
+  private readonly settledReplies = new SeenTriggers()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -359,20 +360,7 @@ export class Orchestrator {
             resolveThread: (hint) => this.findReplyTarget(hint),
             awaiting: () => [...this.awaitingReply.values()],
             addressable: () => this.replyTargets(),
-            onReplied: (thread, kind) => {
-              this.repliesSent += 1
-              this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
-              if (kind !== 'conclusion') return
-              const address = replyAddress(thread)
-              this.awaitingReply.delete(address)
-              // The turn's question is answered, so the next wake has to name
-              // its own source instead of inheriting this one: a panel poke
-              // after a delivery must not speak into the last answered group.
-              if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
-                this.turnThread = undefined
-              }
-              this.closeDelivered(thread)
-            },
+            onReplied: (thread, kind) => this.onReplied(thread, kind),
           }),
         )
         const shared = {
@@ -665,6 +653,12 @@ export class Orchestrator {
     const host: SourceHost = {
       ingest: async (event) => {
         await this.ingest(kind, instance, event)
+      },
+      onReplyDelivered: (thread) => {
+        this.onReplied({
+          ...thread, source: kind, instance,
+          ...(this.options.bot === undefined ? {} : { botId: this.botId }),
+        }, 'conclusion')
       },
       log: (level, message, detail) => {
         // Every level is printed: a source that silently fails to connect is
@@ -1632,6 +1626,22 @@ export class Orchestrator {
     return this.view(ended)
   }
 
+  private onReplied(thread: ThreadRef, kind: ReplyKind): void {
+    const address = replyAddress(thread)
+    if (kind === 'conclusion' && thread.replyToMessageId !== undefined) {
+      if (this.settledReplies.has(address)) return
+      this.settledReplies.add(address)
+    }
+    this.repliesSent += 1
+    this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
+    if (kind !== 'conclusion') return
+    this.awaitingReply.delete(address)
+    if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
+      this.turnThread = undefined
+    }
+    this.closeDelivered(thread)
+  }
+
   /**
    * End the ticket whose result a conclusion just delivered.
    *
@@ -1841,11 +1851,11 @@ export class Orchestrator {
    * honest answer is "unknown target, here is the list" rather than the room
    * that happened to be remembered first.
    */
-  private findThread(hint: string, candidates = this.addressable()): ThreadRef | undefined {
+  private findThread(hint: string): ThreadRef | undefined {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
     const short: ThreadRef[] = []
-    for (const thread of candidates) {
+    for (const thread of this.addressable()) {
       if (threadLabel(thread) === trimmed || threadKey(thread) === trimmed) return thread
       if (`${thread.channel}:${thread.channelId}` === trimmed || thread.channelId === trimmed) short.push(thread)
     }
@@ -1864,7 +1874,11 @@ export class Orchestrator {
   private findReplyTarget(hint: string): ThreadRef | undefined {
     const targets = this.replyTargets()
     const exact = targets.find((thread) => replyAddress(thread) === hint.trim())
-    return exact ?? this.findThread(hint, targets.filter((thread) => thread.replyToMessageId === undefined))
+    if (exact !== undefined) return exact
+    const thread = this.findThread(hint)
+    if (thread?.replyToMessageId === undefined) return thread
+    const pending = targets.filter((target) => threadKey(target) === threadKey(thread))
+    return pending.length === 1 ? pending[0] : undefined
   }
 }
 

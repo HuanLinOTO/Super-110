@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
-import { NEARBOT_KIND, NearBotSource, type Credentials } from './source.ts'
+import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
 
 export const name = 'super110-nearbot'
 export const inject = ['super110', 'tools']
@@ -29,10 +29,7 @@ export function apply(ctx: Context, config: Config): void {
   claimSettingsSection(ctx, {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
-  ctx.effect(() => ctx.super110.registerSource({
-    kind: NEARBOT_KIND,
-    create: (instance, raw, host) => new NearBotSource(instance, raw as Credentials, host),
-  }))
+  ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'super110_nearbot_request_approval',
     description: '在当前 Bot 的 NearBot Inbox 创建一项人工审批提议。不执行提议的操作。',

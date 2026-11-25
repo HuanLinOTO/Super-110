@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
 import { renderInbound } from '../src/prompt/persona.ts'
-import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source/contract.ts'
+import type { InboundEvent, OutboundMessage, SourceFactory, SourceHost } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
 function config(): Config {
@@ -43,6 +43,7 @@ interface ToolLike {
 }
 
 function harness(overrides: Partial<Config> = {}) {
+  let sourceHost: SourceHost | undefined
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const definitions = new Map<string, ToolLike>()
   const agent = {
@@ -79,20 +80,23 @@ function harness(overrides: Partial<Config> = {}) {
 
   const source: SourceFactory = {
     kind: 'mem',
-    create: (instance) => ({
-      kind: 'mem',
-      instance,
-      start: async () => {},
-      stop: async () => {},
-      deliver: async (thread, message) => {
-        delivered.push({ thread, message })
-        return { thread }
-      },
-    }),
+    create: (instance, _config, host) => {
+      sourceHost = host
+      return {
+        kind: 'mem',
+        instance,
+        start: async () => {},
+        stop: async () => {},
+        deliver: async (thread, message) => {
+          delivered.push({ thread, message })
+          return { thread }
+        },
+      }
+    },
   }
 
   const service = new Orchestrator({ ctx, config: { ...config(), ...overrides }, stateDir: '/tmp/super110' })
-  return { service, definitions, delivered, source }
+  return { service, definitions, delivered, source, getSourceHost: () => sourceHost! }
 }
 
 function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -126,6 +130,17 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it('retires a conclusion confirmed later by the source, without retiring other commands', async () => {
+    const h = await ready()
+    const earlier = { ...groupA, replyToMessageId: 'one' }
+    await h.service.ingest('mem', 'default', event(earlier, { eventId: 'one' }))
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'two' }, { eventId: 'two' }))
+    expect((await h.reply.execute({ text: 'not yet' }))['reason']).toBe('ambiguous-target')
+    h.getSourceHost().onReplyDelivered?.(earlier)
+    expect((await h.reply.execute({ text: 'two' }))['ok']).toBe(true)
+    expect(h.delivered[0]?.thread.replyToMessageId).toBe('two')
+  })
+
   it('gives each command in a single session its own published reply address', async () => {
     const h = await ready()
     const first = { ...groupA, replyToMessageId: 'one' }
@@ -137,8 +152,9 @@ describe('reply routing when several conversations wait', () => {
     }).match(/reply_to="([^"]+)"/)?.[1]
     expect(address(first)).not.toBe(address(second))
     expect((await h.reply.execute({ text: 'which command?' }))['reason']).toBe('ambiguous-target')
+    expect((await h.reply.execute({ text: 'which command?', to: 'group:100' }))['reason']).toBe('unknown-target')
     expect((await h.reply.execute({ text: 'one', to: address(first) }))['ok']).toBe(true)
-    expect((await h.reply.execute({ text: 'two' }))['ok']).toBe(true)
+    expect((await h.reply.execute({ text: 'two', to: 'group:100' }))['ok']).toBe(true)
     expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
   })
 

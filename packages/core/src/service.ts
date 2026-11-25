@@ -27,7 +27,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
-import { threadKey, threadLabel } from './domain/model.ts'
+import { threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
@@ -1781,7 +1781,10 @@ export class Orchestrator {
    */
   private addressable(): ThreadRef[] {
     const out = new Map<string, ThreadRef>()
-    for (const thread of this.threads.values()) out.set(threadKey(thread), thread)
+    const bound = this.options.bot === undefined ? undefined : new Set(this.router.list())
+    for (const thread of this.threads.values()) {
+      if (bound === undefined || bound.has(threadOwner(thread))) out.set(threadKey(thread), thread)
+    }
     // A denylist names conversations the bot must stay out of, so folding it into
     // the addressable set would hand the model a target it may not speak in.
     if ((this.options.config.listenMode ?? 'allowlist') === 'denylist') return [...out.values()]
@@ -1795,6 +1798,7 @@ export class Orchestrator {
         channel: parsed.channel,
         channelId: parsed.channelId,
       }
+      if (bound !== undefined && !bound.has(threadOwner(thread))) continue
       const key = threadKey(thread)
       if (!out.has(key)) out.set(key, thread)
     }

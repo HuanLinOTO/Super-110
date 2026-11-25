@@ -16,7 +16,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { win32 } from 'node:path'
 import type {
   FeishuApiMessage,
   FeishuBotInfoData,
@@ -366,6 +366,6 @@ export function nameOfUrl(pathOrUrl: string): string {
       // reading rather than giving up the name entirely.
     }
   }
-  const last = basename(pathOrUrl)
+  const last = win32.basename(pathOrUrl)
   return last === '' ? 'attachment' : last
 }

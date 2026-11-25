@@ -13,10 +13,12 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { replyAddress, type ThreadRef } from '../domain/model.ts'
 import { attachmentOf } from '../outbound/reply.ts'
-import type { ReplyKind, ReplyOrchestrator } from '../outbound/reply.ts'
+import type { ReplyInput, ReplyKind, ReplyResult } from '../outbound/reply.ts'
 
 export interface ReplyToolOptions {
-  readonly orchestrator: Pick<ReplyOrchestrator, 'send'>
+  readonly orchestrator: {
+    send(input: ReplyInput, ticketId?: string): Promise<ReplyResult | { readonly ok: false; readonly reason: string; readonly message: string }>
+  }
   /**
    * The conversation the current turn was woken for — where a reply goes when
    * none is named.
@@ -61,6 +63,10 @@ export function replyTool(options: ReplyToolOptions) {
         type: 'string',
         enum: ['progress', 'conclusion'],
         description: 'progress=阶段性跟进（即时发出）；conclusion=这一轮的结论（即时发出，每轮一条）。',
+      },
+      ticket_id: {
+        type: 'string',
+        description: '结论或澄清问题出自哪张票。若多张票共享同一条用户消息，必须用票据号明确指定。',
       },
       attachments: {
         type: 'array',
@@ -139,7 +145,7 @@ export function replyTool(options: ReplyToolOptions) {
         kind,
         ...(args.text === undefined ? {} : { text: args.text }),
         ...(args.attachments === undefined ? {} : { attachments: args.attachments.map(attachmentOf) }),
-      })
+      }, args.ticket_id?.trim())
       if (!result.ok) return { ok: false, reason: result.reason, message: result.message }
       // A conclusion closes the conversation's debt; a progress line does not —
       // a person who got "还在查" has not been answered yet.

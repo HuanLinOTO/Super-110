@@ -220,6 +220,32 @@ describe('reply routing when several conversations wait', () => {
     second.resolve({ stopReason: 'completed', output: [] })
   })
 
+  it.each(['result', 'question'] as const)('attributes a %s to its own ticket when two tickets share one command', async (kind) => {
+    const questionTurn = Promise.withResolvers<WorkerResult>()
+    const resultTurn = Promise.withResolvers<WorkerResult>()
+    const turns = [questionTurn, resultTurn]
+    const h = await readyWith({}, () => turns.shift()!.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'shared' }, { eventId: 'shared' }))
+    const dispatch = h.definitions.get('super110_dispatch')!
+    const questionId = String((await dispatch.execute({ goal: '需要澄清' }))['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    const resultId = String((await dispatch.execute({ goal: '给出结果' }))['ticket_id'])
+    resultTurn.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '已完成' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(resultId)?.latestReport?.kind).toBe('ready'))
+    const isQuestion = kind === 'question'
+    const text = isQuestion ? '要哪种格式？' : '已完成'
+    expect(await h.reply.execute({ text })).toMatchObject({ ok: false, reason: 'ambiguous-ticket' })
+    expect(h.delivered).toHaveLength(0)
+    expect(await h.reply.execute({ text, ticket_id: isQuestion ? questionId : resultId })).toMatchObject({ ok: true })
+    expect(h.service.getTicket(resultId)?.status).toBe(isQuestion ? 'open' : 'ended')
+    expect(h.service.getTicket(questionId)?.status).toBe('open')
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'answer' }, { eventId: 'answer', text: '用纯文本' }))
+    expect(await h.definitions.get('super110_tell')!.execute({
+      ticket_id: questionId, message: '用纯文本', reply_to: 'mem:default:group:100#reply=answer',
+    })).toMatchObject(isQuestion ? { ok: true } : { ok: false, reason: 'not-awaiting-answer' })
+    questionTurn.resolve({ stopReason: 'completed', output: [] })
+  })
+
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

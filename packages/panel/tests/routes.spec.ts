@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPanel, normalizeBase, restOf, type Panel, type PanelOptions } from '../src/routes.ts'
+import { createBotPanel, createPanel, normalizeBase, restOf, type Panel, type PanelOptions } from '../src/routes.ts'
 import type { MessageRecordView } from '../src/contract.ts'
 import { FakeService, call, ticket } from './fake-panel.ts'
 
@@ -8,6 +8,36 @@ const BASE = '/super110'
 function panelOf(service: FakeService, extra: Partial<PanelOptions> = {}): Panel {
   return createPanel({ service, base: BASE, endedLimit: 20, sseIntervalMs: 2000, ...extra })
 }
+
+describe('Bot-scoped routes', () => {
+  it('filters the registry and confines reads and writes to the authorized Bot', async () => {
+    const alpha = new FakeService().add(ticket({ id: 'tk-1', goal: 'alpha' }))
+    const beta = new FakeService().add(ticket({ id: 'tk-1', goal: 'beta' }))
+    const bots = new Map([['alpha', alpha], ['beta', beta]])
+    const panel = createBotPanel(
+      { base: BASE, endedLimit: 20, sseIntervalMs: 2000 },
+      { list: () => [...bots.keys()], get: (id) => bots.get(id) },
+      (req, id) => req.headers['authorization'] !== 'operator' ? 401 : id === 'beta' ? 403 : undefined,
+    )
+    const hit = (path: string, init = {}) => call(panel.handler, {
+      url: BASE + path, headers: { authorization: 'operator' }, ...init,
+    })
+    try {
+      expect((await hit('/api/bots')).json).toEqual({ bots: ['alpha'] })
+      expect((await hit('/api/tickets')).response.status).toBe(400)
+      expect((await hit('/api/tickets?botId=alpha&botId=beta')).response.status).toBe(400)
+      expect((await hit('/api/tickets?botId=beta')).response.status).toBe(403)
+      expect((await hit('/api/tickets?botId=alpha', { headers: {} })).response.status).toBe(401)
+      expect((await hit('/api/tickets?botId=alpha')).json).toMatchObject({ working: [{ goal: 'alpha' }] })
+      expect((await hit('/api/tickets/tk-1/cancel?botId=alpha', { method: 'POST', body: { reason: 'test' } })).response.status).toBe(200)
+      expect(alpha.cancelled).toEqual([{ id: 'tk-1', reason: 'test' }])
+      expect(beta.cancelled).toEqual([])
+      expect((await hit('/api/settings/super110-core?botId=alpha', { method: 'POST' })).response.status).toBe(403)
+    } finally {
+      panel.close()
+    }
+  })
+})
 
 describe('route table', () => {
   it('points the bare prefix at the sidebar instead of drawing a second panel', async () => {

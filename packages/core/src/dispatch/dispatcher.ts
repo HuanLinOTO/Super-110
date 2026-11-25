@@ -137,7 +137,7 @@ export class Dispatcher {
    * @param id - ticket id.
    * @param reason - recorded on the ticket.
    */
-  async cancel(id: string, reason: string): Promise<Ticket> {
+  async cancel(id: string, reason: string, by: 'person' | 'watchdog' = 'person'): Promise<Ticket> {
     const { board, pool } = this.deps
     this.controllers.get(id)?.abort(new Error(reason))
     this.controllers.delete(id)
@@ -154,7 +154,7 @@ export class Dispatcher {
       const woken = board.get(id)?.workerSessionId
       if (woken !== undefined) this.deps.spawner.interrupt(woken)
     }
-    return board.end(id, 'person', reason, this.now)
+    return board.end(id, by, reason, this.now)
   }
 
   /**

@@ -3,7 +3,7 @@
  *
  * {@link Orchestrator} holds every decision and depends on a plain context
  * object, so its behaviour is testable without booting cordis. {@link Super110}
- * is the thin service a plugin graph sees: it forwards, and owns nothing.
+ * owns the lifecycle of those orchestrators.
  *
  * Three responsibilities, in this order of importance:
  *
@@ -25,6 +25,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
+import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
 import { threadKey, threadLabel } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
@@ -37,7 +38,7 @@ import { ReplyOrchestrator } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
-import type { DeliverReceipt, InboundEvent, OutboundMessage, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
+import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
 import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
@@ -182,11 +183,13 @@ export interface OrchestratorOptions {
   readonly ctx: Context
   readonly config: Config
   readonly stateDir: string
+  readonly bot?: BotConfig
+  readonly legacy?: boolean
 }
 
 export class Orchestrator {
   private readonly sources = new SourceRegistry()
-  private readonly router = new SourceRouter()
+  private readonly router: SourceRouter
   private readonly seen = new SeenTriggers()
   private readonly replies: ReplyOrchestrator
   private readonly board: TicketBoard
@@ -265,15 +268,18 @@ export class Orchestrator {
   private readonly awaitingReply = new Map<string, ThreadRef>()
 
   constructor(private readonly options: OrchestratorOptions) {
-    const { ctx, config } = options
+    const { ctx, config, bot, legacy } = options
+    this.router = new SourceRouter(bot?.id)
 
     // Persistence first: the board's mutation hook is wired at construction, so
     // a ticket created in the first second of uptime is already durable.
     this.persistence = new BoardPersistence({
       ctx,
+      botId: bot?.id,
+      legacy,
       log: (level, message) => this.hostLog(level, message),
     })
-    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket))
+    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket), bot?.id)
 
     // Resolved once, because it is the same directory for the life of the
     // process: workers share it, and a path that moved under them mid-ticket
@@ -331,6 +337,8 @@ export class Orchestrator {
     this.superSession = new SuperSession({
       ctx,
       stateDir: options.stateDir,
+      botId: legacy ? undefined : bot?.id,
+      model: bot?.model,
 
       maxTokens: config.maxOutputTokens,
       owners: config.owners,
@@ -430,6 +438,46 @@ export class Orchestrator {
   /** The live resident session, when one is open. */
   get session(): SuperSession {
     return this.superSession
+  }
+
+  get botId(): string {
+    return this.options.bot?.id ?? DEFAULT_BOT_ID
+  }
+
+  get stateDir(): string {
+    return this.options.stateDir
+  }
+
+  get legacyState(): boolean {
+    return this.options.legacy === true
+  }
+
+  modelRoute(): BotConfig['model'] {
+    return this.options.bot?.model
+  }
+
+  ownsWorker(sessionId: string): boolean {
+    return this.board.ofWorker(sessionId) !== undefined
+  }
+
+  sourceForWorker(sessionId: string, kind: string): Source | undefined {
+    const ticket = this.board.ofWorker(sessionId)
+    if (ticket === undefined) return undefined
+    const instances = new Set(ticket.threads.map(({ thread }) => thread).filter((thread) => thread.source === kind).map((thread) => thread.instance))
+    const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
+    return candidates.length === 1 ? candidates[0] : undefined
+  }
+
+  sourceForSession(sessionId: string, kind: string): Source | undefined {
+    if (sessionId !== this.session.sessionId) return this.sourceForWorker(sessionId, kind)
+    const source = this.turnThread
+    if (source?.source === kind) return this.sources.get(kind, source.instance)
+    const candidates = this.sources.live().filter((candidate) => candidate.kind === kind)
+    return candidates.length === 1 ? candidates[0] : undefined
+  }
+
+  useSuperAgent(hook: (agentCtx: Context) => void): () => void {
+    return this.session.useAgent(hook)
   }
 
   /**
@@ -717,6 +765,7 @@ export class Orchestrator {
   private async admit(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
     const trigger: Trigger = {
       ...event,
+      thread: { ...event.thread, source: kind, instance, ...(this.options.bot === undefined ? {} : { botId: this.botId }) },
       id: `${kind}/${instance}/${event.eventId}`,
       receivedAt: Date.now(),
     }
@@ -1176,6 +1225,9 @@ export class Orchestrator {
    * the default empty, which is the only honest answer for "say it somewhere".
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
+    if (thread?.botId !== undefined && thread.botId !== this.botId) {
+      throw new Error('super110: notice belongs to another Bot')
+    }
     const agent = this.superSession.peek()
     if (agent === undefined) return
     this.turnThread = thread
@@ -1652,6 +1704,7 @@ export class Orchestrator {
 
   /** Release every source route, every running ticket, and the resident session. */
   async dispose(): Promise<void> {
+    await Promise.allSettled(this.sources.live().map(({ kind, instance }) => this.stopSource(kind, instance)))
     for (const [key, unbind] of this.unbinds) {
       unbind()
       this.unbinds.delete(key)
@@ -1659,7 +1712,7 @@ export class Orchestrator {
     for (const ticket of this.board.list({ status: 'open' })) {
       // Unload is not a person's decision, so the tickets end as watched, not
       // as called off.
-      this.board.end(ticket.id, 'watchdog', 'super110 is shutting down', Date.now())
+      await this.dispatcher.cancel(ticket.id, 'super110 is shutting down', 'watchdog')
     }
     await this.superSession.dispose()
     // Drained after the session closes so a ticket ended by the shutdown above
@@ -1736,6 +1789,7 @@ export class Orchestrator {
       const parsed = parseListSpec(raw)
       if (parsed?.source === undefined || parsed.instance === undefined || parsed.channel === undefined) continue
       const thread: ThreadRef = {
+        ...(this.options.bot === undefined ? {} : { botId: this.botId }),
         source: parsed.source,
         instance: parsed.instance,
         channel: parsed.channel,
@@ -1776,15 +1830,160 @@ export interface Super110Options {
   readonly stateDir: string
 }
 
-/** The service a plugin graph sees; it forwards to {@link Orchestrator}. */
+interface BotEntry {
+  readonly config: BotConfig
+  readonly core: Orchestrator
+  readonly sourceDisposers: Map<string, () => Promise<void>>
+  readonly hookDisposers: Map<BotHook, () => void>
+  start?: Promise<void>
+  stopWatchdog?: () => void
+}
+
+type BotHook = (bot: Orchestrator) => (() => void) | void
+
+/** Owns the Bot registry and keeps the existing convenience API on the default Bot. */
 export class Super110 extends Service {
-  private readonly core: Orchestrator
+  private readonly entries = new Map<string, BotEntry>()
+  private readonly factories = new Map<string, SourceFactory>()
+  private readonly hooks = new Set<BotHook>()
+  private readonly inputs = new Map<string, { kind: string; instance: string; botId: string; config: unknown }>()
   private readonly options: Super110Options
+  private lifecycle: Promise<unknown> = Promise.resolve()
+  private started = false
+  private watching = false
+  private closed = false
+  private readonly legacy: boolean
 
   constructor(ctx: Context, options: Super110Options) {
     super(ctx, 'super110')
     this.options = options
-    this.core = new Orchestrator({ ctx, config: options.config, stateDir: options.stateDir })
+    this.legacy = (options.config.bots?.length ?? 0) === 0
+    const bots = this.legacy ? [{ id: DEFAULT_BOT_ID }] : options.config.bots!
+    const parsed = bots.map((config) => BotConfig(config))
+    if (new Set(parsed.map(({ id }) => id)).size !== parsed.length) throw new Error('super110: duplicate Bot id')
+    for (const config of parsed) this.add(config)
+  }
+
+  readonly bots = {
+    list: (): readonly string[] => [...this.entries.keys()],
+    get: (id: string): Orchestrator | undefined => this.entries.get(id)?.core,
+    create: (input: BotConfig): Promise<Orchestrator> => this.mutate(async () => {
+      const config = BotConfig(input)
+      if (this.entries.has(config.id)) throw new Error('super110: duplicate Bot id: ' + config.id)
+      const entry = this.add(config)
+      if (this.started) await this.launch(entry)
+      return entry.core
+    }),
+    configure: (id: string, changes: Omit<BotConfig, 'id'>): Promise<Orchestrator> => this.mutate(async () => {
+      const previous = this.entries.get(id)
+      if (previous === undefined) throw new Error('super110: unknown Bot: ' + id)
+      const config = BotConfig({ ...previous.config, ...changes, id })
+      await this.release(previous)
+      const entry = this.add(config)
+      if (this.started) await this.launch(entry)
+      return entry.core
+    }),
+    remove: (id: string): Promise<boolean> => this.mutate(async () => {
+      const entry = this.entries.get(id)
+      if (entry === undefined) return false
+      await this.release(entry)
+      return true
+    }),
+  }
+
+  private get core(): Orchestrator {
+    const core = this.bots.get(DEFAULT_BOT_ID)
+    if (core === undefined) throw new Error('super110: the default Bot is not configured')
+    return core
+  }
+
+  get legacyState(): boolean {
+    return this.legacy && this.entries.size === 1 && this.entries.has(DEFAULT_BOT_ID)
+  }
+
+  private mutate<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle.then(() => {
+      if (this.closed) throw new Error('super110: service is closed')
+      return operation()
+    })
+    this.lifecycle = result.catch(() => undefined)
+    return result
+  }
+
+  private add(config: BotConfig): BotEntry {
+    if (!BOT_ID_PATTERN.test(config.id)) throw new Error('super110: invalid Bot id')
+    const legacy = this.legacy && config.id === DEFAULT_BOT_ID
+    const base = this.options.config
+    const core = new Orchestrator({
+      ctx: this.ctx,
+      bot: config,
+      legacy,
+      stateDir: legacy ? this.stateDir : join(this.stateDir, 'bots', config.id),
+      config: {
+        ...base,
+        persona: config.persona ?? base.persona,
+        permissionPreset: config.permissions?.preset ?? base.permissionPreset,
+        permissionPolicy: config.permissions?.policy ?? base.permissionPolicy,
+        workerWorkspace: legacy ? base.workerWorkspace : '',
+      },
+    })
+    const entry: BotEntry = { config, core, sourceDisposers: new Map(), hookDisposers: new Map() }
+    this.entries.set(config.id, entry)
+    for (const [kind, factory] of this.factories) entry.sourceDisposers.set(kind, core.registerSource(factory))
+    for (const hook of this.hooks) this.attachHook(entry, hook)
+    if (this.watching) entry.stopWatchdog = core.startWatchdog()
+    return entry
+  }
+
+  private accepts(entry: BotEntry, kind: string, instance: string): boolean {
+    const allowed = entry.config.sources
+    return allowed === undefined || allowed.includes(kind + '/' + instance)
+  }
+
+  private async launch(entry: BotEntry): Promise<void> {
+    entry.start ??= entry.core.start()
+    await entry.start
+    await Promise.allSettled([...this.inputs.values()]
+      .filter(({ botId, kind, instance }) => botId === entry.config.id && this.accepts(entry, kind, instance))
+      .map(({ kind, instance, config }) => entry.core.startSource(kind, instance, config)))
+  }
+
+  private async release(entry: BotEntry): Promise<void> {
+    this.entries.delete(entry.config.id)
+    entry.stopWatchdog?.()
+    for (const dispose of entry.hookDisposers.values()) dispose()
+    await entry.start?.catch(() => undefined)
+    await entry.core.dispose()
+    await Promise.allSettled([...entry.sourceDisposers.values()].map((dispose) => dispose()))
+  }
+
+  private attachHook(entry: BotEntry, hook: BotHook): void {
+    const dispose = hook(entry.core)
+    if (dispose !== undefined) entry.hookDisposers.set(hook, dispose)
+  }
+
+  useBots(hook: BotHook): () => void {
+    this.hooks.add(hook)
+    for (const entry of this.entries.values()) this.attachHook(entry, hook)
+    return () => {
+      this.hooks.delete(hook)
+      for (const entry of this.entries.values()) {
+        entry.hookDisposers.get(hook)?.()
+        entry.hookDisposers.delete(hook)
+      }
+    }
+  }
+
+  botOfWorker(sessionId: string): Orchestrator | undefined {
+    for (const { core } of this.entries.values()) if (core.ownsWorker(sessionId)) return core
+    return undefined
+  }
+
+  sourceForSession(sessionId: string, kind: string): Source | undefined {
+    for (const { core } of this.entries.values()) {
+      if (sessionId === core.session.sessionId || core.ownsWorker(sessionId)) return core.sourceForSession(sessionId, kind)
+    }
+    return undefined
   }
 
   /**
@@ -1814,11 +2013,25 @@ export class Super110 extends Service {
   }
 
   start(): Promise<void> {
-    return this.core.start()
+    return this.mutate(async () => {
+      if (this.started) return
+      this.started = true
+      const results = await Promise.allSettled([...this.entries.values()].map((entry) => this.launch(entry)))
+      const failures = results.filter((result) => result.status === 'rejected')
+      if (failures.length !== 0) throw new AggregateError(failures.map(({ reason }) => reason), 'super110: Bot startup failed')
+    })
   }
 
   startWatchdog(): () => void {
-    return this.core.startWatchdog()
+    this.watching = true
+    for (const entry of this.entries.values()) entry.stopWatchdog ??= entry.core.startWatchdog()
+    return () => {
+      this.watching = false
+      for (const entry of this.entries.values()) {
+        entry.stopWatchdog?.()
+        delete entry.stopWatchdog
+      }
+    }
   }
 
   /** Every ticket, projected for readers outside the core. */
@@ -1885,7 +2098,7 @@ export class Super110 extends Service {
     readonly text: string
     readonly needReply: boolean
   }): ReturnType<Orchestrator['reportFromWorker']> {
-    return this.core.reportFromWorker(input)
+    return this.botOfWorker(input.sessionId)?.reportFromWorker(input) ?? { ok: false, reason: 'no-ticket' }
   }
 
   /** Run one worker with no ticket behind it. */
@@ -1923,19 +2136,46 @@ export class Super110 extends Service {
   }
 
   registerSource(factory: SourceFactory): () => Promise<void> {
-    return this.core.registerSource(factory)
+    if (this.factories.has(factory.kind)) throw new Error('super110: duplicate source kind: ' + factory.kind)
+    this.factories.set(factory.kind, factory)
+    for (const entry of this.entries.values()) entry.sourceDisposers.set(factory.kind, entry.core.registerSource(factory))
+    return () => this.closed ? Promise.resolve() : this.mutate(async () => {
+      this.factories.delete(factory.kind)
+      for (const [key, input] of this.inputs) {
+        if (input.kind !== factory.kind) continue
+        this.inputs.delete(key)
+        await this.entries.get(input.botId)?.core.stopSource(input.kind, input.instance)
+      }
+      for (const entry of this.entries.values()) {
+        await entry.sourceDisposers.get(factory.kind)?.()
+        entry.sourceDisposers.delete(factory.kind)
+      }
+    })
   }
 
   listSources(): SourceInfo[] {
     return this.core.listSources()
   }
 
-  startSource(kind: string, instance: string, config: unknown): Promise<void> {
-    return this.core.startSource(kind, instance, config)
+  startSource(kind: string, instance: string, config: unknown, botId = DEFAULT_BOT_ID): Promise<void> {
+    return this.mutate(async () => {
+      const key = kind + '/' + instance
+      if (this.inputs.has(key)) throw new Error('super110: duplicate source instance: ' + key)
+      const entry = this.entries.get(botId)
+      this.inputs.set(key, { kind, instance, botId, config })
+      if (entry !== undefined && this.accepts(entry, kind, instance)) await entry.core.startSource(kind, instance, config)
+    })
   }
 
   stopSource(kind: string, instance: string): Promise<void> {
-    return this.core.stopSource(kind, instance)
+    if (this.closed) return Promise.resolve()
+    return this.mutate(async () => {
+      const key = kind + '/' + instance
+      const input = this.inputs.get(key)
+      if (input === undefined) return
+      this.inputs.delete(key)
+      await this.entries.get(input.botId)?.core.stopSource(kind, instance)
+    })
   }
 
   reconnectSource(kind: string, instance: string): Promise<void> {
@@ -1943,14 +2183,19 @@ export class Super110 extends Service {
   }
 
   ingest(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
-    return this.core.ingest(kind, instance, event)
+    const input = this.inputs.get(kind + '/' + instance)
+    const bot = input === undefined ? undefined : this.entries.get(input.botId)
+    if (bot === undefined || !this.accepts(bot, kind, instance)) throw new Error('super110: source has no active Bot binding')
+    return bot.core.ingest(kind, instance, event)
   }
 
   deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
     return this.core.deliver(thread, message)
   }
 
-  dispose(): Promise<void> {
-    return this.core.dispose()
+  async dispose(): Promise<void> {
+    this.closed = true
+    await this.lifecycle
+    await Promise.all([...this.entries.values()].map((entry) => this.release(entry)))
   }
 }

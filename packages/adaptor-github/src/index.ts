@@ -11,8 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { GITHUB_KIND } from './normalize.ts'
 import { GitHubSource, NO_CREDENTIAL } from './source.ts'
 import { ghStoredToken, githubTool } from './tools.ts'
@@ -28,7 +28,7 @@ export const name = 'super110-github'
 /** The core owns admission and routing; the tool layer needs a registry to register into. */
 export const inject = ['super110', 'tools']
 
-export interface Config {
+interface Credentials {
   /** A personal access token. Every read and every comment is made as its owner. */
   token: string
   /** API root. */
@@ -57,7 +57,7 @@ export interface Config {
 // description is its *name* on the settings page, the comment is the one line under
 // it. Comments stay short and only say what the name cannot: units, what empty
 // means, what changes only take effect later.
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   token: Schema.string()
     .role('secret')
     .description('访问令牌')
@@ -99,8 +99,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(15_000),
 })
 
-/** The instance name a single configured account reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -121,27 +127,21 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  // The token the source runs on, once one has been found. The tool reads it too,
-  // so a deployment has one credential answer rather than two.
-  let live: string | undefined = config.token.trim() === '' ? undefined : config.token.trim()
-
-  // Registered before anything can return early: `gh` works off whatever
-  // credential the machine already holds, so the tool is usable even when this
-  // adapter is not listening to anything yet.
-  ctx.effect(() =>
-    ctx.tools.register(
-      githubTool({
-        token: () => live,
-      }),
-    ),
-  )
-
+  const core = ctx.super110
+  const tokens = new WeakMap<GitHubSource, string>()
+  ctx.effect(() => ctx.tools.register(githubTool({
+    token: (sessionId) => {
+      const source = core.sourceForSession(sessionId, GITHUB_KIND)
+      return source instanceof GitHubSource ? tokens.get(source) : undefined
+    },
+    requireToken: true,
+  })))
 
   const factory: SourceFactory = {
     kind: GITHUB_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
-      return new GitHubSource(
+      const options = raw as Credentials
+      const source = new GitHubSource(
         {
           instance,
           token: options.token,
@@ -154,6 +154,8 @@ export function apply(ctx: Context, config: Config): void {
         },
         host,
       )
+      if (options.token !== '') tokens.set(source, options.token)
+      return source
     },
   }
 
@@ -163,27 +165,25 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void (async () => {
-      // Configured first, then whatever `gh auth login` already stored: an
-      // operator who has the GitHub CLI set up should not have to paste a
-      // second copy of the same credential into a form.
-      const token = live ?? (await ghStoredToken())
-      if (token === undefined) {
-        // Loud, and still started: the card is the only place this adapter says
-        // what is missing, and a source that never started has no card to say it
-        // on. It stays down with this sentence until a token shows up.
-        console.warn('[super110/github] ' + NO_CREDENTIAL)
+  const explicit = (config.instances?.length ?? 0) !== 0
+  const instances = explicit ? config.instances! : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    ctx.effect(() => {
+      let disposed = false
+      void (async () => {
+        const token = credentials.token.trim() || (explicit ? undefined : await ghStoredToken())
+        if (disposed) return
+        if (token === undefined) console.warn('[super110/github] ' + NO_CREDENTIAL)
+        await core.startSource(GITHUB_KIND, id, { ...credentials, token: token ?? '' }, botId)
+      })().catch((error: unknown) => {
+        if (!disposed) console.error('[super110/github] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await core.stopSource(GITHUB_KIND, id)
       }
-      live = token
-      await ctx.super110.startSource(GITHUB_KIND, INSTANCE, { ...config, token: token ?? '' })
-    })().catch((error: unknown) => {
-      if (!disposed) console.error('[super110/github] failed to start:', error)
     })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(GITHUB_KIND, INSTANCE)
-    }
-  })
+  }
 }

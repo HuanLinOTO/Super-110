@@ -14,6 +14,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { Super110 } from './service.ts'
+import { BotConfig } from './bot-config.ts'
 import { reportTool } from './tools/report.ts'
 import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.ts'
 
@@ -37,6 +38,7 @@ export * from './permission/index.ts'
 export * from './settings-slot.ts'
 export * from './prompt/persona.ts'
 export * from './service.ts'
+export * from './bot-config.ts'
 export * from './source/contract.ts'
 export * from './source/registry.ts'
 export * from './source/traffic.ts'
@@ -60,6 +62,7 @@ export const inject = ['agents', 'subagents', 'workspaceRegistry', 'permissionPr
 const PRESSURE_RATIO = 0.75
 
 export interface Config {
+  bots?: BotConfig[]
   /**
    * Where Super-110 keeps its state. Empty resolves to `<DSH_HOME>/super110`
    * so a shared repository never bakes in a machine-specific path.
@@ -178,6 +181,7 @@ export interface Config {
 // neither. Comments stay short and only say what the name cannot: units,
 // what empty means, what changes only take effect later.
 export const Config: Schema<Config> = Schema.object({
+  bots: Schema.array(BotConfig).description('Bots'),
   stateDir: Schema.string()
     .description('状态目录')
     .comment('留空用 DSH_HOME/super110')
@@ -314,6 +318,7 @@ export const Config: Schema<Config> = Schema.object({
  * thing at the cost of moving every `config.x` in this package.
  */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
+  { row: name, title: 'Bot', fields: ['bots'] },
   { row: name, title: '存储', fields: ['stateDir', 'ledgerDays'] },
   { row: name, title: '规模', fields: ['maxWorkers', 'maxToolRounds', 'maxOutputTokens', 'workerWorkspace'] },
   {

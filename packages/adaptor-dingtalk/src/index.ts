@@ -12,8 +12,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { DINGTALK_KIND } from './normalize.ts'
 import { DingtalkSource } from './source.ts'
 
@@ -28,7 +28,7 @@ export const name = 'super110-dingtalk'
 /** The core owns admission and routing; this plugin only needs it to exist. */
 export const inject = ['super110']
 
-export interface Config {
+interface Credentials {
   /** Application Client ID (the field used to be called AppKey). */
   clientId: string
   /** Application Client Secret (used to be called AppSecret). */
@@ -45,7 +45,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   clientId: Schema.string()
     .description('Client ID')
     .comment('钉钉开放平台应用凭证；企业自建应用里旧称 AppKey')
@@ -80,8 +80,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(1000),
 })
 
-/** The instance name a single configured robot reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -101,19 +107,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  // All three are needed before the first dial: the application credentials
-  // authenticate the gateway, and the robot code addresses every send. A missing
-  // piece is a refused connection retried forever, so nothing is started.
-  const missing = config.clientId.trim() === '' || config.clientSecret.trim() === '' || config.robotCode.trim() === ''
-  if (missing) {
-    console.warn('[super110/dingtalk] clientId / clientSecret / robotCode is empty; no robot will be connected')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: DINGTALK_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new DingtalkSource(
         {
           instance,
@@ -136,14 +133,28 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(DINGTALK_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/dingtalk] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(DINGTALK_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    // All three are needed before the first dial: the application credentials
+    // authenticate the gateway, and the robot code addresses every send. A missing
+    // piece is a refused connection retried forever, so nothing is started.
+    const missing = credentials.clientId.trim() === '' || credentials.clientSecret.trim() === '' || credentials.robotCode.trim() === ''
+    if (missing) {
+      console.warn('[super110/dingtalk] clientId / clientSecret / robotCode is empty; no robot will be connected')
+      continue
     }
-  })
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(DINGTALK_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/dingtalk] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(DINGTALK_KIND, id)
+      }
+    })
+  }
 }

@@ -15,8 +15,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { QQBOT_KIND } from './normalize.ts'
 import { QqbotSource } from './source.ts'
 import { Intent } from './wire.ts'
@@ -43,7 +43,7 @@ export const inject = ['super110']
  */
 export const DEFAULT_INTENTS = Intent.GROUP_AND_C2C_EVENT | Intent.PUBLIC_GUILD_MESSAGES
 
-export interface Config {
+interface Credentials {
   /** Robot AppID from the developer console. */
   appId: string
   /** Robot AppSecret. Never logged; posted only to the token endpoint. */
@@ -62,7 +62,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   appId: Schema.string()
     .description('AppID')
     .comment('QQ 开放平台机器人管理端的 AppID')
@@ -101,8 +101,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(1000),
 })
 
-/** The instance name a single configured bot reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -123,17 +129,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  // Both halves are needed before the first dial: without them the token endpoint
-  // answers with an error, forever, once every few seconds.
-  if (config.appId.trim() === '' || config.clientSecret.trim() === '') {
-    console.warn('[super110/qqbot] appId or clientSecret is empty; no bot will be connected')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: QQBOT_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new QqbotSource(
         {
           instance,
@@ -157,14 +156,26 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(QQBOT_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/qqbot] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(QQBOT_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    // Both halves are needed before the first dial: without them the token endpoint
+    // answers with an error, forever, once every few seconds.
+    if (credentials.appId.trim() === '' || credentials.clientSecret.trim() === '') {
+      console.warn('[super110/qqbot] appId or clientSecret is empty; no bot will be connected')
+      continue
     }
-  })
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(QQBOT_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/qqbot] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(QQBOT_KIND, id)
+      }
+    })
+  }
 }

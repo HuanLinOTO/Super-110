@@ -11,8 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { FEISHU_KIND } from './normalize.ts'
 import { FeishuSource } from './source.ts'
 
@@ -27,7 +27,7 @@ export const name = 'super110-feishu'
 /** The core owns admission and routing; this plugin only needs it to exist. */
 export const inject = ['super110']
 
-export interface Config {
+interface Credentials {
   /**
    * Which end receives events.
    *
@@ -58,7 +58,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   mode: Schema.union(['websocket', 'callback'])
     .description('接入方式')
     .comment('websocket 长连接不用公网，本机就能收；callback 要一个公网地址打进来')
@@ -112,8 +112,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(0),
 })
 
-/** The instance name a single configured app reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -141,17 +147,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  if (config.appId.trim() === '' || config.appSecret.trim() === '') {
-    // Loud, but not fatal: a profile may legitimately ship this row disabled and
-    // fill the credentials in later. Nothing is started, so no port is held.
-    console.warn('[super110/feishu] appId or appSecret is empty; no event callback will be opened')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: FEISHU_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new FeishuSource(
         {
           instance,
@@ -178,14 +177,26 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(FEISHU_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/feishu] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(FEISHU_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    if (credentials.appId.trim() === '' || credentials.appSecret.trim() === '') {
+      // Loud, but not fatal: a profile may legitimately ship this row disabled and
+      // fill the credentials in later. Nothing is started, so no port is held.
+      console.warn('[super110/feishu] appId or appSecret is empty; no event callback will be opened')
+      continue
     }
-  })
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(FEISHU_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/feishu] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(FEISHU_KIND, id)
+      }
+    })
+  }
 }

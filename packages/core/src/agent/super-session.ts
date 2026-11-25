@@ -74,7 +74,7 @@ function isLeaseConflict(error: unknown): boolean {
 }
 
 /** Read the current id, seeding the file on a first boot. */
-function readOrSeedSessionId(file: string): string {
+function readOrSeedSessionId(file: string, seed: string): string {
   // The state directory may not exist yet: a first boot constructs this class
   // before anything has had a reason to create it.
   mkdirSync(dirname(file), { recursive: true })
@@ -84,8 +84,8 @@ function readOrSeedSessionId(file: string): string {
   } catch {
     // First boot, or the file was cleared: seed it below.
   }
-  writeFileSync(file, SUPER_SESSION_ID, 'utf8')
-  return SUPER_SESSION_ID
+  writeFileSync(file, seed, 'utf8')
+  return seed
 }
 
 /**
@@ -116,6 +116,8 @@ const ORDER = { sensitive: 1, send: 2, identity: 3, owner: 4 } as const
 export interface SuperSessionOptions {
   readonly ctx: Context
   readonly stateDir: string
+  readonly botId?: string | undefined
+  readonly model?: { provider: string; model: string } | undefined
 
   readonly maxTokens: number
   readonly owners: readonly string[]
@@ -187,7 +189,11 @@ export class SuperSession {
 
   constructor(private readonly options: SuperSessionOptions) {
     this.idFile = join(options.stateDir, SESSION_ID_FILE)
-    this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile))
+    this.currentId = brandString<SessionId>(readOrSeedSessionId(this.idFile, this.baseId))
+  }
+
+  private get baseId(): string {
+    return this.options.botId === undefined ? SUPER_SESSION_ID : 'super110-bot-' + this.options.botId
   }
 
   /** The session this instance is currently driving. */
@@ -214,7 +220,8 @@ export class SuperSession {
       // A registry without archiving (a test double, an older host) must not
       // stop the reset: the session is already retired either way.
     }
-    this.currentId = brandString<SessionId>(`${SUPER_SESSION_ID}-${Date.now().toString(36)}`)
+    const suffix = this.options.botId === undefined ? '-' : '--reset-'
+    this.currentId = brandString<SessionId>(this.baseId + suffix + Date.now().toString(36))
     writeFileSync(this.idFile, this.currentId, 'utf8')
     return this.currentId
   }
@@ -328,7 +335,7 @@ export class SuperSession {
     // fine while the resident session was always resumed — then "delete the
     // conversation" created the first genuinely new session in the process's
     // life, and the bot could not answer until a restart.
-    const route = defaultRoute(ctx)
+    const route = this.options.model ?? defaultRoute(ctx)
     const agentOptions = {
       maxTokens: this.options.maxTokens,
       ...(route === undefined ? {} : route),
@@ -398,6 +405,7 @@ export class SuperSession {
       // may already have it attached, which is not an error.
       await workspace.attachSession(sessionId).catch(() => undefined)
       ctx.permissionPresets.set(handle.agent.session, this.options.permissionPreset)
+      if (this.options.model !== undefined) await handle.agent.model.select(this.options.model)
       ctx.sessionTitle.rename(handle.agent.session, superTitle(handle.agent.session.header.createdAt))
     } catch (error) {
       await handle.dispose().catch(() => undefined)

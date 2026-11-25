@@ -201,6 +201,26 @@ dsh --profile dev --no-open
 进程重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
 权限的 worker 向对应 NearBot 的 Inbox 提交提议；它不会执行提议的操作。
 
+若 NearBot 部署支持 Sandbox 级生命周期桥接，可改用一个 Sandbox token 管理该租户的 Bot：
+
+```yaml
+- id: super110-nearbot
+  config:
+    nearbot:
+      url: https://nearbot.example.com
+      token: <Sandbox 级 bridge token>
+```
+
+适配器通过 `POST /api/bridge/commands` 接收带有 `id`、`leaseId`、`leaseUntil`、`botId` 的命令：
+`bot.create`（带 `name`、`persona`，可选 `model: { provider, model }`，省略时不改变模型）创建或更新 Bot，
+`bot.delete` 删除 Bot（不存在也成功）。处理后向 `POST /api/bridge/events` 发送
+`{type: "command.ack", commandId, leaseId, ok, error?}`，预期 HTTP 204。
+`session.message` 按 `botId` 路由；Bot 未就绪时不答复，等待命令重新租用。
+
+动态 Bot 配置和已处理命令写入 `<stateDir>/nearbot-bots.json`，不含 token。
+重启恢复 Bot；删除 Bot 会停止其工作和连接，但保留 `<stateDir>/bots/<botId>`。
+桥接只管理它创建的 Bot，不会接管静态配置中的 Bot。该模式不支持 Bot 级审批提议。
+
 ### 验证上游 provider
 
 这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：

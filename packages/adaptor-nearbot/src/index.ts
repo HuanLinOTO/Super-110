@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
+import { NearBotControl } from './control.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
 
 export const name = 'super110-nearbot'
@@ -9,15 +10,20 @@ export const inject = ['super110', 'tools']
 
 export interface Config {
   instances: (Credentials & { id: string; botId: string })[]
+  nearbot?: Credentials | undefined
 }
+
+const url = Schema.string().description('NearBot URL').required()
+const token = Schema.string().role('secret').pattern(/^[a-f0-9]{64}$/).required()
 
 export const Config: Schema<Config> = Schema.object({
   instances: Schema.array(Schema.object({
     id: Schema.string().pattern(/^[^/:\s]+$/).required(),
     botId: Schema.string().pattern(BOT_ID_PATTERN).required(),
-    url: Schema.string().description('NearBot URL').required(),
-    token: Schema.string().role('secret').pattern(/^[a-f0-9]{64}$/).required(),
+    url,
+    token,
   })).default([]),
+  nearbot: Schema.union([Schema.const(undefined), Schema.object({ url, token })]),
 })
 
 export function apply(ctx: Context, config: Config): void {
@@ -25,6 +31,10 @@ export function apply(ctx: Context, config: Config): void {
   for (const { token } of config.instances) {
     if (tokens.has(token)) throw new Error('Each NearBot instance needs a distinct bridge token')
     tokens.add(token)
+  }
+  if (config.nearbot !== undefined &&
+      (tokens.has(config.nearbot.token) || config.instances.some(({ id }) => id.startsWith('control-')))) {
+    throw new Error('NearBot control requires a distinct token and reserves the control- instance prefix')
   }
   claimSettingsSection(ctx, {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
@@ -62,6 +72,15 @@ export function apply(ctx: Context, config: Config): void {
         disposed = true
         await service.stopSource(NEARBOT_KIND, id)
       }
+    })
+  }
+  const credentials = config.nearbot
+  if (credentials !== undefined) {
+    ctx.effect(() => {
+      const warn = (message: string) => console.warn('[super110/nearbot/control]', message)
+      const control = new NearBotControl(ctx.super110, credentials, warn)
+      void control.start().catch(() => warn('could not restore lifecycle state'))
+      return () => control.stop()
     })
   }
 }

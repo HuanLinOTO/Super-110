@@ -117,6 +117,7 @@ export interface SuperSessionOptions {
   readonly ctx: Context
   readonly stateDir: string
   readonly botId?: string | undefined
+  readonly botName?: string | undefined
   readonly model?: { provider: string; model: string } | undefined
 
   readonly maxTokens: number
@@ -406,7 +407,7 @@ export class SuperSession {
       await workspace.attachSession(sessionId).catch(() => undefined)
       ctx.permissionPresets.set(handle.agent.session, this.options.permissionPreset)
       if (this.options.model !== undefined) await handle.agent.model.select(this.options.model)
-      ctx.sessionTitle.rename(handle.agent.session, superTitle(handle.agent.session.header.createdAt))
+      ctx.sessionTitle.rename(handle.agent.session, this.options.botName?.trim() || superTitle(handle.agent.session.header.createdAt))
     } catch (error) {
       await handle.dispose().catch(() => undefined)
       throw error

@@ -401,7 +401,17 @@ describe('Bot registry', () => {
         const replacement = await restarted.bots.configure('gamma', { persona: 'Support' })
         expect(replacement).not.toBe(gamma)
         expect(replacement.session.sessionId).toBe(gamma.session.sessionId)
+        let stopped = 0
+        restarted.registerSource({ kind: 'onebot', create: (instance) => ({
+          ...sourceOf(() => {})(instance), stop: async () => { stopped += 1 },
+        }) })
+        await restarted.startSource('onebot', 'dynamic', {}, 'gamma')
         await expect(restarted.bots.remove('gamma')).resolves.toBe(true)
+        expect(stopped).toBe(1)
+        expect(() => restarted.ingest('onebot', 'dynamic', event())).toThrow('no active Bot binding')
+        await restarted.stopSource('onebot', 'dynamic')
+        await restarted.startSource('onebot', 'dynamic', {}, 'alpha')
+        expect(restarted.bots.get('alpha')?.sourceForResident('onebot')?.instance).toBe('dynamic')
         expect(restarted.bots.list()).toEqual(['alpha', 'beta'])
       } finally {
         await restarted.dispose()

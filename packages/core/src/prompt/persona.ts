@@ -30,7 +30,7 @@
  * @module @super110/core/prompt/persona
  */
 
-import { isChatChannel, threadLabel, type ThreadRef } from '../domain/model.ts'
+import { isChatChannel, replyAddress, type ThreadRef } from '../domain/model.ts'
 
 /** Section name for the persona body. Scope-only: register it on the agent. */
 export const PERSONA_SECTION = 'deployment:persona-prefix'
@@ -417,7 +417,7 @@ export function renderInbound(input: {
     // conversation with the same id: the short `group:100` form used to be
     // written here and to be accepted by the resolver, which is one number
     // being two rooms.
-    `reply_to="${threadLabel(input.thread)}"`,
+    `reply_to="${replyAddress(input.thread)}"`,
     ...(input.thread.channelName ? [`channel_name="${input.thread.channelName}"`] : []),
     `sender="${input.sender.name}(${input.sender.id})"`,
     `addressed="${input.addressed}"`,

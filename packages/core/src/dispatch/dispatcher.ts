@@ -53,6 +53,7 @@ export interface DispatcherDeps {
   readonly board: TicketBoard
   readonly pool: WorkerPool
   readonly spawner: WorkerSpawner
+  readonly beforeSpawn?: () => Promise<void>
   /** Called when a worker settles, so the session can tell a person. */
   readonly onSettled?: (ticket: Ticket) => void
   readonly onQueuedAnswerFailed?: (ticketId: string, answer: ThreadRef) => void
@@ -79,6 +80,7 @@ function resumable(error: unknown): boolean {
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
+  private detached = false
 
   constructor(private readonly deps: DispatcherDeps) {}
 
@@ -153,7 +155,7 @@ export class Dispatcher {
     // board must never tell.
     if (handle === undefined) {
       const woken = board.get(id)?.workerSessionId
-      if (woken !== undefined) this.deps.spawner.interrupt(woken)
+      if (woken !== undefined) await this.deps.spawner.interrupt(woken)
     }
     return board.end(id, by, reason, this.now)
   }
@@ -187,7 +189,7 @@ export class Dispatcher {
       board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
       return board.get(id)
     }
-    board.report(id, { kind: 'progress', text: note, at: this.now }, this.now)
+    if (!this.deps.spawner.remote) board.report(id, { kind: 'progress', text: note, at: this.now }, this.now)
     await this.launch(id)
     return board.get(id)
   }
@@ -278,12 +280,13 @@ export class Dispatcher {
 
   private async resume(id: string, sessionId: string, message: string, before: number, answer?: ThreadRef): Promise<TellOutcome> {
     const { board } = this.deps
+    const { spawner } = this.deps
     const controller = new AbortController()
     this.controllers.set(id, controller)
     try {
-      await this.deps.spawner.send(
+      await spawner.send(
         sessionId,
-        '上级让它接着干：' + message + '\n（干完用 super110_report 写一句结果，然后可以继续待命。）',
+        '上级让它接着干：' + message + (spawner.remote ? '' : '\n（干完用 super110_report 写一句结果，然后可以继续待命。）'),
         controller.signal,
       )
     } catch (error: unknown) {
@@ -303,7 +306,7 @@ export class Dispatcher {
     if (answer !== undefined) board.acceptFollowup(id)
     const logWake = board.get(id)?.reports.length === before
     if (logWake) board.report(id, { kind: 'progress', text: answer === undefined ? '上级叫它继续：' + message : '下属已接收澄清答复。', at: this.now }, this.now)
-    void this.followup(id, sessionId, controller, before + Number(logWake))
+    if (!spawner.remote) void this.followup(id, sessionId, controller, before + Number(logWake))
     return { ok: true, woken: true }
   }
 
@@ -395,6 +398,8 @@ export class Dispatcher {
     )
 
     try {
+      await this.deps.beforeSpawn?.()
+      if (this.controllers.get(ticketId) !== controller) return
       const handle = await spawner.spawn({
         ticketId,
         goal: ticket.goal,
@@ -402,7 +407,7 @@ export class Dispatcher {
         signal: controller.signal,
       })
       if (this.controllers.get(ticketId) !== controller) {
-        await handle.dispose().catch(() => undefined)
+        if (!this.detached) await handle.dispose().catch(() => undefined)
         return
       }
       this.handles.set(ticketId, handle)
@@ -418,7 +423,7 @@ export class Dispatcher {
           board.report(ticketId, { kind: 'progress', text: '新下属已接收原任务和澄清答复。', at: this.now }, this.now)
         }
       }
-      void handle.result.then(
+      void handle.result?.then(
         (result) => this.settle(ticketId, controller, result),
         (error: unknown) => this.settle(ticketId, controller, {
           stopReason: 'error',
@@ -454,6 +459,40 @@ export class Dispatcher {
       this.deps.onSettled?.(board.get(ticketId) ?? ticket)
       if (ticket.clarificationDelivery !== undefined) this.deps.onQueuedAnswerFailed?.(ticketId, ticket.clarificationDelivery.thread)
     }
+  }
+
+  receiveRemoteResult(
+    id: string, sessionId: string, resultId: string, status: 'completed' | 'failed' | 'blocked', body: string,
+    onBlocked: () => void,
+  ): boolean {
+    const { board, spawner } = this.deps
+    const ticket = board.get(id)
+    if (!spawner.remote || ticket?.workerSessionId !== sessionId) return false
+    if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
+    const controller = this.controllers.get(id)
+    if (controller === undefined) return false
+    const now = this.now
+    const kind = status === 'completed' ? 'ready' : status
+    const settled = board.update(id, (current) => ({
+      ...current,
+      workerResultId: resultId,
+      assignment: { status: 'ended', endedAt: now, slot: false },
+      reports: [...current.reports, { kind, text: body, at: now }],
+      heartbeatAt: now,
+    }), undefined, now)
+    this.controllers.delete(id)
+    this.handles.delete(id)
+    this.release(id)
+    if (status === 'blocked') onBlocked()
+    this.deps.onSettled?.(settled)
+    return true
+  }
+
+  detachRemoteWorkers(): void {
+    this.detached = true
+    for (const controller of this.controllers.values()) controller.abort()
+    this.controllers.clear()
+    this.handles.clear()
   }
 
   private settle(ticketId: string, controller: AbortController, result: Parameters<typeof outcomeOf>[0]): void {

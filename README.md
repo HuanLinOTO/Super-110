@@ -221,6 +221,14 @@ dsh --profile dev --no-open
 重启恢复 Bot；删除 Bot 会停止其工作和连接，但保留 `<stateDir>/bots/<botId>`。
 桥接只管理它创建的 Bot，不会接管静态配置中的 Bot。该模式不支持 Bot 级审批提议。
 
+该模式需要支持 Worker 执行的 NearBot Control：已托管 Bot 派活时会创建独立的
+Worker Session，Control 负责沙箱配额、启动和释放。票据记录 Session ID，重启时以票据 ID
+重新连接，不创建第二个沙箱。静态 Bot 和每 Bot token 实例仍使用进程内 worker。
+Worker 模板使用同一 Super-110 镜像，由 relay 注入 `NEARBOT_URL`、
+`NEARBOT_WORKER_TOKEN`、`NEARBOT_SESSION_ID`、`SUPER110_LLM_API_KEY` 后启动
+`super110-entrypoint --worker`。Worker 在会话中发布进展、UTF-8 文本产物和结果；
+被阻塞时由 Bot 转达澄清问题，答复回到同一个 Worker。
+
 ### 验证上游 provider
 
 这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：

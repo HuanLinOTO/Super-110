@@ -56,6 +56,7 @@ export type WatchdogAction =
 export interface WatchdogDeps {
   readonly board: TicketBoard
   readonly spawner: Pick<WorkerSpawner, 'interrupt'>
+  readonly includeFailures?: boolean
   /** Whether the resident session is currently running a turn. */
   readonly superRunning: () => boolean
   /** When the resident session's current turn started, epoch ms. */
@@ -150,7 +151,11 @@ export class Watchdog {
   private nudge(actions: WatchdogAction[]): readonly Ticket[] | undefined {
     const waiting = this.deps.board
       .list({ status: 'open' })
-      .filter((ticket) => ticket.clarificationDelivery === undefined && ticket.reports.at(-1)?.kind === 'ready')
+      .filter((ticket) => {
+        const kind = ticket.reports.at(-1)?.kind
+        return ticket.clarificationDelivery === undefined &&
+          (kind === 'ready' || (this.deps.includeFailures && kind === 'failed'))
+      })
     if (waiting.length === 0) {
       this.nudged = ''
       return undefined

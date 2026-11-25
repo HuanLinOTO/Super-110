@@ -3,9 +3,10 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOT_ID_PATTERN, BotConfig, type Super110 } from '@super110/core'
 import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Credentials } from './source.ts'
+import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
 type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string }
-type LifecycleCommand = Exclude<BridgeCommand, { type: 'session.message' }>
+type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.delete' }>
 
 export class NearBotControl {
   private readonly bridge: NearBotBridge
@@ -33,7 +34,7 @@ export class NearBotControl {
     this.abort.abort()
     await this.run?.catch(() => undefined)
     for (const id of this.managed.keys()) {
-      await this.remove(id)
+      await this.remove(id, true)
     }
   }
 
@@ -80,7 +81,7 @@ export class NearBotControl {
     } else {
       if (this.service.bots.get(id) !== undefined) throw new Error('Bot ID is already configured outside NearBot control')
       try {
-        await this.service.bots.create(config)
+        await this.service.bots.create(config, new NearBotWorkerSpawner(this.bridge, id, this.warn))
         await this.service.startSource(NEARBOT_KIND, instance, { ...this.credentials, managedBotId: id }, id)
       } catch (error) {
         await this.remove(id)
@@ -90,9 +91,9 @@ export class NearBotControl {
     this.managed.set(id, bot)
   }
 
-  private async remove(id: string): Promise<void> {
+  private async remove(id: string, preserveRemoteWorkers = false): Promise<void> {
     await this.service.stopSource(NEARBOT_KIND, this.instance(id))
-    await this.service.bots.remove(id)
+    await this.service.bots.remove(id, preserveRemoteWorkers)
     this.managed.delete(id)
   }
 
@@ -110,21 +111,35 @@ export class NearBotControl {
   }
 
   private async accept(command: BridgeCommand): Promise<void> {
+    if (command.type === 'worker.result') {
+      if (!this.applied.has(command.id)) {
+        const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
+        const accepted = await bot?.acceptWorkerResult(command)
+        if (!accepted) {
+          this.warn('NearBot Worker result has no active ticket; leaving the command to re-lease')
+          return
+        }
+        await this.persist(command.id)
+      }
+      await this.ack(command)
+      return
+    }
     const { botId } = command
     if (command.type === 'session.message') {
-      const source = this.managed.has(botId) ? this.service.bots.get(botId)?.sourceForResident(NEARBOT_KIND) : undefined
+      const bot = this.managed.has(botId) ? this.service.bots.get(botId) : undefined
+      const source = bot?.sourceForResident(NEARBOT_KIND)
       if (!(source instanceof NearBotSource)) {
         this.warn('NearBot message has no active managed Bot; leaving the command to re-lease')
         return
       }
-      await source.accept(command)
+      await source.accept(command, (thread) => bot?.recoverWorkerReply(thread) ?? false)
       return
     }
     await this.lifecycle(command)
   }
 
   private async lifecycle(command: LifecycleCommand): Promise<void> {
-    const { id, leaseId, botId } = command
+    const { id, botId } = command
     let error: string | undefined
     if (!this.applied.has(id)) {
       if (!BOT_ID_PATTERN.test(botId)) {
@@ -146,6 +161,10 @@ export class NearBotControl {
       }
       if (error === undefined) await this.persist(id)
     }
+    await this.ack(command, error)
+  }
+
+  private async ack({ id, leaseId }: { id: string; leaseId: string }, error?: string): Promise<void> {
     const result = await this.bridge.post('events', this.abort.signal, 10_000, {
       type: 'command.ack', commandId: id, leaseId, ok: error === undefined,
       ...(error === undefined ? {} : { error }),

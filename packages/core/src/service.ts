@@ -19,6 +19,7 @@
  * @module @super110/core/service
  */
 
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
@@ -46,6 +47,7 @@ import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFacto
 import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
+import type { WorkerSpawner } from './dispatch/spawner.ts'
 import { TicketBoard } from './dispatch/tickets.ts'
 import { cancelTool, dispatchTool, retryTool, statusTool, type DispatchToolOptions } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
@@ -189,6 +191,7 @@ export interface OrchestratorOptions {
   readonly stateDir: string
   readonly bot?: BotConfig
   readonly legacy?: boolean
+  readonly workerSpawner?: WorkerSpawner
 }
 
 export class Orchestrator {
@@ -199,7 +202,8 @@ export class Orchestrator {
   private readonly board: TicketBoard
   private readonly pool: WorkerPool
   private readonly dispatcher: Dispatcher
-  private readonly spawner: SubagentSpawner
+  private readonly spawner: WorkerSpawner
+  private readonly localSpawner: SubagentSpawner
   private readonly superSession: SuperSession
   /** Threads this session has been spoken to in, keyed by thread key. */
   private readonly threads = new Map<string, ThreadRef>()
@@ -278,7 +282,9 @@ export class Orchestrator {
       legacy,
       log: (level, message) => this.hostLog(level, message),
     })
-    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket), bot?.id)
+    this.board = new TicketBoard(
+      (ticket) => this.persistence.saveTicket(ticket), bot?.id, options.workerSpawner?.remote ? randomUUID : undefined,
+    )
 
     // Resolved once, because it is the same directory for the life of the
     // process: workers share it, and a path that moved under them mid-ticket
@@ -289,7 +295,7 @@ export class Orchestrator {
     this.pool = new WorkerPool(config.maxWorkers)
     this.replies = new ReplyOrchestrator(this.router)
 
-    this.spawner = new SubagentSpawner({
+    this.localSpawner = new SubagentSpawner({
       ctx,
       // The worker is a child of the resident session, so it can only be
       // spawned while that session is open.
@@ -298,10 +304,12 @@ export class Orchestrator {
       reasoningEffort: () => config.workerReasoningEffort,
       cwd: () => workerWorkspace,
     })
+    this.spawner = options.workerSpawner ?? this.localSpawner
     this.dispatcher = new Dispatcher({
       board: this.board,
       pool: this.pool,
       spawner: this.spawner,
+      ...(this.spawner.remote ? { beforeSpawn: () => this.persistence.flush() } : {}),
       onSettled: (ticket) => {
         // The outcome is delivered by Super, not injected into its inbox: a
         // report landing mid-turn would interrupt whatever it was saying.
@@ -332,7 +340,8 @@ export class Orchestrator {
         wakeSuper: (tickets) => {
           this.nudgeSuper(tickets)
         },
-        progressOf: (sessionId) => this.workerProgress(sessionId),
+        includeFailures: this.spawner.remote === true,
+        progressOf: (sessionId) => this.spawner.remote ? Promise.resolve(undefined) : this.workerProgress(sessionId),
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
@@ -542,7 +551,12 @@ export class Orchestrator {
     const open = this.board.list({ status: 'open' })
     if (open.length === 0) return 0
     this.hostLog('info', `restored ${stored.length} ticket(s), ${open.length} still open`)
-    for (const { clarificationDelivery } of open) {
+    for (const { clarificationDelivery, threads } of open) {
+      if (this.spawner.remote) for (const { thread, awaitingFollowup, contextOnly } of threads) {
+        if (!contextOnly && awaitingFollowup === undefined && thread.replyToMessageId !== undefined) {
+          this.awaitingReply.set(replyAddress(thread), thread)
+        }
+      }
       if (clarificationDelivery === undefined) continue
       const { thread } = clarificationDelivery
       const address = replyAddress(thread)
@@ -553,12 +567,46 @@ export class Orchestrator {
     }
     let restarted = 0
     for (const ticket of open) {
+      if (this.spawner.remote && ticket.assignment?.status === 'ended' && ticket.clarificationDelivery === undefined) continue
       const back = await this.dispatcher.retry(ticket.id, '恢复：上一个进程的 worker 已不存在，按原任务重新派发')
       // Counted by "handed to a worker", not by "still running": a fast worker
       // can settle inside this loop, and the recovery still happened.
       if (back !== undefined) restarted += 1
     }
     return restarted
+  }
+
+  async acceptWorkerResult(input: {
+    requestId: string
+    sessionId: string
+    id: string
+    status: 'completed' | 'failed' | 'blocked'
+    body: string
+  }): Promise<boolean> {
+    const accepted = this.dispatcher.receiveRemoteResult(
+      input.requestId, input.sessionId, input.id, input.status, input.body,
+      () => {
+        const ticket = this.board.get(input.requestId)
+        if (ticket !== undefined) this.notifyWorkerReport(ticket, input.body, true)
+      },
+    )
+    if (accepted) await this.persistence.flush()
+    return accepted
+  }
+
+  recoverWorkerReply(thread: ThreadRef): boolean {
+    if (!this.spawner.remote) return false
+    const address = replyAddress(thread)
+    const ticket = this.board.list({ status: 'open' }).find((ticket) =>
+      ticket.threads.some((entry) => !entry.contextOnly && entry.awaitingFollowup === undefined &&
+        replyAddress(entry.thread) === address))
+    if (ticket === undefined) return false
+    this.remember(thread)
+    this.awaitingReply.set(address, thread)
+    const report = ticket.reports.at(-1)
+    if (report?.kind === 'ready' || report?.kind === 'failed') this.nudgeSuper([ticket])
+    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, true)
+    return true
   }
 
   /**
@@ -1075,7 +1123,7 @@ export class Orchestrator {
     }
     const only = threads.size === 1 ? [...threads.values()][0] : undefined
     this.notify(
-      '<notice>下属已经干完，结果还没交给人：' + lines +
+      '<notice>下属已经结束，结果还没交给人：' + lines +
         '。用 super110_status 看它的报告，用 super110_reply 指定 ticket_id 把结果回给问你的人；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
       only,
@@ -1118,21 +1166,25 @@ export class Orchestrator {
       { kind, text: input.text, at: now },
       now,
     )
+    this.notifyWorkerReport(ticket, input.text, input.needReply)
+    return { ok: true, ticketId: ticket.id, kind }
+  }
+
+  private notifyWorkerReport(ticket: Ticket, text: string, needReply: boolean): void {
     // One conversation among the ticket threads makes that conversation the
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
     const head = '下属 ' + ticket.id + '（' + ticket.goal.slice(0, 40) + '）'
     this.notify(
-      input.needReply
-        ? '<notice>' + head + '停下来等答复：' + input.text +
+      needReply
+        ? '<notice>' + head + '停下来等答复：' + text +
           '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
           '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
-        : '<notice>' + head + '报了一句进展：' + input.text +
+        : '<notice>' + head + '报了一句进展：' + text +
           '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
-      (input.needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
+      (needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
       only,
     )
-    return { ok: true, ticketId: ticket.id, kind }
   }
 
   /** Steer one running worker. */
@@ -1640,9 +1692,13 @@ export class Orchestrator {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
     if (pending === undefined) {
-      const candidates = this.board.replyCandidates(reply.thread)
+      const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
+      const terminal = (entry: Ticket) => {
+        const kind = entry.reports.at(-1)?.kind
+        return kind === 'ready' || (this.spawner.remote && kind === 'failed')
+      }
       const implicit = reply.thread.replyToMessageId === undefined
-        ? candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
+        ? candidates.filter(terminal)
         : candidates
       if (ticketId === undefined && implicit.length > 1) {
         return {
@@ -1651,7 +1707,7 @@ export class Orchestrator {
         } as const
       }
       const ticket = ticketId === undefined
-        ? implicit.find((entry) => entry.reports.at(-1)?.kind === 'ready')
+        ? implicit.find(terminal)
         : candidates.find(({ id }) => id === ticketId)
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
@@ -1787,13 +1843,14 @@ export class Orchestrator {
   }
 
   /** Release every source route, every running ticket, and the resident session. */
-  async dispose(): Promise<void> {
+  async dispose(preserveRemoteWorkers = false): Promise<void> {
     await Promise.allSettled(this.sources.live().map(({ kind, instance }) => this.stopSource(kind, instance)))
     for (const [key, unbind] of this.unbinds) {
       unbind()
       this.unbinds.delete(key)
     }
-    for (const ticket of this.board.list({ status: 'open' })) {
+    if (preserveRemoteWorkers && this.spawner.remote) this.dispatcher.detachRemoteWorkers()
+    else for (const ticket of this.board.list({ status: 'open' })) {
       // Unload is not a person's decision, so the tickets end as watched, not
       // as called off.
       await this.dispatcher.cancel(ticket.id, 'super110 is shutting down', 'watchdog')
@@ -1839,7 +1896,8 @@ export class Orchestrator {
     output: string
     reason?: string
   }> {
-    return this.spawner.spawnDetached(job)
+    if (this.spawner.remote) return Promise.resolve({ ok: false, output: '', reason: 'remote workers require a ticket' })
+    return this.localSpawner.spawnDetached(job)
   }
 
   /**
@@ -1940,6 +1998,7 @@ export interface Super110Options {
 interface BotEntry {
   readonly config: BotConfig
   readonly core: Orchestrator
+  readonly workerSpawner?: WorkerSpawner
   readonly sourceDisposers: Map<string, () => Promise<void>>
   readonly hookDisposers: Map<BotHook, () => void>
   start?: Promise<void>
@@ -1974,10 +2033,10 @@ export class Super110 extends Service {
   readonly bots = {
     list: (): readonly string[] => [...this.entries.keys()],
     get: (id: string): Orchestrator | undefined => this.entries.get(id)?.core,
-    create: (input: BotConfig): Promise<Orchestrator> => this.mutate(async () => {
+    create: (input: BotConfig, workerSpawner?: WorkerSpawner): Promise<Orchestrator> => this.mutate(async () => {
       const config = BotConfig(input)
       if (this.entries.has(config.id)) throw new Error('super110: duplicate Bot id: ' + config.id)
-      const entry = this.add(config)
+      const entry = this.add(config, workerSpawner)
       if (this.started) await this.launch(entry)
       return entry.core
     }),
@@ -1986,7 +2045,7 @@ export class Super110 extends Service {
       if (previous === undefined) throw new Error('super110: unknown Bot: ' + id)
       const config = BotConfig({ ...previous.config, ...changes, id })
       await this.release(previous)
-      const entry = this.add(config)
+      const entry = this.add(config, previous.workerSpawner)
       if (this.started) await this.launch(entry)
       return entry.core
     }),
@@ -2002,10 +2061,10 @@ export class Super110 extends Service {
       Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model ?? entry.config.model })
       return entry.core
     }),
-    remove: (id: string): Promise<boolean> => this.mutate(async () => {
+    remove: (id: string, preserveRemoteWorkers = false): Promise<boolean> => this.mutate(async () => {
       const entry = this.entries.get(id)
       if (entry === undefined) return false
-      await this.release(entry)
+      await this.release(entry, preserveRemoteWorkers)
       return true
     }),
   }
@@ -2029,7 +2088,7 @@ export class Super110 extends Service {
     return result
   }
 
-  private add(config: BotConfig): BotEntry {
+  private add(config: BotConfig, workerSpawner?: WorkerSpawner): BotEntry {
     if (!BOT_ID_PATTERN.test(config.id)) throw new Error('super110: invalid Bot id')
     const legacy = this.legacy && config.id === DEFAULT_BOT_ID
     const base = this.options.config
@@ -2037,6 +2096,7 @@ export class Super110 extends Service {
       ctx: this.ctx,
       bot: config,
       legacy,
+      ...(workerSpawner === undefined ? {} : { workerSpawner }),
       stateDir: legacy ? this.stateDir : join(this.stateDir, 'bots', config.id),
       config: {
         ...base,
@@ -2046,7 +2106,7 @@ export class Super110 extends Service {
         workerWorkspace: legacy ? base.workerWorkspace : '',
       },
     })
-    const entry: BotEntry = { config, core, sourceDisposers: new Map(), hookDisposers: new Map() }
+    const entry: BotEntry = { config, core, ...(workerSpawner === undefined ? {} : { workerSpawner }), sourceDisposers: new Map(), hookDisposers: new Map() }
     this.entries.set(config.id, entry)
     for (const [kind, factory] of this.factories) entry.sourceDisposers.set(kind, core.registerSource(factory))
     for (const hook of this.hooks) this.attachHook(entry, hook)
@@ -2067,12 +2127,12 @@ export class Super110 extends Service {
       .map(({ kind, instance, config }) => entry.core.startSource(kind, instance, config)))
   }
 
-  private async release(entry: BotEntry): Promise<void> {
+  private async release(entry: BotEntry, preserveRemoteWorkers = false): Promise<void> {
     this.entries.delete(entry.config.id)
     entry.stopWatchdog?.()
     for (const dispose of entry.hookDisposers.values()) dispose()
     await entry.start?.catch(() => undefined)
-    await entry.core.dispose()
+    await entry.core.dispose(preserveRemoteWorkers)
     await Promise.allSettled([...entry.sourceDisposers.values()].map((dispose) => dispose()))
   }
 
@@ -2321,6 +2381,6 @@ export class Super110 extends Service {
   async dispose(): Promise<void> {
     this.closed = true
     await this.lifecycle
-    await Promise.all([...this.entries.values()].map((entry) => this.release(entry)))
+    await Promise.all([...this.entries.values()].map((entry) => this.release(entry, true)))
   }
 }

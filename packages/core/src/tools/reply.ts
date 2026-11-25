@@ -100,7 +100,8 @@ export function replyTool(options: ReplyToolOptions) {
       // rooms, and a reply in the wrong one is unrecoverable — the bot has
       // already spoken there.
       const turn = options.currentThread()
-      const thread = explicit ?? turn
+      const thread = explicit !== undefined && turn?.replyToMessageId !== undefined &&
+        threadKey(explicit) === threadKey(turn) ? turn : explicit ?? turn
       if (!thread) {
         const known = options.addressable()
         return {

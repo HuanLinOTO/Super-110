@@ -28,6 +28,7 @@
     "@super110/adaptor-wecom": "workspace:^",
     "@super110/adaptor-qqbot": "workspace:^",
     "@super110/adaptor-github": "workspace:^",
+    "@super110/adaptor-nearbot": "workspace:^",
     "@super110/memory": "workspace:^",
     "@super110/dreaming": "workspace:^",
     "@super110/tool-md2img": "workspace:^",

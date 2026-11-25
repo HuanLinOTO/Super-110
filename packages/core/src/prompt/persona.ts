@@ -121,6 +121,7 @@ export const CHAT_NEGATIVE_RULES = [
  * @returns one prompt block.
  */
 export function renderChannelStyle(source: string | undefined): string {
+  if (source === 'nearbot') return '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。'
   if (!isChatChannel(source)) {
     return [
       '【这个会话是代码协作】',

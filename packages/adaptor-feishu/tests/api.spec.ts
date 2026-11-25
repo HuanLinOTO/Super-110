@@ -172,6 +172,11 @@ describe('nameOfUrl', () => {
     expect(nameOfUrl('nonsense')).toBe('nonsense')
   })
 
+  it('takes the basename of paths with forward or mixed separators', () => {
+    expect(nameOfUrl('/tmp/图.png')).toBe('图.png')
+    expect(nameOfUrl('C:/tmp\\nested/图.png')).toBe('图.png')
+  })
+
   it('takes the basename of a Windows path instead of handing back the whole path', () => {
     // `new URL('C:\\tmp\\x.png')` does not throw: it reads `C:` as a scheme and
     // calls `\\tmp\\x.png` the pathname, which is how a whole path once became a

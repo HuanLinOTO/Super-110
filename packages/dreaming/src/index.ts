@@ -10,6 +10,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -574,7 +575,7 @@ export async function runDreamSession(
   const chosen = cut < 0 ? options.route : { provider: call.model.slice(0, cut), model: call.model.slice(cut + 1) }
   const startedAt = Date.now()
   const handle = await options.sessions.create({
-    sessionId: 'super110-dream-' + startedAt.toString(36),
+    sessionId: 'super110-dream-' + randomUUID(),
     agentOptions: { maxTokens: call.maxTokens, ...chosen },
     // A preset is what gives this session its tools. Without one it inherits the
     // deployment's default assembly — in a real profile a chat toolset with no
@@ -666,6 +667,7 @@ export function apply(ctx: Context, config: Config): void {
 /** How the core publishes what dreaming needs. Kept structural so the plugin
  *  declares no dependency on core's internal types. */
 type Super110Like = {
+  modelRoute?(): { provider: string; model: string } | undefined
   readonly stateDir: string
   readonly owners: readonly string[]
   /** The deployment's permission answer; absent on an older core. */
@@ -688,12 +690,18 @@ function mount(ctx: Context, config: Config): void {
   // detached `useSuperAgent` loses `this` and throws inside the core, which
   // reads as "cannot read properties of undefined" in a package that looks
   // perfectly fine.
-  const super110 = (ctx as unknown as { super110?: Super110Like }).super110
+  const super110 = (ctx as unknown as {
+    super110?: Super110Like & { useBots?(hook: (bot: Super110Like) => () => void): () => void }
+  }).super110
   if (super110 === undefined) {
     console.warn('[dreaming] no super110 service; dreaming stays offline')
     return
   }
+  if (super110.useBots === undefined) ctx.effect(() => mountBot(ctx, config, super110))
+  else ctx.effect(() => super110.useBots!((bot) => mountBot(ctx, config, bot)))
+}
 
+function mountBot(ctx: Context, config: Config, super110: Super110Like): () => void {
   const agents = (ctx as unknown as { agents: DreamSessions }).agents
   // Read through `get` rather than declaring `sessionQuery` as a dependency: a
   // deployment without it can still mount this package, run a dream over
@@ -739,7 +747,7 @@ function mount(ctx: Context, config: Config): void {
           // remember a model in, so without a route the driver throws "has no
           // provider/model" and the run returns an empty candidates file that
           // reads exactly like "nothing worth remembering".
-          route: defaultRoute(ctx) ?? {},
+          route: super110.modelRoute?.() ?? defaultRoute(ctx) ?? {},
         },
         call,
       ),
@@ -763,9 +771,9 @@ function mount(ctx: Context, config: Config): void {
   // The unattended clock, mounted here rather than in a package of its own:
   // "when does a dream happen" is this package's config, and a second owner of
   // that question would be a second answer to it.
-  if (config.auto) ctx.effect(() => startAutoDream(engine, config.checkMinutes))
+  const stopAuto = config.auto ? startAutoDream(engine, config.checkMinutes) : undefined
 
-  super110.useSuperAgent((agentCtx: Context) => {
+  const stopAgent = super110.useSuperAgent((agentCtx: Context) => {
     agentCtx.tools.register(
       defineTool({
         name: 'super110_dream',
@@ -796,6 +804,11 @@ function mount(ctx: Context, config: Config): void {
       }),
     )
   })
+  return () => {
+    stopAuto?.()
+    stopAgent()
+    Reflect.deleteProperty(super110, 'dreaming')
+  }
 }
 
 // A description is the field's *name* in the settings rail and the comment is

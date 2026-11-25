@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
-import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source/contract.ts'
+import { renderInbound } from '../src/prompt/persona.ts'
+import type { InboundEvent, OutboundMessage, SourceFactory, SourceHost } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
 function config(): Config {
@@ -41,13 +42,19 @@ interface ToolLike {
   execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-function harness(overrides: Partial<Config> = {}) {
+type WorkerResult = { stopReason: string; output: { type: string; text: string }[] }
+
+function harness(overrides: Partial<Config> = {}, workerResult?: Promise<WorkerResult> | (() => Promise<WorkerResult>)) {
+  let sourceHost: SourceHost | undefined
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const definitions = new Map<string, ToolLike>()
+  const workerMessages: string[] = []
+  const notices: string[] = []
+  let refuseWorkerMessage = false
   const agent = {
     status: 'idle' as 'idle' | 'running',
     session: { id: 'super110-super', header: { createdAt: 0 } },
-    followup: () => {},
+    followup: (message: { content: { text?: string }[] }) => { notices.push(message.content[0]?.text ?? '') },
     cancel: () => {},
   }
   const ctx = {
@@ -72,26 +79,40 @@ function harness(overrides: Partial<Config> = {}) {
       },
       restrict: () => () => {},
     },
-    subagents: { startActivation: async () => ({ childId: 'w', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
+    subagents: {
+      startActivation: async () => ({
+        childId: 'w',
+        result: typeof workerResult === 'function' ? workerResult() : workerResult ?? Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }),
+      sendMessage: async (_parent: unknown, _id: unknown, blocks: { text: string }[]) => {
+        if (refuseWorkerMessage) throw new Error('worker temporarily unavailable')
+        workerMessages.push(blocks[0]!.text)
+      },
+      interrupt: () => {},
+    },
     get: () => undefined,
   } as unknown as Context
 
   const source: SourceFactory = {
     kind: 'mem',
-    create: (instance) => ({
-      kind: 'mem',
-      instance,
-      start: async () => {},
-      stop: async () => {},
-      deliver: async (thread, message) => {
-        delivered.push({ thread, message })
-        return { thread }
-      },
-    }),
+    create: (instance, _config, host) => {
+      sourceHost = host
+      return {
+        kind: 'mem',
+        instance,
+        start: async () => {},
+        stop: async () => {},
+        deliver: async (thread, message) => {
+          delivered.push({ thread, message })
+          return { thread }
+        },
+      }
+    },
   }
 
   const service = new Orchestrator({ ctx, config: { ...config(), ...overrides }, stateDir: '/tmp/super110' })
-  return { service, definitions, delivered, source }
+  return { service, definitions, delivered, source, workerMessages, notices, refuseWorker: () => { refuseWorkerMessage = true }, getSourceHost: () => sourceHost! }
 }
 
 function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): InboundEvent {
@@ -110,8 +131,8 @@ function event(thread: ThreadRef, overrides: Partial<InboundEvent> = {}): Inboun
 const groupA: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '100', channelName: '甲群' }
 const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group', channelId: '200', channelName: '乙群' }
 
-async function readyWith(overrides: Partial<Config> = {}): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
-  const h = harness(overrides)
+async function readyWith(overrides: Partial<Config> = {}, workerResult?: Parameters<typeof harness>[1]): Promise<ReturnType<typeof harness> & { reply: ToolLike }> {
+  const h = harness(overrides, workerResult)
   await h.service.start()
   h.service.registerSource(h.source)
   await h.service.startSource('mem', 'default', {}, h.source)
@@ -125,6 +146,107 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it('wakes Super with the answer address if the queued clarification cannot wake the worker', async () => {
+    const initialTurn = Promise.withResolvers<WorkerResult>()
+    const occupyingTurn = Promise.withResolvers<WorkerResult>()
+    const turns = [initialTurn, occupyingTurn]
+    const h = await readyWith({ maxWorkers: 1 }, () => turns.shift()!.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
+    const dispatch = h.definitions.get('super110_dispatch')!
+    const id = String((await dispatch.execute({ goal: '等澄清' }))['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    initialTurn.resolve({ stopReason: 'completed', output: [] })
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    await h.service.ingest('mem', 'default', event(groupB))
+    await dispatch.execute({ goal: '占用槽位' })
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'two' }, { eventId: 'two', text: '用纯文本' }))
+    const address = 'mem:default:group:100#reply=two'
+    expect(await h.definitions.get('super110_tell')!.execute({ ticket_id: id, message: '用纯文本', reply_to: address }))
+      .toMatchObject({ ok: true, queued: true })
+    h.refuseWorker()
+    occupyingTurn.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '完成了' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('failed'))
+    expect(h.notices).toContainEqual(expect.stringMatching(/澄清答复未能送达.*mem:default:group:100#reply=two/))
+  })
+
+  it('keeps a clarification open when the worker finishes before the question is delivered', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '要哪种格式？' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.stage).not.toBe('working'))
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    expect(h.service.getTicket(id)).toMatchObject({ status: 'open', latestReport: { kind: 'blocked' } })
+  })
+
+  it('does not forward an unrelated command to a worker awaiting clarification', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'other' }, { eventId: 'other', text: '今天星期几？' }))
+    expect(h.workerMessages).toEqual([])
+    worker.resolve({ stopReason: 'completed', output: [] })
+  })
+
+  it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
+    const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const h = await readyWith({}, worker.promise)
+    const initial = { ...groupA, replyToMessageId: 'one' }
+    const followup = { ...groupA, replyToMessageId: 'two' }
+    await h.service.ingest('mem', 'default', event(initial, { eventId: 'one' }))
+    const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
+    const id = String(dispatch['ticket_id'])
+    expect(h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })).toMatchObject({ ok: true, ticketId: id })
+    expect((await h.reply.execute({ text: '要哪种格式？' }))['ok']).toBe(true)
+    expect(h.service.getTicket(id)?.status).toBe('open')
+    await h.service.ingest('mem', 'default', event(followup, { eventId: 'two', text: '用纯文本' }))
+    const tell = h.definitions.get('super110_tell')!
+    expect(h.workerMessages).toEqual([])
+    expect(await tell.execute({ ticket_id: id, message: '用纯文本', reply_to: 'mem:default:group:100#reply=two' }))
+      .toMatchObject({ ok: true })
+    expect(h.workerMessages).toEqual([expect.stringContaining('用纯文本')])
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '这是结果' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))
+    expect((await h.reply.execute({ text: '这是结果', to: 'mem:default:group:100#reply=two' }))['ok']).toBe(true)
+    expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
+    expect(h.service.getTicket(id)?.status).toBe('ended')
+  })
+
+  it('retires a conclusion confirmed later by the source, without retiring other commands', async () => {
+    const h = await ready()
+    const earlier = { ...groupA, replyToMessageId: 'one' }
+    await h.service.ingest('mem', 'default', event(earlier, { eventId: 'one' }))
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'two' }, { eventId: 'two' }))
+    expect((await h.reply.execute({ text: 'not yet' }))['reason']).toBe('ambiguous-target')
+    h.getSourceHost().onReplyDelivered?.(earlier)
+    expect((await h.reply.execute({ text: 'two' }))['ok']).toBe(true)
+    expect(h.delivered[0]?.thread.replyToMessageId).toBe('two')
+  })
+
+  it('gives each command in a single session its own published reply address', async () => {
+    const h = await ready()
+    const first = { ...groupA, replyToMessageId: 'one' }
+    const second = { ...groupA, replyToMessageId: 'two' }
+    await h.service.ingest('mem', 'default', event(first, { eventId: 'one' }))
+    await h.service.ingest('mem', 'default', event(second, { eventId: 'two' }))
+    const address = (thread: ThreadRef) => renderInbound({
+      thread, sender: { id: 'person', name: 'Person' }, text: 'hello', addressed: true, at: 0,
+    }).match(/reply_to="([^"]+)"/)?.[1]
+    expect(address(first)).not.toBe(address(second))
+    expect((await h.reply.execute({ text: 'which command?' }))['reason']).toBe('ambiguous-target')
+    expect((await h.reply.execute({ text: 'which command?', to: 'group:100' }))['reason']).toBe('unknown-target')
+    expect((await h.reply.execute({ text: 'one', to: address(first) }))['ok']).toBe(true)
+    expect((await h.reply.execute({ text: 'two', to: 'group:100' }))['ok']).toBe(true)
+    expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
+  })
+
   it('refuses a reply with no target and names the candidates', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))

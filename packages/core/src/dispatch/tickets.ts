@@ -31,7 +31,7 @@ export class TicketBoard {
    *   here rather than at each call site: a mutation that nobody remembered to
    *   save is the classic way a durable board silently diverges.
    */
-  constructor(private readonly onChanged?: TicketChanged) {}
+  constructor(private readonly onChanged?: TicketChanged, private readonly botId?: string) {}
 
   /**
    * Forget every ticket.
@@ -64,6 +64,7 @@ export class TicketBoard {
     if (this.tickets.has(input.id)) throw new Error(`super110: ticket "${input.id}" already exists`)
     const ticket: Ticket = {
       ...input,
+      ...(this.botId === undefined ? {} : { botId: this.botId }),
       reports: input.reports ?? [],
       revision: 1,
       heartbeatAt: input.heartbeatAt ?? now,
@@ -100,11 +101,59 @@ export class TicketBoard {
    * @param thread - the conversation that just received a conclusion.
    */
   delivered(thread: ThreadRef): Ticket | undefined {
+    return this.replyTicket(thread, 'ready')
+  }
+
+  private replyTicket(thread: ThreadRef, kind: 'ready' | 'blocked'): Ticket | undefined {
     const key = threadKey(thread)
     return [...this.tickets.values()]
-      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) => entry.key === key))
-      .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
+      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
+        entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
+      .filter((ticket) => ticket.clarificationDelivery === undefined && ticket.reports.at(-1)?.kind === kind)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  }
+
+  expectFollowup(thread: ThreadRef): void {
+    if (thread.replyToMessageId === undefined) return
+    const ticket = this.replyTicket(thread, 'blocked')
+    const key = threadKey(thread)
+    if (ticket === undefined || !ticket.threads.some((entry) => entry.key === key && !entry.contextOnly)) return
+    this.update(ticket.id, (current) => ({
+      ...current,
+      threads: current.threads.map((entry) => entry.key === key ? { ...entry, awaitingFollowup: true } : entry),
+    }))
+  }
+
+  awaitsFollowup(id: string, thread?: ThreadRef): boolean {
+    const ticket = this.tickets.get(id)
+    if (ticket?.status !== 'open') return false
+    if (thread === undefined) return ticket.threads.some((entry) => entry.awaitingFollowup)
+    if (thread.replyToMessageId === undefined) return false
+    const key = threadKey(thread)
+    return ticket.threads.some((entry) => entry.key === key && entry.awaitingFollowup &&
+      entry.thread.replyToMessageId !== thread.replyToMessageId)
+  }
+
+  hasReplyClaim(id: string, thread: ThreadRef): boolean {
+    const key = threadKey(thread)
+    const matches = (candidate: ThreadRef) => threadKey(candidate) === key && candidate.replyToMessageId === thread.replyToMessageId
+    return [...this.tickets.values()].some((ticket) => ticket.id !== id && ticket.status === 'open' && (
+      (ticket.clarificationDelivery !== undefined && matches(ticket.clarificationDelivery.thread)) ||
+      ticket.threads.some((entry) => !entry.contextOnly && matches(entry.thread))
+    ))
+  }
+
+  acceptFollowup(id: string): void {
+    const ticket = this.tickets.get(id)
+    if (ticket?.status !== 'open' || ticket.clarificationDelivery === undefined) return
+    const { thread } = ticket.clarificationDelivery
+    const key = threadKey(thread)
+    this.update(id, (current) => ({
+      ...current,
+      clarificationDelivery: undefined,
+      threads: current.threads.map((entry) =>
+        entry.key === key && entry.awaitingFollowup ? { ...entry, thread, awaitingFollowup: undefined } : entry),
+    }))
   }
 
   /** Ids of open tickets following a thread, which is what fans a message out. */

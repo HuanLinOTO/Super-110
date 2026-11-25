@@ -4,11 +4,13 @@ import type {
   AgentPresetService,
   ConfigEditorService,
   LlmService,
+  PanelBotRegistry,
+  PanelConnection,
   PanelService,
   PermissionPresetService,
   WebServerService,
 } from './contract.ts'
-import { createPanel, normalizeBase } from './routes.ts'
+import { createBotPanel, createPanel, normalizeBase } from './routes.ts'
 import { createSectionRegistry } from './settings.ts'
 
 export * from './contract.ts'
@@ -69,7 +71,7 @@ export function apply(ctx: Context, config: Config): void {
   // Read, not `ctx.super110`: the service is typed structurally (src/contract.ts),
   // so this package compiles without `@super110/core`'s type surface and cannot
   // break when that package's declarations move.
-  const service = ctx.get('super110') as PanelService | undefined
+  const service = ctx.get('super110') as (PanelService & { bots?: PanelBotRegistry; legacyState?: boolean }) | undefined
   if (service === undefined) {
     console.warn('[super110/panel] ctx.super110 is missing; the panel stays unmounted')
     return
@@ -104,8 +106,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['webServer'], (scope: Context) => {
     const server = scope.get('webServer') as WebServerService | undefined
     if (server === undefined) return
-    const panel = createPanel({
-      service,
+    const options = {
       base,
       endedLimit: config.endedLimit,
       sseIntervalMs: config.sseIntervalMs,
@@ -114,7 +115,16 @@ export function apply(ctx: Context, config: Config): void {
       llm: hostService<LlmService>(scope, 'llm'),
       agentPresets: hostService<AgentPresetService>(scope, 'agentPresets'),
       permissionPresets: hostService<PermissionPresetService>(scope, 'permissionPresets'),
-    })
+    }
+    const panel = service.bots === undefined ? createPanel({ ...options, service }) : createBotPanel(
+      options,
+      service.bots,
+      (req) => {
+        const connection = hostService<PanelConnection>(scope, 'connection')
+        return connection === undefined ? 401 : connection.requestRejection(req)
+      },
+      () => service.legacyState === true,
+    )
     scope.effect(() => {
       const unmount = server.register({ kind: 'prefix', path: base, handler: panel.handler })
       console.log('[super110/panel] panel mounted at ' + base)

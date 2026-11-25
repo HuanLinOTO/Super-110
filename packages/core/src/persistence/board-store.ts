@@ -28,6 +28,8 @@ export type PersistenceLog = (level: 'info' | 'warn' | 'error', message: string)
 
 export interface BoardPersistenceOptions {
   readonly ctx: Context
+  readonly botId?: string | undefined
+  readonly legacy?: boolean | undefined
   readonly log: PersistenceLog
 }
 
@@ -49,6 +51,15 @@ export class BoardPersistence {
   private attempted = false
 
   constructor(private readonly options: BoardPersistenceOptions) {}
+
+  private domainName(name: string): string {
+    const { botId, legacy } = this.options
+    return botId === undefined || legacy ? name : name + '_' + Buffer.from(botId).toString('hex')
+  }
+
+  private owns(botId: string | undefined): boolean {
+    return botId === this.options.botId || (botId === undefined && this.options.legacy === true)
+  }
 
   /** Whether tickets will survive a restart. */
   get durable(): boolean {
@@ -75,14 +86,14 @@ export class BoardPersistence {
     // (an older deployment, a test double) must still persist tickets. Folding
     // them into one attempt would trade the board for the newer feature.
     try {
-      this.tickets = await facility.open(TICKET_DOMAIN)
+      this.tickets = await facility.open({ ...TICKET_DOMAIN, name: this.domainName(TICKET_DOMAIN.name) })
       this.options.log('info', `ticket board persisted (${this.tickets.table('ticket').size} restored)`)
     } catch (error: unknown) {
       this.tickets = undefined
       this.options.log('warn', 'ticket persistence unavailable: ' + describe(error))
     }
     try {
-      this.seen = await facility.open(SEEN_DOMAIN)
+      this.seen = await facility.open({ ...SEEN_DOMAIN, name: this.domainName(SEEN_DOMAIN.name) })
       this.options.log('info', `conversations remembered (${this.seen.table('thread').size} restored)`)
     } catch (error: unknown) {
       this.seen = undefined
@@ -96,7 +107,7 @@ export class BoardPersistence {
     if (domain === undefined) return
     this.chain = this.chain.then(async () => {
       try {
-        await domain.table('ticket').put(ticket.id, ticket)
+        await domain.table('ticket').put(ticket.id, { ...ticket, botId: this.options.botId })
       } catch (error: unknown) {
         // A failed write must not stop the next one: the board in memory is
         // still the truth the bot is acting on.
@@ -132,7 +143,9 @@ export class BoardPersistence {
     const domain = this.tickets
     if (domain === undefined) return []
     const out: Ticket[] = []
-    for (const [, ticket] of domain.table('ticket').entries()) out.push(ticket)
+    for (const [, ticket] of domain.table('ticket').entries()) {
+      if (this.owns(ticket.botId)) out.push(ticket)
+    }
     return out
   }
 
@@ -148,7 +161,7 @@ export class BoardPersistence {
   rememberThread(thread: ThreadRef, at: number): void {
     const domain = this.seen
     if (domain === undefined) return
-    const record: SeenThread = { key: threadKey(thread), thread, at }
+    const record: SeenThread = { botId: this.options.botId, key: threadKey(thread), thread, at }
     const recordKey = seenRecordKey(thread)
     this.chain = this.chain.then(async () => {
       try {
@@ -166,7 +179,9 @@ export class BoardPersistence {
     const domain = this.seen
     if (domain === undefined) return []
     const out: SeenThread[] = []
-    for (const [, record] of domain.table('thread').entries()) out.push(record)
+    for (const [, record] of domain.table('thread').entries()) {
+      if (this.owns(record.botId)) out.push(record)
+    }
     return out.sort((left, right) => left.at - right.at)
   }
 

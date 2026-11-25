@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import Schema from '@deepseek-ai/schemastery'
 import { Config, inject, name, prepareStateDir, resolveStateDir } from '../src/index.ts'
+import { sourceInstances } from '../src/bot-config.ts'
+import { parseListSpec } from '../src/domain/list-spec.ts'
 
 const scratch: string[] = []
 
@@ -29,6 +32,14 @@ describe('plugin identity', () => {
 })
 
 describe('Config', () => {
+  it('only accepts instance ids that can round-trip through listening addresses', () => {
+    const instances = sourceInstances(Schema.object({}))
+    const input = { botId: 'alpha', credentials: {} }
+    const [valid] = instances([{ ...input, id: 'support-1' }])
+    expect(parseListSpec(`slack:${valid!.id}:group:room`)).toMatchObject({ instance: valid!.id })
+    expect(() => instances([{ ...input, id: 'support:1' }])).toThrow()
+  })
+
   it('ships every key the bundle patch seeds, and the same defaults', () => {
     const parsed = Config({}) as unknown as Record<string, unknown>
     expect(parsed.stateDir).toBe('')

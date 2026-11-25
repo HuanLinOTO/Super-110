@@ -12,8 +12,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { WECOM_KIND } from './normalize.ts'
 import { WecomSource } from './source.ts'
 
@@ -27,7 +27,7 @@ export const name = 'super110-wecom'
 /** The core owns admission and routing; this plugin only needs it to exist. */
 export const inject = ['super110']
 
-export interface Config {
+interface Credentials {
   /** The smart bot's id, as the admin console assigns it. */
   botId: string
   /** The long-connection secret that pairs with that id. */
@@ -51,7 +51,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   botId: Schema.string()
     .description('机器人 ID')
     .comment('管理后台创建智能机器人时分配的 botid')
@@ -91,8 +91,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(1000),
 })
 
-/** The instance name a single configured bot reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -113,17 +119,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  // Both are needed by the subscribe frame; with either missing the connection
-  // would be refused and retried forever. Nothing is started.
-  if (config.botId.trim() === '' || config.botSecret.trim() === '') {
-    console.warn('[super110/wecom] botId or botSecret is empty; no long connection will be opened')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: WECOM_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new WecomSource(
         {
           instance,
@@ -147,14 +146,26 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(WECOM_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/wecom] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(WECOM_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    // Both are needed by the subscribe frame; with either missing the connection
+    // would be refused and retried forever. Nothing is started.
+    if (credentials.botId.trim() === '' || credentials.botSecret.trim() === '') {
+      console.warn('[super110/wecom] botId or botSecret is empty; no long connection will be opened')
+      continue
     }
-  })
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(WECOM_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/wecom] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(WECOM_KIND, id)
+      }
+    })
+  }
 }

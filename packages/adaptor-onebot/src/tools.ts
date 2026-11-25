@@ -25,7 +25,7 @@ import type { OneBotResponse } from './transport.ts'
 
 export interface GroupFilesToolOptions {
   /** The configured instance, or undefined while the adapter is not running. */
-  readonly source: () => OneBotSource | undefined
+  readonly source: (sessionId: string) => OneBotSource | undefined
 }
 
 /** How many rows one call returns when the caller does not say. */
@@ -69,8 +69,8 @@ export function groupFilesTool(options: GroupFilesToolOptions) {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) {
-      const source = options.source()
+    async execute(args, exec) {
+      const source = options.source(String(exec?.agent?.id ?? ''))
       if (source === undefined) {
         return { ok: false, reason: 'offline', message: 'OneBot 适配器没在跑（端点或机器人 QQ 没配），读不到群文件。' }
       }
@@ -113,7 +113,7 @@ export function groupFilesTool(options: GroupFilesToolOptions) {
 
 export interface OnebotToolOptions {
   /** The configured instance, or undefined while the adapter is not running. */
-  readonly source: () => OneBotSource | undefined
+  readonly source: (sessionId: string) => OneBotSource | undefined
   /**
    * Actions this deployment refuses outright.
    *
@@ -124,7 +124,7 @@ export interface OnebotToolOptions {
    * (a mute can be lifted, a kicked member re-invited), or visible enough that
    * its own result explains it.
    */
-  readonly denied: readonly string[]
+  readonly denied: readonly string[] | ((source: OneBotSource) => readonly string[])
 }
 
 /**
@@ -251,8 +251,8 @@ export function onebotTool(options: OnebotToolOptions) {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) {
-      const source = options.source()
+    async execute(args, exec) {
+      const source = options.source(String(exec?.agent?.id ?? ''))
       if (source === undefined) {
         return { ok: false, reason: 'offline', message: 'OneBot 适配器没在跑（端点或机器人 QQ 没配），调不到平台接口。' } as unknown as JsonValue
       }
@@ -260,7 +260,8 @@ export function onebotTool(options: OnebotToolOptions) {
       if (action === '') {
         return { ok: false, reason: 'bad-action', message: 'action 不能是空的；动作名是小写下划线，例如 get_group_list。' } as unknown as JsonValue
       }
-      if (options.denied.includes(action)) {
+      const denied = typeof options.denied === 'function' ? options.denied(source) : options.denied
+      if (denied.includes(action)) {
         return {
           ok: false,
           reason: 'denied',

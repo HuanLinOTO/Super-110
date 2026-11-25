@@ -11,8 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { TELEGRAM_KIND } from './normalize.ts'
 import { TelegramSource } from './source.ts'
 
@@ -27,7 +27,7 @@ export const name = 'super110-telegram'
 /** The core owns admission and routing; this plugin only needs it to exist. */
 export const inject = ['super110']
 
-export interface Config {
+interface Credentials {
   /** Bot token from @BotFather. */
   token: string
   /** Bot API origin; a self-hosted server is a deployment choice. */
@@ -42,7 +42,7 @@ export interface Config {
   minSendIntervalMs: number
 }
 
-export const Config: Schema<Config> = Schema.object({
+const Credentials: Schema<Credentials> = Schema.object({
   token: Schema.string()
     .role('secret')
     .description('机器人令牌')
@@ -75,8 +75,14 @@ export const Config: Schema<Config> = Schema.object({
     .default(1000),
 })
 
-/** The instance name a single configured bot reports as. */
-export const INSTANCE = 'default'
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.intersect([
+  Credentials,
+  Schema.object({ instances: sourceInstances(Credentials).description('连接实例') }),
+])
 
 /** How this row's fields are grouped on the settings page. */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
@@ -96,17 +102,10 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  if (config.token.trim() === '') {
-    // Loud, but not fatal: a profile may legitimately ship this row disabled and
-    // fill the token in later. Nothing is started, so nothing polls.
-    console.warn('[super110/telegram] token is empty; no bot will be polled')
-    return
-  }
-
   const factory: SourceFactory = {
     kind: TELEGRAM_KIND,
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       return new TelegramSource(
         {
           instance,
@@ -128,14 +127,26 @@ export function apply(ctx: Context, config: Config): void {
   // with the dead kind still listed as if something were serving it.
   ctx.effect(() => ctx.super110.registerSource(factory))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource(TELEGRAM_KIND, INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/telegram] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource(TELEGRAM_KIND, INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    if (credentials.token.trim() === '') {
+      // Loud, but not fatal: a profile may legitimately ship this row disabled and
+      // fill the token in later. Nothing is started, so nothing polls.
+      console.warn('[super110/telegram] token is empty; no bot will be polled')
+      continue
     }
-  })
+    ctx.effect(() => {
+      const service = ctx.super110
+      let disposed = false
+      void service.startSource(TELEGRAM_KIND, id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/telegram] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await service.stopSource(TELEGRAM_KIND, id)
+      }
+    })
+  }
 }

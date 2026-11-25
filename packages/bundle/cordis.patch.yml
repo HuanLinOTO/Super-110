@@ -68,6 +68,9 @@
     - id: super110-github
       name: '@super110/adaptor-github'
       disabled: true
+    - id: super110-nearbot
+      name: '@super110/adaptor-nearbot'
+      disabled: true
 
     # Memory: the durable side of the resident conversation. Not disable-able —
     # turning dreaming off must lose only the automatic production of memory,

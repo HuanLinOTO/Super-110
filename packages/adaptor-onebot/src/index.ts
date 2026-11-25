@@ -11,8 +11,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
-import type { SourceFactory } from '@super110/core'
+import { DEFAULT_BOT_ID, sourceInstances, claimSettingsSection, type SettingsGroupClaim } from '@super110/core'
+import type { SourceFactory, SourceInstance } from '@super110/core'
 import { SKILLS_DIR, onebotSkillProvider } from './skills.ts'
 import { OneBotSource } from './source.ts'
 import { groupFilesTool, onebotTool } from './tools.ts'
@@ -38,7 +38,7 @@ export const name = 'super110-onebot'
  */
 export const inject = ['super110', 'tools']
 
-export interface Config {
+interface Credentials {
   /**
    * Which side dials. `forward` connects out to {@link Config.endpoint}; `reverse`
    * listens on {@link Config.reverse} and lets the implementation connect in.
@@ -74,7 +74,7 @@ export interface Config {
   deniedActions: string[]
 }
 
-export const Config: Schema<Config> = Schema.object({
+const credentialFields = {
   mode: Schema.union(['forward', 'reverse'])
     .description('连接方向')
     .comment('forward 主动连端点；reverse 等实现连进来')
@@ -123,10 +123,18 @@ export const Config: Schema<Config> = Schema.object({
     .description('拒绝的动作')
     .comment('这些写给模型的工具不给调：做了就没法从外面撤销')
     .default(['bot_exit', 'set_restart', 'clean_cache', 'delete_friend', 'set_group_leave']),
-})
+}
 
-/** The instance name a single configured connection reports as. */
-export const INSTANCE = 'default'
+const Credentials: Schema<Credentials> = Schema.object(credentialFields)
+
+export interface Config extends Credentials {
+  instances?: SourceInstance<Credentials>[]
+}
+
+export const Config: Schema<Config> = Schema.object({
+  ...credentialFields,
+  instances: sourceInstances(Credentials).description('连接实例'),
+})
 
 /**
  * How this row's fields are grouped on the settings page.
@@ -136,7 +144,7 @@ export const INSTANCE = 'default'
  * twice. It lands in the trailing block instead.
  */
 export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
-  { row: name, title: '连接', fields: ['mode', 'endpoint', 'token', 'selfId'] },
+  { row: name, title: '连接', fields: ['mode', 'endpoint', 'token', 'selfId', 'instances'] },
   { row: name, title: '重连与限流', fields: ['reconnectDelayMs', 'requestTimeoutMs', 'minSendIntervalMs'] },
   { row: name, title: '权限', fields: ['deniedActions'] },
 ]
@@ -164,23 +172,12 @@ export function apply(ctx: Context, config: Config): void {
     scope.effect(() => scope.skills.registerProvider(() => onebotSkillProvider({ dir: SKILLS_DIR })))
   })
 
-  const listening = config.mode === 'reverse'
-  if (config.selfId === '' || (!listening && config.endpoint === '')) {
-    // Loud, but not fatal: a profile may legitimately ship this row disabled and
-    // fill the endpoint in later. Nothing is started, so nothing reconnects.
-    console.warn('[super110/onebot] endpoint or selfId is empty; no connection will be made')
-    return
-  }
-
-  // What the tool below closes over. A capability that arrives with this
-  // adapter is a property of the instance this row built, not of a global that
-  // has to guess which connection is meant.
-  let live: OneBotSource | undefined
+  const policies = new WeakMap<OneBotSource, readonly string[]>()
 
   const factory: SourceFactory = {
     kind: 'onebot',
     create: (instance, raw, host) => {
-      const options = raw as Config
+      const options = raw as Credentials
       const source = new OneBotSource(
         {
           instance,
@@ -195,7 +192,7 @@ export function apply(ctx: Context, config: Config): void {
         },
         host,
       )
-      live = source
+      policies.set(source, options.deniedActions)
       return source
     },
   }
@@ -209,17 +206,32 @@ export function apply(ctx: Context, config: Config): void {
   // Global registration, not a per-session install: the registry gives every
   // agent the same view, so the router and each worker get this without either
   // knowing that OneBot exists. Per-session installs reached the router only.
-  ctx.effect(() => ctx.tools.register(groupFilesTool({ source: () => live })))
-  ctx.effect(() => ctx.tools.register(onebotTool({ source: () => live, denied: config.deniedActions })))
+  const core = ctx.super110
+  const source = (sessionId: string): OneBotSource | undefined =>
+    core.sourceForSession(sessionId, 'onebot') as OneBotSource | undefined
+  ctx.effect(() => ctx.tools.register(groupFilesTool({ source })))
+  ctx.effect(() => ctx.tools.register(onebotTool({
+    source,
+    denied: (source) => policies.get(source) ?? [],
+  })))
 
-  ctx.effect(() => {
-    let disposed = false
-    void ctx.super110.startSource('onebot', INSTANCE, config).catch((error: unknown) => {
-      if (!disposed) console.error('[super110/onebot] failed to start:', error)
-    })
-    return async () => {
-      disposed = true
-      await ctx.super110.stopSource('onebot', INSTANCE)
+  const instances = config.instances?.length ? config.instances : [
+    { id: DEFAULT_BOT_ID, botId: DEFAULT_BOT_ID, credentials: config },
+  ]
+  for (const { id, botId, credentials } of instances) {
+    if (credentials.selfId === '' || (credentials.mode !== 'reverse' && credentials.endpoint === '')) {
+      console.warn('[super110/onebot] endpoint or selfId is empty; no connection will be made')
+      continue
     }
-  })
+    ctx.effect(() => {
+      let disposed = false
+      void core.startSource('onebot', id, credentials, botId).catch((error: unknown) => {
+        if (!disposed) console.error('[super110/onebot] failed to start:', error)
+      })
+      return async () => {
+        disposed = true
+        await core.stopSource('onebot', id)
+      }
+    })
+  }
 }

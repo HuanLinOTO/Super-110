@@ -30,7 +30,7 @@
  * @module @super110/core/prompt/persona
  */
 
-import { isChatChannel, threadLabel, type ThreadRef } from '../domain/model.ts'
+import { isChatChannel, replyAddress, type ThreadRef } from '../domain/model.ts'
 
 /** Section name for the persona body. Scope-only: register it on the agent. */
 export const PERSONA_SECTION = 'deployment:persona-prefix'
@@ -121,6 +121,7 @@ export const CHAT_NEGATIVE_RULES = [
  * @returns one prompt block.
  */
 export function renderChannelStyle(source: string | undefined): string {
+  if (source === 'nearbot') return '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。'
   if (!isChatChannel(source)) {
     return [
       '【这个会话是代码协作】',
@@ -416,7 +417,7 @@ export function renderInbound(input: {
     // conversation with the same id: the short `group:100` form used to be
     // written here and to be accepted by the resolver, which is one number
     // being two rooms.
-    `reply_to="${threadLabel(input.thread)}"`,
+    `reply_to="${replyAddress(input.thread)}"`,
     ...(input.thread.channelName ? [`channel_name="${input.thread.channelName}"`] : []),
     `sender="${input.sender.name}(${input.sender.id})"`,
     `addressed="${input.addressed}"`,

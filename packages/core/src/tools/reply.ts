@@ -11,7 +11,7 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { threadKey, threadLabel, type ThreadRef } from '../domain/model.ts'
+import { replyAddress, type ThreadRef } from '../domain/model.ts'
 import { attachmentOf } from '../outbound/reply.ts'
 import type { ReplyKind, ReplyOrchestrator } from '../outbound/reply.ts'
 
@@ -90,7 +90,7 @@ export function replyTool(options: ReplyToolOptions) {
             'to="' + args.to + '" 不是我认识的一个会话。能发的会话：' +
             (known.length === 0
               ? '（一个都没有：名单是空的，也没见过任何会话）'
-              : known.map(threadLabel).join('、')) +
+              : known.map(replyAddress).join('、')) +
             '。省略 to 只会发回唯一在等你回话的那个会话。',
         }
       }
@@ -109,25 +109,25 @@ export function replyTool(options: ReplyToolOptions) {
           message: known.length === 0
             ? '没有可发送的会话：名单是空的，也没见过任何会话。'
             : '这一轮不是某个会话叫起来的（比如从面板戳它），省略 to 无处可回，要发给谁就在 to 里点名：' +
-              known.map(threadLabel).join('、'),
+              known.map(replyAddress).join('、'),
         }
       }
       // The turn's own conversation is the default, but only while it is the
       // only one owed an answer. Anything else waiting has to be named: the
       // default is a fact about this turn, not permission to pick a room.
       if (args.to === undefined) {
-        const others = waiting.filter((entry) => threadKey(entry) !== threadKey(thread))
+        const others = waiting.filter((entry) => replyAddress(entry) !== replyAddress(thread))
         if (others.length > 0) {
           const candidates = [thread, ...others]
           return {
             ok: false,
             reason: 'ambiguous-target',
             message:
-              '这一轮是 ' + threadLabel(thread) + ' 叫的，但还有别的会话在等你回话：' +
-              others.map(threadLabel).join('、') +
+              '这一轮是 ' + replyAddress(thread) + ' 叫的，但还有其他消息在等你回话：' +
+              others.map(replyAddress).join('、') +
               '。要发到哪儿必须用 to 点名（就是那条用户消息里的 reply_to）。',
             candidates: candidates.map((entry) => ({
-              reply_to: threadLabel(entry),
+              reply_to: replyAddress(entry),
               ...(entry.channelName === undefined ? {} : { channel_name: entry.channelName }),
             })),
           }

@@ -171,7 +171,7 @@ export class ReplyOrchestrator {
       return { ok: false, reason: 'empty', message: '空回复：text 为空时必须至少带一个 attachments。' }
     }
 
-    const chunks = isChatChannel(input.thread.source)
+    const chunks = input.thread.replyToMessageId === undefined && isChatChannel(input.thread.source)
       ? splitForChat(text)
       : text === '' ? [] : [text]
     // Attachments ride the last message: the answer first, then the file it was
@@ -181,6 +181,7 @@ export class ReplyOrchestrator {
         ? [{ attachments: [...attachments] }]
         : chunks.map((chunk, index) => ({
             text: chunk,
+            ...(input.thread.replyToMessageId !== undefined && input.kind === 'progress' ? { progress: true } : {}),
             ...(index === chunks.length - 1 && attachments.length > 0
               ? { attachments: [...attachments] }
               : {}),

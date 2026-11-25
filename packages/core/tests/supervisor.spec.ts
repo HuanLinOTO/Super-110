@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
-import type { ThreadRef, Ticket, Trigger } from '../src/domain/model.ts'
+import { replyAddress, threadKey, type ThreadRef, type Ticket, type Trigger } from '../src/domain/model.ts'
 import type { InboundEvent, Source } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
@@ -41,6 +41,7 @@ interface Harness {
   readonly record: {
     followups: unknown[]
     tools: string[]
+    toolCalls: Map<string, (args: Record<string, unknown>) => Promise<unknown>>
     restricts: { deny?: string[] }[]
     activations: number
     status: 'idle' | 'running'
@@ -62,6 +63,7 @@ interface HarnessOptions {
   readonly workerPending?: boolean
   /** Mount the session log reader; false is a deployment that cannot answer. */
   readonly withSessionQuery?: boolean
+  readonly workerSendError?: Error
 }
 
 function ticket(overrides: Partial<Ticket> = {}): Ticket {
@@ -87,6 +89,7 @@ function harness(options: HarnessOptions = {}): Harness {
   const record: Harness['record'] = {
     followups: [],
     tools: [],
+    toolCalls: new Map(),
     restricts: [],
     activations: 0,
     status: 'idle',
@@ -106,8 +109,9 @@ function harness(options: HarnessOptions = {}): Harness {
   }
 
   const tools = {
-    register: (definition: { name: string }) => {
+    register: (definition: { name: string; execute: (args: Record<string, unknown>) => Promise<unknown> }) => {
       record.tools.push(definition.name)
+      record.toolCalls.set(definition.name, definition.execute)
       return () => {}
     },
     // The global view: what a restriction is allowed to name.
@@ -222,6 +226,7 @@ function harness(options: HarnessOptions = {}): Harness {
         }
       },
       sendMessage: async (_parent: unknown, sessionId: string, content: { type: string; text?: string }[]) => {
+        if (options.workerSendError !== undefined) throw options.workerSendError
         record.fanouts.push({ sessionId, text: content.map((block) => block.text ?? '').join('') })
       },
       interrupt: () => {},
@@ -476,6 +481,39 @@ describe('admin-only groups', () => {
 })
 
 describe('startup recovery', () => {
+  it('restores a pending clarification address for replay failure notices and explicit replies', async () => {
+    const initial = { ...group, source: 'nearbot', channel: 'session', replyToMessageId: 'request' }
+    const answer = { ...initial, replyToMessageId: 'answer' }
+    const address = replyAddress(answer)
+    const originalTask = '查清楚白屏原因\n\n'
+    const h = harness({
+      config: { listenMode: 'denylist', listen: [] },
+      tickets: [ticket({
+        threads: [{ key: threadKey(initial), thread: initial, awaitingFollowup: true }],
+        workerSessionId: 'previous-worker',
+        plan: originalTask + 'Clarification — Q: 要哪种格式？\nA: 用纯文本',
+        clarificationDelivery: { thread: answer, planOffset: originalTask.length },
+      })],
+      workerSendError: new Error('worker temporarily unavailable'),
+    })
+    const delivered: ThreadRef[] = []
+    h.service.registerSource({
+      kind: 'nearbot',
+      create: (instance) => ({
+        kind: 'nearbot',
+        instance,
+        start: async () => {},
+        stop: async () => {},
+        deliver: async (thread) => { delivered.push(thread); return { thread } },
+      }),
+    })
+    await h.service.recover()
+    await h.service.startSource('nearbot', 'default', {})
+    expect(await h.record.toolCalls.get('super110_reply')!({ to: address, text: '暂时没有完成。' })).toMatchObject({ ok: true })
+    expect(delivered).toEqual([answer])
+    expect(JSON.stringify(h.record.followups)).toContain('reply_to: ' + address)
+  })
+
   it('restores the board and runs the open ticket again', async () => {
     const h = harness({ tickets: [ticket()] })
     expect(await h.service.recover()).toBe(1)
@@ -595,4 +633,3 @@ describe('peekWorker', () => {
     expect(view?.recent).toEqual([])
   })
 })
-

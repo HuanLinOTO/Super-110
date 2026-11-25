@@ -18,6 +18,7 @@ import type {
   GroupPolicyView,
   LlmService,
   MemoryStateView,
+  PanelBotRegistry,
   PanelRequest,
   PanelResponse,
   PanelService,
@@ -311,7 +312,93 @@ function originAllowed(req: PanelRequest): boolean {
 /** One open event stream. */
 interface Stream {
   write(chunk: string): void
+  end(): void
   last: string | undefined
+}
+
+export function createBotPanel(
+  options: Omit<PanelOptions, 'service'>,
+  bots: PanelBotRegistry,
+  authorize: (req: PanelRequest, botId: string | undefined) => number | undefined,
+  allowSharedSettings: () => boolean = () => false,
+): Panel {
+  const panels = new Map<string, { bot: PanelService; panel: Panel }>()
+  const sweep = (): void => {
+    for (const [id, entry] of panels) {
+      if (bots.get(id) === entry.bot) continue
+      entry.panel.close()
+      panels.delete(id)
+    }
+  }
+  const handler: Panel['handler'] = async (req, res) => {
+    const send = (status: number, value: unknown): void => {
+      res.writeHead(status, JSON_HEADERS)
+      res.end(JSON.stringify(value))
+    }
+    const url = new URL(req.url ?? '/', 'http://panel.invalid')
+    const rest = restOf(url.pathname, options.base)
+    const botIds = url.searchParams.getAll('botId')
+    const botId = botIds[0]
+    const rejection = authorize(req, botId)
+    if (rejection !== undefined) return send(rejection, { error: 'Bot authorization required' })
+    if (rest === '' && (req.method === undefined || req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(200, HTML_HEADERS)
+      res.end(LANDING)
+      return
+    }
+    if (rest === '/api/bots' && (req.method === undefined || req.method === 'GET')) {
+      return send(200, { bots: bots.list().filter((id) => authorize(req, id) === undefined) })
+    }
+    if (botIds.length !== 1 || !botId) return send(400, { error: 'exactly one botId is required' })
+    const bot = bots.get(botId)
+    if (bot === undefined) return send(404, { error: 'no such Bot' })
+    if (!allowSharedSettings()) {
+      if (rest === '/api/settings') {
+        if (req.method !== undefined && req.method !== 'GET') {
+          res.writeHead(405, { ...JSON_HEADERS, Allow: 'GET' })
+          res.end(JSON.stringify({ error: 'method not allowed' }))
+          return
+        }
+        const claims = new Map(options.registry?.list().map((section) => [section.id, section]))
+        const kinds = new Set(bot.sourceStatuses().map(({ kind }) => kind))
+        for (const { kind, instances } of bot.listSources?.() ?? []) {
+          if (instances.length > 0) kinds.add(kind)
+        }
+        const sections = [...kinds].map((id) => {
+          const claim = claims.get(id)
+          return {
+            id,
+            title: claim?.title ?? id,
+            order: claim?.order ?? 0,
+            group: claim?.group ?? '适配器',
+            entries: [],
+            groups: [],
+          }
+        })
+        return send(200, { documentPath: '', sections })
+      }
+      if (rest?.startsWith('/api/settings/')) return send(403, { error: 'shared configuration is not Bot-scoped' })
+    }
+    sweep()
+    let entry = panels.get(botId)
+    if (entry === undefined) {
+      entry = { bot, panel: createPanel({ ...options, service: bot }) }
+      panels.set(botId, entry)
+    }
+    return entry.panel.handler(req, res)
+  }
+  const timer = setInterval(sweep, options.sseIntervalMs)
+  timer.unref()
+  return {
+    handler,
+    notify: () => { for (const { panel } of panels.values()) panel.notify() },
+    close: () => {
+      clearInterval(timer)
+      for (const { panel } of panels.values()) panel.close()
+      panels.clear()
+    },
+    connections: () => [...panels.values()].reduce((total, { panel }) => total + panel.connections(), 0),
+  }
 }
 
 /**
@@ -657,7 +744,7 @@ export function createPanel(options: PanelOptions): Panel {
         }
         replied = true
         res.writeHead(200, SSE_HEADERS)
-        const stream: Stream = { write: (chunk: string) => res.write?.(chunk), last: undefined }
+        const stream: Stream = { write: (chunk: string) => res.write?.(chunk), end: () => res.end(), last: undefined }
         const unsubscribe = (): void => {
           if (!streams.delete(stream)) return
           if (streams.size === 0) stopTimer()
@@ -721,7 +808,10 @@ export function createPanel(options: PanelOptions): Panel {
     handler,
     notify: flushAll,
     close: () => {
-      for (const unsubscribe of [...streams.values()]) unsubscribe()
+      for (const [stream, unsubscribe] of [...streams]) {
+        unsubscribe()
+        stream.end()
+      }
       stopTimer()
     },
     connections: () => streams.size,

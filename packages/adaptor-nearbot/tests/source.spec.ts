@@ -58,6 +58,17 @@ async function wire() {
   return { source, queue, requests, inbound, events, auth, token, logs, replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
+it('refuses to send a bridge token over plain HTTP except on loopback', () => {
+  const host = { ingest: async () => {}, log: () => {} }
+  const source = (url: string) => new NearBotSource('inbox', { url, token: 'a'.repeat(64) }, host)
+  expect(() => source('http://nearbot.example')).toThrow('HTTPS')
+  expect(() => source('http://localhost.nearbot.example')).toThrow('HTTPS')
+  expect(() => source('http://localhost:8080')).not.toThrow()
+  expect(() => source('http://127.0.0.1:8080')).not.toThrow()
+  expect(() => source('http://[::1]:8080')).not.toThrow()
+  expect(() => source('https://nearbot.example')).not.toThrow()
+})
+
 it('routes two commands in one session by command id and accepts only one final text for each', async () => {
   const f = await wire()
   f.queue.push(command('one', 'lease-1'), command('two', 'lease-2'))

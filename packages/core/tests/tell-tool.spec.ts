@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import type { ThreadRef } from '../src/domain/model.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { threadKey, type ThreadRef } from '../src/domain/model.ts'
 import { Dispatcher } from '../src/dispatch/dispatcher.ts'
 import { WorkerPool } from '../src/dispatch/pool.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
@@ -133,6 +133,35 @@ describe('Dispatcher.tell', () => {
     // A second ticket takes the only slot and stays running.
     await dispatched(h, '第二件')
     expect(await h.dispatcher.tell(first, '接着干')).toEqual({ ok: false, reason: 'no-slot' })
+    await finishedFirstTurn(h)
+    expect(h.settle).toHaveLength(2)
+    expect(await h.dispatcher.tell(first, '接着干')).toEqual({ ok: true, woken: true })
+    expect(h.sends).toEqual([{ sessionId: 'worker-' + first, content: expect.stringContaining('接着干') }])
+  })
+
+  it('delivers a queued clarification to the original worker when a slot opens', async () => {
+    const h = harness(1)
+    const initial = { ...thread, source: 'nearbot', replyToMessageId: 'question-request' }
+    const answer = { ...initial, replyToMessageId: 'user-answer' }
+    const { ticket: first } = await h.dispatcher.dispatch({
+      goal: '等澄清',
+      threads: [{ key: threadKey(initial), thread: initial }],
+      originTriggerId: 'request',
+    })
+    h.board.report(first.id, { kind: 'blocked', text: '要哪种格式？', at: NOW }, NOW)
+    await finishedFirstTurn(h)
+    expect(h.board.get(first.id)?.reports.at(-1)?.kind).toBe('blocked')
+    h.board.expectFollowup(initial)
+    await dispatched(h, '占用唯一的槽位')
+    expect(await h.dispatcher.tell(first.id, '用纯文本', answer)).toEqual({ ok: true, woken: false, queued: true })
+    expect(h.sends).toEqual([])
+    expect(h.board.get(first.id)?.threads[0]?.thread).toEqual(initial)
+    await finishedFirstTurn(h)
+    expect(h.settle).toHaveLength(2)
+    expect(h.sends).toEqual([{ sessionId: 'worker-' + first.id, content: expect.stringContaining('用纯文本') }])
+    expect(h.board.get(first.id)?.threads[0]?.thread).toEqual(answer)
+    h.waits[0]?.()
+    await vi.waitFor(() => expect(h.board.delivered(answer)?.id).toBe(first.id))
   })
 
   it('says unresumable when the worker session cannot be woken at all', async () => {

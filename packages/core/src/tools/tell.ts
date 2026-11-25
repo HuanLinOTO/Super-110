@@ -10,19 +10,22 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Dispatcher } from '../dispatch/dispatcher.ts'
+import type { ThreadRef } from '../domain/model.ts'
 
 export interface TellToolOptions {
   readonly dispatcher: Pick<Dispatcher, 'tell'>
+  readonly resolveAnswer?: (address: string) => ThreadRef | undefined
 }
 
 export function tellTool(options: TellToolOptions) {
   return defineTool({
     name: 'super110_tell',
     description:
-      '给这张票的下属发一句话：它在跑就在下一个步骤边界收到；它上一轮已经交过结果，也能把它叫回来接着干——还是同一个 worker、上下文还在，不用另派一张票。没空闲槽位会发不出去。真的叫不回来才用 super110_retry 重跑原任务。',
+      '给这张票的下属发一句话，必要时唤醒原 worker。只有当用户消息明确回答了这张票的澄清问题，才传该消息的 reply_to；结果会回到这条用户消息。澄清答复可等待槽位，普通指示没有槽位时需重试。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '票据号。' },
       message: { type: 'string', required: true, description: '要对它说的话。' },
+      reply_to: { type: 'string', description: '明确回答这张票的澄清问题的用户消息所携带的完整 reply_to；普通指示不填。' },
     },
     output: {
       schema: { type: 'json' },
@@ -33,12 +36,17 @@ export function tellTool(options: TellToolOptions) {
       if (id === '') return { ok: false, reason: 'empty-id', message: 'ticket_id 不能为空。' } as unknown as JsonValue
       const message = args.message.trim()
       if (message === '') return { ok: false, reason: 'empty-message', message: 'message 不能为空。' } as unknown as JsonValue
-      const outcome = await options.dispatcher.tell(id, message)
+      const answer = args.reply_to === undefined ? undefined : options.resolveAnswer?.(args.reply_to.trim())
+      if (args.reply_to !== undefined && answer === undefined) {
+        return { ok: false, reason: 'unknown-answer', message: 'reply_to 必须是尚未答复的用户消息的完整地址。' } as unknown as JsonValue
+      }
+      const outcome = await options.dispatcher.tell(id, message, answer)
       if (outcome.ok) {
         return {
           ok: true,
           ticket_id: id,
           woken: outcome.woken,
+          ...(outcome.queued ? { queued: true, note: '答复已排队，有槽位后会送给原下属。把这条用户消息的唯一回复留给下属结果，不要先发确认。' } : {}),
           ...(outcome.woken ? { note: '它上一轮已经交过结果，这次是把它叫回来接着干；干完它会自己回报。' } : {}),
         } as unknown as JsonValue
       }
@@ -50,6 +58,8 @@ export function tellTool(options: TellToolOptions) {
             return '票据 ' + id + ' 已经结束了，发不过去。'
           case 'no-slot':
             return '现在没有空闲槽位，等一张票结束再发。'
+          case 'not-awaiting-answer':
+            return '这张票没有在该会话中等待澄清答复。'
           case 'unresumable':
             return (
               '票据 ' + id + ' 的下属会话叫不回来了（它那一轮没有留下可续跑的状态）。' +

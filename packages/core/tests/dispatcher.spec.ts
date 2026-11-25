@@ -165,6 +165,35 @@ describe('Dispatcher dispatch', () => {
       .not.toContain('上一轮的产物')
   })
 
+  it('preserves the current Bot context before allocating extra bytes to prior artifacts', () => {
+    const ticket = { ...request({ goal: 'Extend the report' }), id: 'ticket-1' }
+    const trigger = { sender: 'user', text: 'N'.repeat(850) + 'LAST CONSTRAINT' }
+    const prior = {
+      sessionId: 'prior-session', request: 'Prior request', result: 'Prior result',
+      artifacts: [{ name: 'large.md', body: 'A'.repeat(16_000) }],
+    }
+    const task = buildWorkerTask(ticket, trigger, 'Current request', 1536, prior)
+    expect(task).toContain(trigger.text + '\n\n上一轮的产物')
+    expect(task).toMatch(/文件名："large.md"\nA+…$/)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1536)
+  })
+
+  it('retains every artifact name in creation order and shares the body budget', () => {
+    const ticket = { ...request(), id: 'ticket-1' }
+    const prior = {
+      sessionId: 'prior-session', request: 'Prior request', result: 'Prior result',
+      artifacts: [
+        { name: 'first.md', body: '🍐'.repeat(16_000) },
+        { name: 'second.md', body: '梨'.repeat(16_000) },
+        { name: '末尾.md', body: '# Complete ✓' },
+      ],
+    }
+    const task = buildWorkerTask(ticket, undefined, 'Current request', 1024, prior)
+    expect(task).toMatch(/文件名："first.md"\n🍐{4,}…\n\n文件名："second.md"\n梨{4,}…\n\n文件名："末尾.md"\n# Complete ✓$/u)
+    expect(task).not.toContain('�')
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
+  })
+
   it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
     const labels = ['【用户原话】', '【任务目标】', '上一轮的请求：', '上一轮的 Worker 结果：', '上一轮的澄清问答：', '【上下文】']
     const codepoints = ['⛅', '界', '梨', '🍐', '答', '📝']

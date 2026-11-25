@@ -250,7 +250,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(resumedBot.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
   expect(f.sessions.size).toBe(1)
   expect(f.events.filter((event) => (event as { type: string }).type === 'worker.session.create')).toHaveLength(2)
-  const sessionId = f.sessions.get(ticketId)!.id
+  const sessionId = f.sessions.get(ticketId + ':1')!.id
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
     if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
     expect(body).toContain('Keep working on this ticket')
@@ -274,7 +274,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker' })
-  const cancelledSession = f.sessions.get(cancelled)!.id
+  const cancelledSession = f.sessions.get(cancelled + ':1')!.id
   const run = vi.fn(async (_body: string, _publish: (text: string) => void, signal: AbortSignal) => {
     await delay(60_000, undefined, { signal })
     return { status: 'completed', body: 'Should not finish' } as const
@@ -297,12 +297,31 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       expect(f.sessions.size).toBe(3)
       return created
     })
-    await resumedBot.cancelTicket(created, 'Cancel before the Session ID is known')
+    await resumedBot.cancelTicket(created.split(':')[0]!, 'Cancel before the Session ID is known')
   } finally {
     releaseCreate()
   }
   await starting
   expect(f.events).toContainEqual({ type: 'worker.session.cancel', sessionId: 'worker-2' })
+  const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker' })
+  const failedAttempt = {
+    type: 'worker.result', id: 'retry-failed', leaseId: 'retry-lease',
+    botId: create.botId, requestId: retried + ':1', sessionId: f.sessions.get(retried + ':1')!.id,
+    status: 'failed', body: 'First attempt failed',
+  } as const
+  f.queue.push(failedAttempt)
+  await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/failed'))
+  await resumedBot.retryTicket(retried)
+  const secondAttempt = f.sessions.get(retried + ':2')!.id
+  expect(secondAttempt).not.toBe(failedAttempt.sessionId)
+  f.queue.push({ ...failedAttempt, id: 'late-first-result', status: 'completed', body: 'Stale result' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({
+    type: 'command.ack', commandId: 'late-first-result', leaseId: failedAttempt.leaseId, ok: true,
+  }))
+  expect(resumedBot.getTicket(retried)?.stage).not.toBe('person/review')
+  f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
+    status: 'completed', body: 'Second attempt finished' })
+  await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

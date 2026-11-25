@@ -568,7 +568,7 @@ export class Orchestrator {
     let restarted = 0
     for (const ticket of open) {
       if (this.spawner.remote && ticket.assignment?.status === 'ended' && ticket.clarificationDelivery === undefined) continue
-      const back = await this.dispatcher.retry(ticket.id, '恢复：上一个进程的 worker 已不存在，按原任务重新派发')
+      const back = await this.dispatcher.retry(ticket.id, '恢复：上一个进程的 worker 已不存在，按原任务重新派发', this.spawner.remote)
       // Counted by "handed to a worker", not by "still running": a fast worker
       // can settle inside this loop, and the recovery still happened.
       if (back !== undefined) restarted += 1
@@ -585,10 +585,7 @@ export class Orchestrator {
   }): Promise<boolean> {
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
-      () => {
-        const ticket = this.board.get(input.requestId)
-        if (ticket !== undefined) this.notifyWorkerReport(ticket, input.body, true)
-      },
+      (ticket) => this.notifyWorkerReport(ticket, input.body, true),
     )
     if (accepted) await this.persistence.flush()
     return accepted

@@ -27,7 +27,7 @@ export interface DispatchRequest {
   /** The message that started it, for the worker's self-contained task text. */
   readonly trigger?: { text: string; sender: string }
   readonly originalRequest?: string
-  readonly continuation?: { sessionId: string; request: string; result: string }
+  readonly continuation?: { sessionId: string; request: string; result: string; clarifications?: string }
 }
 
 export type DispatchResult =
@@ -83,6 +83,14 @@ function remoteRequestId(ticket: Ticket): string {
   return ticket.remoteWorkerAttempt ? ticket.id + ':' + ticket.remoteWorkerAttempt : ticket.id
 }
 
+const clarificationPrefix = 'Clarification — Q: '
+
+export function firstClarificationOffset(ticket: Ticket): number | undefined {
+  if (ticket.firstClarificationOffset !== undefined) return ticket.firstClarificationOffset
+  const offset = ticket.plan?.indexOf('\n\n' + clarificationPrefix) ?? -1
+  return offset < 0 ? undefined : offset + 2
+}
+
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
@@ -113,6 +121,7 @@ export class Dispatcher {
       prior.request,
       '上一轮的 Worker 结果：',
       prior.result,
+      ...(prior.clarifications === undefined ? [] : ['上一轮的澄清问答：', prior.clarifications]),
     ].join('\n')
     const task = buildWorkerTask(request, request.trigger, request.originalRequest, spawner.taskByteLimit, context)
 
@@ -341,7 +350,8 @@ export class Dispatcher {
     const task = (ticket.plan ?? buildWorkerTask(ticket)) + '\n\n'
     const pending = board.update(id, (current) => ({
       ...current,
-      plan: task + 'Clarification — Q: ' + question + '\nA: ' + message,
+      plan: task + clarificationPrefix + question + '\nA: ' + message,
+      firstClarificationOffset: firstClarificationOffset(current) ?? task.length,
       clarificationDelivery: { thread: answer, planOffset: task.length },
     }), undefined, this.now)
     return this.deliverClarification(pending, false)

@@ -291,18 +291,23 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await cancelledWorker.stop()
   const releaseCreate = f.holdWorkerCreate()
   const starting = dispatches.get(firstSession)!({ goal: 'Cancel during creation' })
+  let cancellation: ReturnType<typeof resumedBot.cancelTicket> | undefined
   try {
     const [created] = await vi.waitFor(() => {
       const created = [...f.sessions.entries()].at(-1)!
       expect(f.sessions.size).toBe(3)
       return created
     })
-    await resumedBot.cancelTicket(created.split(':')[0]!, 'Cancel before the Session ID is known')
+    const id = created.split(':')[0]!
+    cancellation = resumedBot.cancelTicket(id, 'Cancel before the Session ID is known')
+    await delay(30)
+    expect(resumedBot.getTicket(id)?.status).toBe('open')
   } finally {
     releaseCreate()
   }
-  await starting
+  expect(await cancellation).toMatchObject({ status: 'ended' })
   expect(f.events).toContainEqual({ type: 'worker.session.cancel', sessionId: 'worker-2' })
+  await starting
   const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker' })
   const failedAttempt = {
     type: 'worker.result', id: 'retry-failed', leaseId: 'retry-lease',

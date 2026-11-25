@@ -52,6 +52,7 @@ export interface WorkerSpawner {
   /** A durable worker reports settlement through the bridge and survives a Bot process restart. */
   readonly remote?: true
   spawn(job: WorkerJob): Promise<WorkerHandle>
+  cancelAttempt?(job: WorkerJob, sessionId?: string): Promise<string>
   /**
    * Deliver a follow-up message to a running or idle worker.
    *

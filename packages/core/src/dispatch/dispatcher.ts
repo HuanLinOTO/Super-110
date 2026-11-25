@@ -84,6 +84,8 @@ function remoteRequestId(ticket: Ticket): string {
 export class Dispatcher {
   private readonly controllers = new Map<string, AbortController>()
   private readonly handles = new Map<string, WorkerHandle>()
+  private readonly remoteStarts = new Map<string, Promise<WorkerHandle>>()
+  private readonly remoteCancellations = new Map<string, Promise<Ticket>>()
   private detached = false
 
   constructor(private readonly deps: DispatcherDeps) {}
@@ -145,7 +147,20 @@ export class Dispatcher {
    * @param reason - recorded on the ticket.
    */
   async cancel(id: string, reason: string, by: 'person' | 'watchdog' = 'person'): Promise<Ticket> {
-    const { board, pool } = this.deps
+    const { board, pool, spawner } = this.deps
+    const ticket = board.get(id)
+    if (spawner.cancelAttempt && ticket !== undefined) {
+      if (ticket.status === 'ended') return ticket
+      const existing = this.remoteCancellations.get(id)
+      if (existing !== undefined) return existing
+      const cancellation = this.cancelRemote(ticket, reason, by)
+      this.remoteCancellations.set(id, cancellation)
+      try {
+        return await cancellation
+      } finally {
+        this.remoteCancellations.delete(id)
+      }
+    }
     this.controllers.get(id)?.abort(new Error(reason))
     this.controllers.delete(id)
     pool.forget(id)
@@ -162,6 +177,34 @@ export class Dispatcher {
       if (woken !== undefined) await this.deps.spawner.interrupt(woken)
     }
     return board.end(id, by, reason, this.now)
+  }
+
+  private async cancelRemote(ticket: Ticket, reason: string, by: 'person' | 'watchdog'): Promise<Ticket> {
+    const { id } = ticket
+    const { board, pool } = this.deps
+    const sessionId = await this.stopRemoteAttempt(ticket)
+    this.controllers.get(id)?.abort(new Error(reason))
+    this.controllers.delete(id)
+    this.handles.delete(id)
+    pool.forget(id)
+    this.release(id)
+    if (sessionId !== undefined && board.get(id)?.workerSessionId !== sessionId) {
+      board.update(id, (current) => ({ ...current, workerSessionId: sessionId }), undefined, this.now)
+    }
+    return board.end(id, by, reason, this.now)
+  }
+
+  private async stopRemoteAttempt(ticket: Ticket): Promise<string | undefined> {
+    const { id } = ticket
+    const pending = this.remoteStarts.get(id)
+    if (pending === undefined && ticket.workerSessionId === undefined && this.controllers.has(id)) return undefined
+    const started = await pending?.catch(() => undefined)
+    const sessionId = started?.sessionId ?? this.deps.board.get(id)?.workerSessionId
+    if (sessionId === undefined && ticket.remoteWorkerAttempt === undefined) return undefined
+    return this.deps.spawner.cancelAttempt?.({
+      ticketId: id, requestId: remoteRequestId(ticket), goal: ticket.goal,
+      task: ticket.plan ?? buildWorkerTask(ticket), signal: new AbortController().signal,
+    }, sessionId)
   }
 
   /**
@@ -181,7 +224,7 @@ export class Dispatcher {
     const ticket = board.get(id)
     if (!ticket || ticket.status !== 'open') return undefined
     // Already live: a retry must never run a second worker beside the first.
-    if (this.controllers.has(id)) return ticket
+    if (this.controllers.has(id) || this.remoteCancellations.has(id)) return ticket
     if (ticket.clarificationDelivery !== undefined) {
       if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverClarification(ticket, true)
       return board.get(id)
@@ -417,16 +460,19 @@ export class Dispatcher {
       this.now,
     )
 
+    let start: Promise<WorkerHandle> | undefined
     try {
       await this.deps.beforeSpawn?.()
-      if (this.controllers.get(ticketId) !== controller) return
-      const handle = await spawner.spawn({
+      if (this.controllers.get(ticketId) !== controller || this.remoteCancellations.has(ticketId)) return
+      start = spawner.spawn({
         ticketId,
         ...(spawner.remote ? { requestId: remoteRequestId(running) } : {}),
         goal: ticket.goal,
         task: ticket.plan ?? buildWorkerTask(ticket),
         signal: controller.signal,
       })
+      if (spawner.remote) this.remoteStarts.set(ticketId, start)
+      const handle = await start
       if (this.controllers.get(ticketId) !== controller) {
         if (!this.detached) await handle.dispose().catch(() => undefined)
         return
@@ -479,6 +525,8 @@ export class Dispatcher {
       )
       this.deps.onSettled?.(board.get(ticketId) ?? ticket)
       if (ticket.clarificationDelivery !== undefined) this.deps.onQueuedAnswerFailed?.(ticketId, ticket.clarificationDelivery.thread)
+    } finally {
+      if (start !== undefined && this.remoteStarts.get(ticketId) === start) this.remoteStarts.delete(ticketId)
     }
   }
 
@@ -497,6 +545,7 @@ export class Dispatcher {
     const { id } = ticket
     if (ticket.workerSessionId !== sessionId) return false
     if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
+    if (this.remoteCancellations.has(id)) return false
     if (ticket.assignment?.status === 'ended' && !this.controllers.has(id)) return true
     const controller = this.controllers.get(id)
     if (controller === undefined) return false

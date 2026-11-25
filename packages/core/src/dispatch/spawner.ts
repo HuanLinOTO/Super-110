@@ -15,7 +15,7 @@
  * @module @super110/core/dispatch/spawner
  */
 
-import type { Ticket } from '../domain/model.ts'
+import type { Ticket, WorkerArtifact } from '../domain/model.ts'
 
 /** What a worker is asked to do. */
 export interface WorkerJob {
@@ -150,6 +150,8 @@ export function buildWorkerTask(
     ['上一轮的请求：', prior?.request],
     ['上一轮的 Worker 结果：', prior?.result],
     ['上一轮的澄清问答：', prior?.clarifications],
+    ['上一轮的产物（可按需用提供的正文在当前工作区重建；截断部分不代表原文件完整内容）：',
+      prior?.artifacts?.map(({ name, body }) => '文件名：' + JSON.stringify(name) + '\n' + body).join('\n\n')],
     [`【上下文】\n${original === undefined ? '原话' : 'Bot 补充说明'}：`, trigger?.text],
   ], byteLimit - Buffer.byteLength(header))
   return prose === '' ? routing : header + prose
@@ -160,6 +162,7 @@ export interface WorkerTaskContinuation {
   readonly request: string
   readonly result: string
   readonly clarifications?: string
+  readonly artifacts?: readonly WorkerArtifact[]
 }
 
 const sectionSeparator = '\n\n'

@@ -25,6 +25,7 @@ async function wire() {
   const queue: (BridgeCommand | number)[] = []
   const workerCommands: object[] = []
   const sessions = new Map<string, { id: string; botId: string }>()
+  const artifacts = new Map<string, { name: string; body: string }[]>()
   const inbound: InboundEvent[] = []
   const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
@@ -82,10 +83,14 @@ async function wire() {
       for (const [requestId, session] of sessions) {
         if (!String(event.commandId).startsWith(session.id + '-')) continue
         queue.push({ type: 'worker.result', id: event.commandId + '-result', leaseId: 'result-lease',
-          sessionId: session.id, botId: session.botId, requestId, status: event.status, body: event.body })
+          sessionId: session.id, botId: session.botId, requestId, status: event.status, body: event.body,
+          artifacts: [...(artifacts.get(session.id) ?? [])] })
       }
       res.writeHead(204).end()
     } else if (event.type === 'worker.session.message' || event.type === 'worker.session.artifact') {
+      if (event.type === 'worker.session.artifact') {
+        artifacts.set(event.sessionId, [...(artifacts.get(event.sessionId) ?? []), { name: event.name, body: event.body }])
+      }
       res.writeHead(201).end('{}')
     } else if (event.type === 'approval.request') res.writeHead(201).end(JSON.stringify({ id: 'approval-1' }))
     else res.writeHead(replyStatus).end()
@@ -272,6 +277,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     expect(body).toContain('【用户原话】\n' + originalRequest)
     publish('正在检查'.repeat(2000))
     await worker.artifact('findings.md', '# Findings')
+    await worker.artifact('明细.md', '# 明细\n梨 ✓')
     return { status: 'blocked', body: 'Which version?' }
   }, (message) => f.logs.push(message))
   cleanup.push(() => worker.stop())
@@ -286,6 +292,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const answerTarget = 'nearbot:control-remote-bot:session:session-1#reply=clarification'
   await vi.waitFor(async () => expect(await tells.get(firstSession)!({ message: 'Version 2', ticket_id: ticketId, reply_to: answerTarget })).toMatchObject({ ok: true }))
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
+  await vi.waitFor(() => {
+    const stored = [...domains.values()].flatMap((domain) => [...domain.table().entries()])
+    expect(stored).toContainEqual([ticketId, expect.objectContaining({
+      workerArtifacts: [{ name: 'findings.md', body: '# Findings' }, { name: '明细.md', body: '# 明细\n梨 ✓' }],
+    })])
+  })
   expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
   await worker.stop()
@@ -348,6 +360,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(createContinuation?.task).toContain('Clarification — Q: Which version?\nA: Version 2')
   expect(createContinuation?.task).toContain(sessionId)
   expect(createContinuation?.task).toContain('The report is ready.')
+  expect(createContinuation?.task).toContain('文件名："findings.md"\n# Findings\n\n文件名："明细.md"\n# 明细\n梨 ✓')
   f.queue.push({ type: 'worker.result', id: 'continue-result', leaseId: 'continue-result-lease',
     sessionId: continuationSession, requestId: continuationRequestId, botId: create.botId,
     status: 'completed', body: 'Follow-up report ready' })

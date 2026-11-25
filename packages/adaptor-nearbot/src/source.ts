@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { RecentTraffic, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef } from '@super110/core'
+import { RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef, type WorkerArtifact } from '@super110/core'
 
 export const NEARBOT_KIND = 'nearbot'
 
@@ -26,6 +26,7 @@ export interface WorkerResultCommand {
   requestId: string
   status: 'completed' | 'failed' | 'blocked'
   body: string
+  artifacts?: WorkerArtifact[]
 }
 
 export type BridgeCommand = MessageCommand | WorkerResultCommand |
@@ -66,11 +67,14 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
-    return { type, id, leaseId, botId, sessionId, requestId, status, body }
+    const envelope: WorkerResultCommand = { type, id, leaseId, botId, sessionId, requestId, status, body }
+    if (artifacts === undefined) return envelope
+    const parsed = workerArtifactSchema.array().safeParse(artifacts)
+    if (parsed.success) return { ...envelope, artifacts: parsed.data }
   }
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }

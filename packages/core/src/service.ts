@@ -44,7 +44,7 @@ import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
-import { Dispatcher, type DispatchRequest } from './dispatch/dispatcher.ts'
+import { Dispatcher, firstClarificationOffset, type DispatchRequest } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
 import type { WorkerSpawner } from './dispatch/spawner.ts'
@@ -1561,7 +1561,15 @@ export class Orchestrator {
       !ticket.threads.some((entry) => !entry.contextOnly && entry.key === threadKey(thread))) return undefined
     const report = ticket.reports.at(-1)
     if (report?.kind !== 'ready') return undefined
-    return { sessionId: ticket.workerSessionId, request: ticket.originalRequest ?? ticket.plan ?? ticket.goal, result: report.text }
+    const offset = firstClarificationOffset(ticket)
+    const request = ticket.originalRequest ?? ticket.plan?.slice(0, offset === undefined ? undefined : offset - 2) ?? ticket.goal
+    const clarifications = offset === undefined ? undefined : ticket.plan?.slice(offset)
+    return {
+      sessionId: ticket.workerSessionId,
+      request,
+      result: report.text,
+      ...(clarifications === undefined ? {} : { clarifications }),
+    }
   }
 
   private continuations(thread: ThreadRef | undefined): string[] {

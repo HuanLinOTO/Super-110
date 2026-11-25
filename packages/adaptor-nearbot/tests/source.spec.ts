@@ -345,6 +345,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     (event as { requestId?: string }).requestId === continuationRequestId)
   expect(createContinuation?.task).toContain(followup)
   expect(createContinuation?.task).toContain(originalRequest)
+  expect(createContinuation?.task).toContain('Clarification — Q: Which version?\nA: Version 2')
   expect(createContinuation?.task).toContain(sessionId)
   expect(createContinuation?.task).toContain('The report is ready.')
   f.queue.push({ type: 'worker.result', id: 'continue-result', leaseId: 'continue-result-lease',

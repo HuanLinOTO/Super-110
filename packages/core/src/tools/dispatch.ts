@@ -16,7 +16,7 @@ import type { TicketBoard } from '../dispatch/tickets.ts'
 import type { ThreadRef } from '../domain/model.ts'
 
 export interface DispatchToolOptions {
-  readonly dispatcher: Dispatcher
+  readonly dispatcher: Pick<Dispatcher, 'dispatch' | 'retry' | 'cancel'>
   readonly board: TicketBoard
   readonly currentThread: () => ThreadRef | undefined
   readonly stageOf: (ticketId: string) => string | undefined

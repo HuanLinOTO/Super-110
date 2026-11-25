@@ -47,7 +47,7 @@ import { Dispatcher } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
 import { TicketBoard } from './dispatch/tickets.ts'
-import { cancelTool, dispatchTool, retryTool, statusTool } from './tools/dispatch.ts'
+import { cancelTool, dispatchTool, retryTool, statusTool, type DispatchToolOptions } from './tools/dispatch.ts'
 import { waitTool } from './tools/wait.ts'
 import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
@@ -228,16 +228,6 @@ export class Orchestrator {
    * asked nothing and the group that did is left reading silence.
    */
   private turnThread: ThreadRef | undefined
-  private turnWake: UserMessage['id'] | undefined
-  /**
-   * How many replies the model has sent through the tool, ever.
-   *
-   * A counter rather than a flag, so a turn can remember where it started and
-   * ask "did anything go out since". Read only by the reminder below, whose
-   * whole question is "did this turn use the one exit at all".
-   */
-  private repliesSent = 0
-  private ticketsDispatched = 0
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -272,6 +262,7 @@ export class Orchestrator {
    * A thread stays here until a conclusion goes out for it.
    */
   private readonly awaitingReply = new Map<string, ThreadRef>()
+  private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
   private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
 
@@ -287,10 +278,7 @@ export class Orchestrator {
       legacy,
       log: (level, message) => this.hostLog(level, message),
     })
-    this.board = new TicketBoard((ticket) => {
-      if (ticket.revision === 1) this.ticketsDispatched += 1
-      this.persistence.saveTicket(ticket)
-    }, bot?.id)
+    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket), bot?.id)
 
     // Resolved once, because it is the same directory for the life of the
     // process: workers share it, and a path that moved under them mid-ticket
@@ -381,8 +369,16 @@ export class Orchestrator {
             onReplied: (thread, kind) => this.onReplied(thread, kind),
           }),
         )
-        const shared = {
-          dispatcher: this.dispatcher,
+        const shared: DispatchToolOptions = {
+          dispatcher: {
+            dispatch: (request) => this.handleInbound(this.turnThread, () => this.dispatcher.dispatch(request), () => true),
+            retry: (id, note) => this.handleInbound(
+              this.turnThread, () => this.dispatcher.retry(id, note), (ticket) => ticket !== undefined,
+            ),
+            cancel: (id, reason) => this.handleInbound(
+              this.turnThread, () => this.dispatcher.cancel(id, reason), () => true,
+            ),
+          },
           board: this.board,
           currentThread: () => this.turnThread?.replyToMessageId === undefined ? this.lastThread : this.turnThread,
           stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
@@ -392,7 +388,11 @@ export class Orchestrator {
         agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
         agentCtx.tools.register(cancelTool(shared))
         agentCtx.tools.register(tellTool({
-          dispatcher: this.dispatcher,
+          dispatcher: {
+            tell: (id, message, answer) => this.handleInbound(
+              answer ?? this.turnThread, () => this.dispatcher.tell(id, message, answer), (outcome) => outcome.ok,
+            ),
+          },
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
         agentCtx.tools.register(retryTool(shared))
@@ -981,54 +981,42 @@ export class Orchestrator {
     // another's chat.
     this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
     this.turnThread = trigger.thread
-    this.turnWake = wake.id
+    if (called) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
     if (called) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
     return this.finish(trigger, 'woken')
   }
 
-  /**
-   * Send what Super said when it forgot to route it through the tool.
-   *
-   * Retry one directly addressed wake. Never forward the original turn's prose:
-   * it can be an internal aside about work or a reply sent to another room.
-   * Only text written in direct response to the scoped reminder can go out.
-   */
   private async remindUnansweredTurn(agent: Agent, thread: ThreadRef, wake: UserMessage['id']): Promise<void> {
-    if (typeof agent.whenIdle !== 'function') return
     const address = replyAddress(thread)
-    const sentAtWake = this.repliesSent
-    const dispatchedAtWake = this.ticketsDispatched
-    const unanswered = (id: UserMessage['id']) =>
-      this.turnWake === id && this.superSession.peek() === agent &&
-      this.repliesSent === sentAtWake && this.ticketsDispatched === dispatchedAtWake &&
-      this.awaitingReply.has(address) && !this.outgoingReplies.has(address)
     try {
+      if (typeof agent.whenIdle !== 'function') return
       await agent.whenIdle()
-      if (!unanswered(wake)) return
+      if (this.unhandledWakes.get(address) !== wake || this.superSession.peek() !== agent ||
+        !this.awaitingReply.has(address) || this.outgoingReplies.has(address)) return
+      this.unhandledWakes.delete(address)
       this.hostLog('warn', 'super ended a turn without replying; reminding it (' + address + ')')
-      const reminder = this.sendNotice(
-        '<notice>这一轮你一条消息都没发。' +
-          '请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。' +
-          '如果不用工具，只写能直接给这个会话的最终答复，不要写内部备注或其他会话的内容。无需答复就不要输出。</notice>',
+      this.notify(
+        '<notice>这条用户消息还没有处理。请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。</notice>',
         '这一轮没有回话',
         thread,
       )
-      if (reminder === undefined) return
-      await agent.whenIdle()
-      if (!unanswered(reminder) || this.awaitingReply.size !== 1) return
-      const messages = agent.session.deriveMessages?.()
-      const lastInput = messages?.findLast((message) => message.role === 'user')
-      const final = messages?.at(-1)
-      if (lastInput?.id !== reminder || final?.role !== 'assistant') return
-      const text = final.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('').trim()
-      if (text === '' || final.content.some((part) => part.type === 'tool-call')) return
-      const result = await this.replies.send({ thread, kind: 'conclusion', text })
-      if (result.ok) this.onReplied(thread, 'conclusion')
     } catch (error: unknown) {
       this.hostLog('warn', 'unanswered-turn check failed: ' + (error instanceof Error ? error.message : String(error)))
+    } finally {
+      if (this.unhandledWakes.get(address) === wake) this.unhandledWakes.delete(address)
     }
+  }
+
+  private async handleInbound<T>(thread: ThreadRef | undefined, action: () => Promise<T>, handled: (result: T) => boolean): Promise<T> {
+    const address = thread === undefined ? undefined : replyAddress(thread)
+    const wake = address === undefined ? undefined : this.unhandledWakes.get(address)
+    const result = await action()
+    if (address !== undefined && wake !== undefined && this.unhandledWakes.get(address) === wake && handled(result)) {
+      this.unhandledWakes.delete(address)
+    }
+    return result
   }
 
   /**
@@ -1263,10 +1251,6 @@ export class Orchestrator {
    * the default empty, which is the only honest answer for "say it somewhere".
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
-    this.sendNotice(text, summary, thread)
-  }
-
-  private sendNotice(text: string, summary?: string, thread?: ThreadRef): UserMessage['id'] | undefined {
     if (thread?.botId !== undefined && thread.botId !== this.botId) {
       throw new Error('super110: notice belongs to another Bot')
     }
@@ -1287,10 +1271,8 @@ export class Orchestrator {
         notice: true,
       },
     })
-    this.turnWake = wake.id
     agent.followup(wake)
     this.hostLog('info', 'notified super: ' + (summary ?? text).slice(0, 60))
-    return wake.id
   }
 
   /**
@@ -1459,6 +1441,7 @@ export class Orchestrator {
     const dropped = this.board.clear()
     void this.persistence.forget(dropped)
     this.awaitingReply.clear()
+    this.unhandledWakes.clear()
     this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
@@ -1694,7 +1677,7 @@ export class Orchestrator {
       if (this.settledReplies.has(address)) return
       this.settledReplies.add(address)
     }
-    this.repliesSent += 1
+    this.unhandledWakes.delete(address)
     this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
     if (kind !== 'conclusion') return
     this.awaitingReply.delete(address)

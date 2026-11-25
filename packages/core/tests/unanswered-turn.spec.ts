@@ -40,28 +40,31 @@ interface ToolLike {
   execute(args: Record<string, unknown>): Promise<Record<string, unknown>>
 }
 
-function harness() {
+type WorkerResult = { stopReason: string; output: { type: string; text: string }[] }
+
+function harness(workerTurns: Promise<WorkerResult>[]) {
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const inbox: string[] = []
   const definitions = new Map<string, ToolLike>()
   const messages: Message[] = []
-  let idle = Promise.withResolvers<void>()
+  let idle: PromiseWithResolvers<void> | undefined
   function goIdle(text?: string) {
     if (text !== undefined) {
       messages.push(createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'gw', model: 'm' } }))
     }
-    idle.resolve()
+    idle?.resolve()
+    idle = undefined
   }
   const agent = {
     status: 'idle' as 'idle' | 'running',
     session: { id: 'super110-super', header: { createdAt: 0 }, deriveMessages: () => messages.slice() },
     followup: (message: UserMessage) => {
-      idle = Promise.withResolvers<void>()
+      idle ??= Promise.withResolvers<void>()
       messages.push(message)
       inbox.push(message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join(' '))
     },
     cancel: () => {},
-    whenIdle: () => idle.promise,
+    whenIdle: () => idle?.promise ?? Promise.resolve(),
   }
   const ctx = {
     workspaceRegistry: { create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }) },
@@ -85,7 +88,7 @@ function harness() {
       },
       restrict: () => () => {},
     },
-    subagents: { startActivation: async () => ({ childId: 'w', result: Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
+    subagents: { startActivation: async () => ({ childId: 'w', result: workerTurns.shift() ?? Promise.resolve({ stopReason: 'completed', output: [] }), dispose: async () => {} }), sendMessage: async () => {}, interrupt: () => {} },
     get: () => undefined,
   } as unknown as Context
 
@@ -103,7 +106,7 @@ function harness() {
     }),
   }
 
-  const service = new Orchestrator({ ctx, config: config(), stateDir: '/tmp/super110' })
+  const service = new Orchestrator({ ctx, config: { ...config(), maxWorkers: 1 }, stateDir: '/tmp/super110' })
   return { service, definitions, delivered, inbox, source, goIdle }
 }
 
@@ -112,7 +115,7 @@ const groupB: ThreadRef = { source: 'mem', instance: 'default', channel: 'group'
 
 function event(thread: ThreadRef): InboundEvent {
   return {
-    eventId: 'm-' + thread.channelId,
+    eventId: 'm-' + (thread.replyToMessageId ?? thread.channelId),
     thread,
     sender: { id: '1', name: '某甲' },
     text: '查一下那个号最近的请求',
@@ -127,8 +130,8 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-async function ready() {
-  const h = harness()
+async function ready(workerTurns: Promise<WorkerResult>[] = []) {
+  const h = harness(workerTurns)
   await h.service.start()
   h.service.registerSource(h.source)
   await h.service.startSource('mem', 'default', {}, h.source)
@@ -150,11 +153,11 @@ describe('a turn that ends without using the tool', () => {
     // The model itself is told, with the address it would answer to.
     expect(h.inbox).toHaveLength(2)
     const reminder = h.inbox[1] ?? ''
-    expect(reminder).toContain('一条消息都没发')
+    expect(reminder).toContain('super110_reply')
     expect(reminder).toContain('mem:default:group:100')
   })
 
-  it('says nothing when the turn used the tool, even for another conversation', async () => {
+  it('still reminds Super when it only replied to another conversation', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
     const sent = await h.reply.execute({ text: '那个号 157 次请求', to: 'mem:default:group:200' })
@@ -162,10 +165,9 @@ describe('a turn that ends without using the tool', () => {
     h.goIdle()
     await settle()
 
-    // The model found the exit. Whether the group that asked is content with
-    // what it did is not this loop's decision to make.
     expect(h.delivered).toHaveLength(1)
-    expect(h.inbox).toHaveLength(1)
+    expect(h.inbox).toHaveLength(2)
+    expect(h.inbox[1]).toContain('mem:default:group:100')
   })
 
   it('says nothing once the conversation has been answered', async () => {
@@ -193,19 +195,31 @@ describe('a turn that ends without using the tool', () => {
     expect(h.delivered).toHaveLength(0)
   })
 
-  it('delivers only the retry turn’s final text to the original request when the model never calls reply', async () => {
+  it('delivers a reply only through the tool, scoped to the exact inbound command despite older pending requests', async () => {
     const h = await ready()
-    const thread = { ...groupA, replyToMessageId: 'command-1' }
-    await h.service.ingest('mem', 'default', event(thread))
-    h.goIdle('Do not send the initial prose.')
+    const older = { ...groupA, replyToMessageId: 'older' }
+    const thread = { ...groupA, replyToMessageId: 'current' }
+    await h.service.ingest('mem', 'default', event(older))
+    h.goIdle()
+    await settle()
+    h.goIdle('Do not send this prose.')
     await settle()
     expect(h.inbox).toHaveLength(2)
     expect(h.delivered).toHaveLength(0)
 
-    h.goIdle('37 + 58 = 95.')
+    await h.service.ingest('mem', 'default', event(thread))
+    h.goIdle('Do not send the initial prose.')
+    await settle()
+    expect(h.inbox).toHaveLength(4)
+    expect(h.inbox[3]).toContain('mem:default:group:100#reply=current')
+    expect(h.inbox[3]).not.toContain('#reply=older')
+    expect(h.delivered).toHaveLength(0)
+
+    expect(await h.reply.execute({ text: '37 + 58 = 95.', to: 'mem:default:group:100#reply=current' })).toMatchObject({ ok: true })
+    h.goIdle()
     await settle()
     expect(h.delivered).toEqual([{ thread, message: { text: '37 + 58 = 95.' } }])
-    expect(h.inbox).toHaveLength(2)
+    expect(h.inbox).toHaveLength(4)
   })
 
   it('does not retry a request delegated to a worker', async () => {
@@ -218,14 +232,56 @@ describe('a turn that ends without using the tool', () => {
     expect(h.delivered).toHaveLength(0)
   })
 
-  it('does not use assistant text from a later inbound wake as the original request’s fallback', async () => {
+  it('reminds Super about both unhandled commands when they arrive before idle', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))
-    h.goIdle()
-    await settle()
     await h.service.ingest('mem', 'default', event(groupB))
     h.goIdle('This belongs to the second room.')
     await settle()
+    expect(h.inbox.slice(2)).toEqual([
+      expect.stringContaining('mem:default:group:100'),
+      expect.stringContaining('mem:default:group:200'),
+    ])
     expect(h.delivered).toHaveLength(0)
+  })
+
+  it('does not retry a command that updated an existing ticket', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    const { ticket_id } = await h.definitions.get('super110_dispatch')!.execute({ goal: '查请求' })
+    h.goIdle()
+    await settle()
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'retry' }))
+    expect(await h.definitions.get('super110_retry')!.execute({ ticket_id })).toMatchObject({ ok: true })
+    const beforeIdle = h.inbox.length
+    h.goIdle()
+    await settle()
+    expect(h.inbox).toHaveLength(beforeIdle)
+  })
+
+  it('does not retry a command whose clarification answer was queued by tell', async () => {
+    const initial = Promise.withResolvers<WorkerResult>()
+    const occupying = Promise.withResolvers<WorkerResult>()
+    const h = await ready([initial.promise, occupying.promise])
+    const dispatch = h.definitions.get('super110_dispatch')!
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'ask' }))
+    const { ticket_id } = await dispatch.execute({ goal: '查请求' })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    initial.resolve({ stopReason: 'completed', output: [] })
+    expect(await h.reply.execute({ text: '要哪种格式？', ticket_id })).toMatchObject({ ok: true })
+    h.goIdle()
+    await settle()
+
+    await h.service.ingest('mem', 'default', event(groupB))
+    await dispatch.execute({ goal: '占用槽位' })
+    await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'answer' }))
+    expect(await h.definitions.get('super110_tell')!.execute({
+      ticket_id, message: '用纯文本', reply_to: 'mem:default:group:100#reply=answer',
+    })).toMatchObject({ ok: true, queued: true })
+    const beforeIdle = h.inbox.length
+    h.goIdle()
+    await settle()
+    expect(h.inbox).toHaveLength(beforeIdle)
+    await h.service.dispose()
   })
 })

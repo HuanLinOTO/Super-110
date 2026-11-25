@@ -194,6 +194,26 @@ describe('Dispatcher dispatch', () => {
     expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
   })
 
+  it('summarizes an oversized artifact inventory without truncating the new request', async () => {
+    const original = 'R'.repeat(900) + 'LAST REQUIREMENT'
+    const continuation = {
+      sessionId: 'prior-session', request: 'Prior request', result: 'Prior result',
+      artifacts: Array.from({ length: 100 }, (_, i) => ({ name: `previous-file-${i}.md`, body: 'BODY'.repeat(1000) })),
+    }
+    const h = harness(2, 1664)
+    const { ok, ticket } = await h.dispatcher.dispatch(request({ originalRequest: original, continuation }))
+    expect(ok).toBe(true)
+    const task = h.spawner.jobs[0]!.task
+    expect(task).toContain(original)
+    expect(task).toContain('文件名："previous-file-0.md"')
+    expect(task).not.toContain('BODY')
+    const omitted = Number(task.match(/…另有 (\d+) 个产物$/)?.[1])
+    expect(task.match(/文件名：/g)!.length + omitted).toBe(continuation.artifacts.length)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1664)
+    const prose = buildWorkerTask(ticket, undefined, original, Infinity, { ...continuation, artifacts: [] })
+    expect(buildWorkerTask(ticket, undefined, original, Buffer.byteLength(prose), continuation)).toBe(prose)
+  })
+
   it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
     const labels = ['【用户原话】', '【任务目标】', '上一轮的请求：', '上一轮的 Worker 结果：', '上一轮的澄清问答：', '【上下文】']
     const codepoints = ['⛅', '界', '梨', '🍐', '答', '📝']

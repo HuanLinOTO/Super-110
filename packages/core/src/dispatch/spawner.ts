@@ -151,8 +151,10 @@ export function buildWorkerTask(
     ['上一轮的 Worker 结果：', prior?.result],
     ['上一轮的澄清问答：', prior?.clarifications],
     [`【上下文】\n${original === undefined ? '原话' : 'Bot 补充说明'}：`, trigger?.text],
-  ], byteLimit - Buffer.byteLength(header), prior?.artifacts ?? [])
-  return prose === '' ? routing : header + prose
+  ], byteLimit - Buffer.byteLength(header))
+  const task = prose === '' ? routing : header + prose
+  const artifacts = budgetTaskArtifacts(prior?.artifacts ?? [], byteLimit - Buffer.byteLength(task + sectionSeparator))
+  return artifacts === '' ? task : task + sectionSeparator + artifacts
 }
 
 export interface WorkerTaskContinuation {
@@ -175,40 +177,58 @@ function taskSection(heading: string, body: string) {
   return { heading, bytes, minimum }
 }
 
-function budgetTaskSections(
-  sections: readonly (readonly [string, string | undefined])[], byteLimit: number, artifacts: readonly WorkerArtifact[],
-): string {
+function budgetTaskSections(sections: readonly (readonly [string, string | undefined])[], byteLimit: number): string {
   const prose = sections.flatMap(([heading, body]) => body ? [taskSection(heading, body)] : [])
-  const files = artifacts.map(({ name, body }, index) => taskSection(
-    (index === 0 ? '上一轮的产物（可按需用提供的正文在当前工作区重建；截断部分不代表原文件完整内容）：\n' : '') +
-      '文件名：' + JSON.stringify(name),
-    body,
-  ))
-  const included = [...prose, ...files]
-  const fixedBytes = included.reduce((sum, { heading }) => sum + Buffer.byteLength(heading + '\n'), 0) +
-    Math.max(0, included.length - 1) * Buffer.byteLength(sectionSeparator)
-  const fileMinimum = files.reduce((sum, section) => sum + section.minimum, 0)
-  const available = byteLimit - fixedBytes - fileMinimum
+  const fixedBytes = prose.reduce((sum, { heading }) => sum + Buffer.byteLength(heading + '\n'), 0) +
+    Math.max(0, prose.length - 1) * Buffer.byteLength(sectionSeparator)
+  const available = byteLimit - fixedBytes
   const minimum = prose.reduce((sum, section) => sum + section.minimum, 0)
   if (available < minimum) throw new RangeError('Worker task limit is too small to represent all sections')
   const share = Math.min(reservedSectionBytes, Math.floor((available - minimum) / Math.max(1, prose.length)))
   const reserved = prose.map(({ bytes, minimum }) => fitSection(bytes, Math.min(bytes.length, minimum + share)))
   let remaining = available - reserved.reduce((sum, body) => sum + Buffer.byteLength(body), 0)
-  const renderedProse = prose.map(({ heading, bytes }, index) => {
+  return prose.map(({ heading, bytes }, index) => {
     const reservedBytes = Buffer.byteLength(reserved[index]!)
     const body = fitSection(bytes, reservedBytes + remaining)
     remaining -= Buffer.byteLength(body) - reservedBytes
     return heading + '\n' + body
-  })
+  }).join(sectionSeparator)
+}
+
+function budgetTaskArtifacts(artifacts: readonly WorkerArtifact[], byteLimit: number): string {
+  if (artifacts.length === 0) return ''
+  const header = '上一轮的产物（可按需用提供的正文在当前工作区重建；截断部分不代表原文件完整内容）：\n'
+  const available = byteLimit - Buffer.byteLength(header)
+  if (available <= 0) return ''
+  const names = artifacts.map(({ name }) => '文件名：' + JSON.stringify(name))
+  const nameBytes = Buffer.byteLength(names.join(sectionSeparator))
+  if (nameBytes > available) {
+    const omitted = (count: number) => `…另有 ${count} 个产物`
+    let prefix = 0
+    let used = 0
+    for (const name of names) {
+      const next = used + Buffer.byteLength(name + sectionSeparator)
+      if (next + Buffer.byteLength(omitted(names.length - prefix - 1)) > available) break
+      prefix++
+      used = next
+    }
+    const summary = omitted(names.length - prefix)
+    if (used + Buffer.byteLength(summary) > available) return ''
+    return header + [...names.slice(0, prefix), summary].join(sectionSeparator)
+  }
+  const files = artifacts.map(({ body }, index) => taskSection(names[index]!, body))
+  const minimum = files.reduce((sum, file) => sum + (file.bytes.length === 0 ? 0 : 1 + file.minimum), 0)
+  let remaining = available - nameBytes - minimum
+  if (remaining < 0) return header + names.join(sectionSeparator)
   const renderedFiles = new Array<string>(files.length)
-  const ordered = files.map((section, index) => ({ ...section, index }))
+  const ordered = files.map((section, index) => ({ ...section, index })).filter(({ bytes }) => bytes.length > 0)
     .sort((a, b) => (a.bytes.length - a.minimum) - (b.bytes.length - b.minimum))
   for (const [order, { heading, bytes, minimum, index }] of ordered.entries()) {
-    const body = fitSection(bytes, minimum + Math.floor(remaining / (files.length - order)))
+    const body = fitSection(bytes, minimum + Math.floor(remaining / (ordered.length - order)))
     remaining -= Buffer.byteLength(body) - minimum
     renderedFiles[index] = heading + '\n' + body
   }
-  return [...renderedProse, ...renderedFiles].join(sectionSeparator)
+  return header + names.map((name, index) => renderedFiles[index] ?? name).join(sectionSeparator)
 }
 
 function fitSection(bytes: Buffer, limit: number): string {

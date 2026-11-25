@@ -151,7 +151,20 @@ export class ExternalRuntime implements ExternalTicketService {
   }
 
   changed(ticket: Ticket): void {
-    if (ticket.external === undefined) return
+    if (ticket.external === undefined) {
+      // The Super may dispatch work out of its own conversation. That ticket carries no
+      // adapter reservation — nobody called start() for it — but it is still work done for
+      // the Bot this conversation is with, and an adapter that never hears about it cannot
+      // file it as a Session. Nothing durable changes here: the same view shape is folded
+      // from the ticket itself.
+      const bot = this.botForThread(ticket.threads[0]?.thread)
+      if (bot === undefined) return
+      const view = this.dispatchedView(ticket, bot.botId)
+      for (const observer of [...this.observers]) {
+        try { observer(view) } catch { /* observers cannot veto a durable mutation */ }
+      }
+      return
+    }
     if (ticket.status === 'ended' || viewOf(ticket).status === 'failed') this.cancelCapabilities(ticket.id)
     for (const observer of [...this.observers]) {
       try { observer(viewOf(ticket)) } catch { /* observers cannot veto a durable mutation */ }
@@ -326,6 +339,40 @@ export class ExternalRuntime implements ExternalTicketService {
 
   get(input: ExternalTicketAddress): ExternalTicketView | undefined {
     try { return viewOf(this.ticket(input)) } catch { return undefined }
+  }
+
+  /** The Bot a thread belongs to: one adapter instance serves exactly one Bot here. */
+  private botForThread(thread: ThreadRef | undefined): ExternalBot | undefined {
+    if (thread === undefined) return undefined
+    return this.store.bots().find(bot => bot.source === thread.source && bot.instance === thread.instance)
+  }
+
+  /**
+   * The adapter's view of a ticket the Super dispatched for this Bot.
+   *
+   * Same shape as {@link viewOf}, folded from the ticket instead of an adapter
+   * reservation, so an observer cannot tell the two apart by accident.
+   */
+  private dispatchedView(ticket: Ticket, botId: string): ExternalTicketView {
+    const thread = ticket.threads[0]?.thread
+    if (thread === undefined) throw new Error('ticket has no thread')
+    const last = ticket.reports.at(-1)
+    const ready = [...ticket.reports].reverse().find(report => report.kind === 'ready')
+    const status = ticket.status === 'ended' ? 'ended'
+      : ticket.assignment?.status === 'running' ? last?.kind === 'blocked' && last.at >= (ticket.assignment.startedAt ?? 0) ? 'suspended' : 'running'
+      : last?.kind === 'failed' || last?.kind === 'dropped' ? 'failed'
+      : ticket.assignment === undefined || ticket.assignment.status === 'queued' ? 'queued' : 'suspended'
+    return {
+      ticketId: ticket.id,
+      botId,
+      thread: { ...thread },
+      status,
+      revision: ticket.revision,
+      updatedAt: ticket.updatedAt,
+      ...(ticket.workerSessionId === undefined ? {} : { workerSessionId: ticket.workerSessionId }),
+      ...(ready === undefined ? {} : { result: { text: ready.text, at: ready.at } }),
+      ...(last?.kind === 'failed' || last?.kind === 'dropped' ? { reason: last.text } : {}),
+    }
   }
 
   fromWorker(workerSessionId: string): ExternalTicketView | undefined {

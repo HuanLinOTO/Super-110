@@ -11,6 +11,7 @@ import { Dispatcher } from '../src/dispatch/dispatcher.ts'
 import { WorkerPool } from '../src/dispatch/pool.ts'
 import type { WorkerJob, WorkerResult, WorkerSpawner } from '../src/dispatch/spawner.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
+import { threadKey } from '../src/domain/model.ts'
 import { GuestCapabilities, installGuestBoundaries, type DesktopRequest } from '../src/external/capabilities.ts'
 import { ExternalRuntime } from '../src/external/runtime.ts'
 
@@ -72,6 +73,34 @@ afterEach(async () => {
   for (const stop of [...close]) await stop()
   for (const root of roots) rmSync(root, { recursive: true, force: true })
   roots.clear()
+})
+
+describe('work the Super dispatches itself', () => {
+  it('reaches the adapter that serves the conversation it was dispatched from', async () => {
+    const f = fixture()
+    f.lease()
+    await f.runtime.configureBot(bot)
+    const seen: { botId: string; ticketId: string; channelId: string; status: string; result?: string }[] = []
+    f.runtime.observeTickets(view => seen.push({ botId: view.botId, ticketId: view.ticketId, channelId: view.thread.channelId, status: view.status,
+      ...(view.result === undefined ? {} : { result: view.result.text }) }))
+    // No start() call, so the ticket carries no adapter reservation: this is the shape a
+    // Super creates with its own dispatch tool.
+    const ticket = f.board.create({ goal: 'Write the page', threads: [{ key: threadKey(thread), thread }],
+      originTriggerId: 'super110/tool', fromPerson: true, trigger: { text: 'Write the page', sender: '用户' } })
+    expect(seen).toContainEqual({ botId, ticketId: ticket.id, channelId: session, status: 'queued' })
+    f.board.report(ticket.id, { kind: 'ready', text: 'the page is written' }, f.time.wall)
+    // The adapter sees the worker's words too, which is what it files as the answer.
+    expect(seen.at(-1)).toMatchObject({ botId, ticketId: ticket.id, result: 'the page is written' })
+  })
+
+  it('stays silent about tickets whose thread belongs to no configured Bot', async () => {
+    const f = fixture()
+    const seen: string[] = []
+    f.runtime.observeTickets(view => seen.push(view.ticketId))
+    f.board.create({ goal: 'Nobody asked', threads: [{ key: threadKey(thread), thread }],
+      originTriggerId: 'super110/tool', fromPerson: true, trigger: { text: 'Nobody asked', sender: '用户' } })
+    expect(seen).toEqual([])
+  })
 })
 
 describe('the conversation with a Bot', () => {

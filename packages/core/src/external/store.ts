@@ -69,6 +69,8 @@ export class ExternalStore {
   }
 
   bot(id: string): ExternalBot | undefined { return this.readOne('external_bots', id) }
+  /** Every Bot this Guest serves, so a ticket's thread can be traced back to its owner. */
+  bots(): ExternalBot[] { return this.all<ExternalBot>('external_bots') }
   putBot(bot: ExternalBot): void { this.put('external_bots', bot.botId, bot) }
   tickets(): Ticket[] { return this.all<unknown>('external_tickets').map(doc => ticketSchema.parse(doc)) }
   getTicket(id: string): Ticket | undefined {
@@ -149,7 +151,7 @@ export class ExternalStore {
     return row === undefined ? undefined : decode(row.doc)
   }
 
-  private all<T>(table: 'external_tickets' | 'external_schedules'): T[] {
+  private all<T>(table: 'external_tickets' | 'external_schedules' | 'external_bots'): T[] {
     return this.db.prepare('SELECT doc FROM ' + table + ' ORDER BY rowid').all().map(row => decode(row.doc))
   }
 

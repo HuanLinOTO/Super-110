@@ -20,7 +20,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   ) {}
 
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
-    const response = await this.bridge.post('events', job.signal, 10_000, {
+    const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
       type: 'worker.session.create', botId: this.botId, title: titleOf(job.goal),
       task: validateText(job.task, 'Worker task', 16_000), requestId: job.ticketId,
     })

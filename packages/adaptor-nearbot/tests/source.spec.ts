@@ -33,6 +33,7 @@ async function wire() {
   const logs: string[] = []
   let replyStatus = 204
   let hold: ServerResponse | undefined
+  let beforeWorkerCreateReply: Promise<void> | undefined
   const server = createServer(async (req, res) => {
     auth.push(req.headers.authorization)
     requests.push(req.method + ' ' + req.url)
@@ -57,6 +58,9 @@ async function wire() {
         sessions.set(event.requestId, session)
         workerCommands.push({ type: 'worker.task', id: session.id + '-task', leaseId: 'task-lease', sessionId: session.id, body: event.task })
       }
+      const gate = beforeWorkerCreateReply
+      beforeWorkerCreateReply = undefined
+      await gate
       res.writeHead(201).end(JSON.stringify({ id: session.id, status: 'running' }))
     } else if (event.type === 'worker.session.followup' || event.type === 'worker.session.cancel') {
       workerCommands.push(event.type === 'worker.session.followup'
@@ -96,6 +100,11 @@ async function wire() {
   }
   return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
     sessions, worker: { url: credentials.url, token: workerToken },
+    holdWorkerCreate: () => {
+      const gate = Promise.withResolvers<void>()
+      beforeWorkerCreateReply = gate.promise
+      return gate.resolve
+    },
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
@@ -280,6 +289,20 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   }))
   expect(run.mock.calls[0]![2].aborted).toBe(true)
   await cancelledWorker.stop()
+  const releaseCreate = f.holdWorkerCreate()
+  const starting = dispatches.get(firstSession)!({ goal: 'Cancel during creation' })
+  try {
+    const [created] = await vi.waitFor(() => {
+      const created = [...f.sessions.entries()].at(-1)!
+      expect(f.sessions.size).toBe(3)
+      return created
+    })
+    await resumedBot.cancelTicket(created, 'Cancel before the Session ID is known')
+  } finally {
+    releaseCreate()
+  }
+  await starting
+  expect(f.events).toContainEqual({ type: 'worker.session.cancel', sessionId: 'worker-2' })
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

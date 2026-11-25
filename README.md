@@ -196,8 +196,9 @@ dsh --profile dev --no-open
 如设置了监听白名单，用 `nearbot:support-inbox:session:<sessionId>` 放行会话。
 
 每条 NearBot 消息只接受一次纯文本结论（最多 16,000 UTF-8 字节）；不支持主动发送、
-进度消息或附件。未回复的消息保留在 NearBot 队列，续租不会在同一连接中重复唤醒 Bot；
-连接重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
+进度消息或附件。同一会话有多条未回复消息时，复制消息各自的 `reply_to`，不要只填会话 ID。
+未回复的消息保留在 NearBot 队列；在同一个 Super-110 进程中续租或重新连接不会重复唤醒 Bot。
+进程重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
 权限的 worker 向对应 NearBot 的 Inbox 提交提议；它不会执行提议的操作。
 
 ### 验证上游 provider

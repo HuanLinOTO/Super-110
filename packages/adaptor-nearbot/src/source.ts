@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { RecentTraffic, type DeliverReceipt, type OutboundMessage, type Source, type SourceHost, type SourceStatus, type ThreadRef } from '@super110/core'
+import { RecentTraffic, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef } from '@super110/core'
 
 export const NEARBOT_KIND = 'nearbot'
 
@@ -19,9 +19,30 @@ interface Command {
 interface Pending {
   readonly sessionId: string
   leaseId: string
-  body?: string
+  reply?: { readonly body: string; readonly thread: ThreadRef }
   sending?: Promise<void>
   delivered?: boolean
+}
+
+interface BindingState {
+  readonly commands: Map<string, Pending>
+  remoteBot?: string
+}
+
+export function nearBotFactory(): SourceFactory {
+  const states = new WeakMap<Credentials, BindingState>()
+  return {
+    kind: NEARBOT_KIND,
+    create(instance, raw, host) {
+      const credentials = raw as Credentials
+      let state = states.get(credentials)
+      if (state === undefined) {
+        state = { commands: new Map() }
+        states.set(credentials, state)
+      }
+      return new NearBotSource(instance, credentials, host, state)
+    },
+  }
 }
 
 function readCommand(raw: unknown): Command {
@@ -47,14 +68,16 @@ export class NearBotSource implements Source {
   private readonly origin: string
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
-  private readonly commands = new Map<string, Pending>()
   private abort: AbortController | undefined
   private loop: Promise<void> | undefined
   private link: SourceStatus['link'] = 'down'
   private detail: string | undefined
-  private remoteBot: string | undefined
-
-  constructor(readonly instance: string, private readonly config: Credentials, private readonly host: SourceHost) {
+  constructor(
+    readonly instance: string,
+    private readonly config: Credentials,
+    private readonly host: SourceHost,
+    private readonly state: BindingState = { commands: new Map() },
+  ) {
     let url: URL
     try {
       url = new URL(config.url)
@@ -78,7 +101,7 @@ export class NearBotSource implements Source {
       endpoint: this.origin,
       inboundPerMinute: this.inbound.perMinute(),
       outboundPerMinute: this.outbound.perMinute(),
-      ...(this.remoteBot === undefined ? {} : { self: { id: this.remoteBot, name: 'NearBot' } }),
+      ...(this.state.remoteBot === undefined ? {} : { self: { id: this.state.remoteBot, name: 'NearBot' } }),
     }
   }
 
@@ -120,21 +143,22 @@ export class NearBotSource implements Source {
   }
 
   private async accept(command: Command): Promise<void> {
-    if (this.remoteBot !== undefined && this.remoteBot !== command.botId) {
+    if (this.state.remoteBot !== undefined && this.state.remoteBot !== command.botId) {
       throw new Error('NearBot token returned a command for a different Bot')
     }
-    this.remoteBot = command.botId
-    const known = this.commands.get(command.id)
+    this.state.remoteBot = command.botId
+    const known = this.state.commands.get(command.id)
     if (known !== undefined) {
       if (known.sessionId !== command.sessionId) throw new Error('NearBot command changed session')
       known.leaseId = command.leaseId
-      if (known.body !== undefined && !known.delivered) {
+      const reply = known.reply
+      if (reply !== undefined && !known.delivered) {
         await known.sending?.catch(() => {})
-        await this.sendReply(command.id, known)
+        if (await this.sendReply(command.id, known, reply.body)) this.host.onReplyDelivered?.(reply.thread)
       }
       return
     }
-    this.commands.set(command.id, { sessionId: command.sessionId, leaseId: command.leaseId })
+    this.state.commands.set(command.id, { sessionId: command.sessionId, leaseId: command.leaseId })
     this.inbound.hit()
     await this.host.ingest({
       eventId: command.id,
@@ -152,7 +176,7 @@ export class NearBotSource implements Source {
       throw new Error('thread does not belong to this NearBot source')
     }
     const id = thread.replyToMessageId
-    const command = id === undefined ? undefined : this.commands.get(id)
+    const command = id === undefined ? undefined : this.state.commands.get(id)
     if (id === undefined || command === undefined || command.sessionId !== thread.channelId || command.delivered) {
       throw new Error('no unanswered NearBot command for this reply')
     }
@@ -160,30 +184,34 @@ export class NearBotSource implements Source {
       throw new Error('NearBot accepts one plain-text conclusion per command, without progress or attachments')
     }
     const body = validateText(message.text ?? '', 'reply', 16_000)
-    if (command.body !== undefined && command.body !== body) {
+    if (command.reply !== undefined && command.reply.body !== body) {
       throw new Error('a different NearBot reply is already pending for this command')
     }
-    command.body = body
-    await this.sendReply(id, command)
+    command.reply = { body, thread }
+    await this.sendReply(id, command, body)
     return { thread }
   }
 
-  private async sendReply(id: string, command: Pending): Promise<void> {
-    if (command.delivered) return
-    if (command.sending !== undefined) return command.sending
+  private async sendReply(id: string, command: Pending, body: string): Promise<boolean> {
+    if (command.delivered) return false
+    if (command.sending !== undefined) {
+      await command.sending
+      return false
+    }
     const signal = this.activeSignal()
     const sending = (async () => {
       const res = await this.post('events', signal, 10_000, {
-        type: 'session.reply', commandId: id, leaseId: command.leaseId, body: command.body,
+        type: 'session.reply', commandId: id, leaseId: command.leaseId, body,
       })
       if (res.status !== 204) await this.fail(res, 'reply')
       command.delivered = true
-      delete command.body
+      delete command.reply
       this.outbound.hit()
     })()
     command.sending = sending
     try {
       await sending
+      return true
     } finally {
       delete command.sending
     }

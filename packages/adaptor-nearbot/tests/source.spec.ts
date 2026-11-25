@@ -1,8 +1,8 @@
 import { createServer, type ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { InboundEvent } from '@super110/core'
-import { NearBotSource } from '../src/source.ts'
+import type { InboundEvent, ThreadRef } from '@super110/core'
+import { NearBotSource, nearBotFactory } from '../src/source.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -17,6 +17,7 @@ async function wire() {
   const token = 'a'.repeat(64)
   const queue: (ReturnType<typeof command> | number)[] = []
   const inbound: InboundEvent[] = []
+  const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
   const requests: string[] = []
   const auth: (string | undefined)[] = []
@@ -50,12 +51,20 @@ async function wire() {
   }))
   const addr = server.address()
   if (typeof addr !== 'object' || addr === null) throw new Error('fake server has no port')
-  const source = new NearBotSource('inbox', { url: 'http://127.0.0.1:' + addr.port, token }, {
-    ingest: async (event) => { inbound.push(event) },
-    log: (_level, message) => { logs.push(message) },
-  })
-  cleanup.push(() => source.stop())
-  return { source, queue, requests, inbound, events, auth, token, logs, replyWith: (status: number) => { replyStatus = status }, held: () => hold }
+  const credentials = { url: 'http://127.0.0.1:' + addr.port, token }
+  const factory = nearBotFactory()
+  const connect = () => {
+    const host = {
+      ingest: async (event: InboundEvent) => { inbound.push(event) },
+      log: (_level: string, message: string) => { logs.push(message) },
+      onReplyDelivered: (thread: ThreadRef) => { acknowledged.push(thread) },
+    }
+    const source = factory.create('inbox', credentials, host) as NearBotSource
+    cleanup.push(() => source.stop())
+    return source
+  }
+  return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged,
+    replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {
@@ -128,6 +137,39 @@ it('reports poll failures, backs off, recovers, and aborts an in-flight long pol
   const count = f.requests.length
   await delay(100)
   expect(f.requests).toHaveLength(count)
+})
+
+it('preserves a pending command and its queued conclusion across a connection replacement', async () => {
+  const f = await wire()
+  f.queue.push(command('one', 'lease-1'))
+  await f.source.start()
+  await vi.waitFor(() => expect(f.inbound).toHaveLength(1))
+  const thread = f.inbound[0]!.thread
+  f.replyWith(404)
+  await expect(f.source.deliver(thread, { text: 'queued before reconnect' })).rejects.toThrow('HTTP 404')
+  await f.source.stop()
+  f.replyWith(204)
+  f.queue.push(command('one', 'lease-2'))
+  const reconnected = f.connect()
+  await reconnected.start()
+  await vi.waitFor(() => expect(f.events).toContainEqual({
+    type: 'session.reply', commandId: 'one', leaseId: 'lease-2', body: 'queued before reconnect',
+  }))
+  expect(f.inbound).toHaveLength(1)
+})
+
+it('acknowledges a deferred conclusion only when the bridge accepts it', async () => {
+  const f = await wire()
+  f.queue.push(command('one', 'lease-1'))
+  await f.source.start()
+  await vi.waitFor(() => expect(f.inbound).toHaveLength(1))
+  const thread = f.inbound[0]!.thread
+  f.replyWith(404)
+  await expect(f.source.deliver(thread, { text: 'late answer' })).rejects.toThrow('HTTP 404')
+  expect(f.acknowledged).toEqual([])
+  f.replyWith(204)
+  f.queue.push(command('one', 'lease-2'))
+  await vi.waitFor(() => expect(f.acknowledged).toEqual([thread]))
 })
 
 it('posts an approval proposal without requiring a pending message', async () => {

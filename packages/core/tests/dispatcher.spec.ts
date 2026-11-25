@@ -109,7 +109,7 @@ describe('Dispatcher dispatch', () => {
     await h.dispatcher.dispatch(request({
       goal: 'goal', originalRequest: original, trigger: { sender: 'user', text: 'extra'.repeat(100) },
     }))
-    expect(h.spawner.jobs[0]?.task).toMatch(/x+…\n\n【任务目标】\ngoal\n\n【上下文】\nBot 补充说明：extra/)
+    expect(h.spawner.jobs[0]?.task).toMatch(/x+…\n\n【任务目标】\ngoal\n\n【上下文】\nBot 补充说明：\nextra/)
   })
 
   it('keeps the result even when the previous request could fill the history budget', async () => {
@@ -124,9 +124,30 @@ describe('Dispatcher dispatch', () => {
     expect(task).toMatch(/上一轮的请求：\n梨+…/)
     expect(task).toContain('🍐')
     expect(task).not.toContain('�')
-    expect(task).toMatch(/【上下文】\nBot 补充说明：Supplemental.*…$/)
+    expect(task).toMatch(/【上下文】\nBot 补充说明：\nSupplemental/)
     expect(Buffer.byteLength(task)).toBeGreaterThan(508)
     expect(Buffer.byteLength(task)).toBeLessThanOrEqual(512)
+  })
+
+  it('keeps routing identifiers intact when the handoff prose is truncated', async () => {
+    const h = harness(2, 1024)
+    const channelId = 'nearbot-chat-' + '1'.repeat(80)
+    const sender = 'sender-' + '2'.repeat(80)
+    const sessionId = 'nearbot-worker-' + '3'.repeat(80)
+    const { ticket } = await h.dispatcher.dispatch(request({
+      threads: [{ key: 'nearbot/default/session:' + channelId, thread: { source: 'nearbot', instance: 'default', channel: 'session', channelId } }],
+      trigger: { sender, text: 'notes'.repeat(3000) },
+      continuation: { sessionId, request: 'prior request', result: 'prior result' },
+    }))
+    const task = h.spawner.jobs[0]!.task
+    expect(task.split('\n\n')[0]?.split('\n')).toEqual(expect.arrayContaining([
+      '票据：' + ticket.id,
+      '会话：session:' + channelId,
+      '发起人：' + sender,
+      '【上一轮 Worker Session：' + sessionId + '】',
+    ]))
+    expect(task).toMatch(/【上下文】\n原话：\nnotes.*…$/)
+    expect(Buffer.byteLength(task)).toBeLessThanOrEqual(1024)
   })
 
   it('keeps each nonempty handoff section within budget across mixed section sizes', () => {
@@ -137,7 +158,7 @@ describe('Dispatcher dispatch', () => {
       const input = codepoints.map((char, index) => char.repeat(
         sample === 255 ? counts[3]! : counts[((sample >>> ((index % 4) * 2)) + index) % counts.length]!,
       ))
-      const base = request({ goal: input[1]! })
+      const base = { ...request({ goal: input[1]! }), id: 'ticket-1' }
       const trigger = { text: input[5]!, sender: 'user' }
       const prior = { sessionId: 'prior-session', request: input[2]!, result: input[3]!, clarifications: input[4]! }
       const limit = sample % 2 === 0 ? 512 : 16_000
@@ -149,7 +170,7 @@ describe('Dispatcher dispatch', () => {
         const afterHeading = (text: string) => text.split(label + '\n')[1]?.split('\n\n')[0]
         const expected = afterHeading(complete)
         const actual = afterHeading(task)
-        if (index === 5 || input[index]) {
+        if (input[index]) {
           expect(actual).toBeDefined()
           expect(expected).toBeDefined()
           if (actual !== expected) {

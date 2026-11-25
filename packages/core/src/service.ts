@@ -44,7 +44,7 @@ import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
-import { Dispatcher } from './dispatch/dispatcher.ts'
+import { Dispatcher, type DispatchRequest } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
 import type { WorkerSpawner } from './dispatch/spawner.ts'
@@ -395,6 +395,11 @@ export class Orchestrator {
             cancel: (id, reason) => this.dispatcher.cancel(id, reason),
           },
           board: this.board,
+          ...(this.spawner.remote ? {
+            continuation: (thread: ThreadRef, id: string) => this.turnThread !== undefined &&
+              replyAddress(this.turnThread) === replyAddress(thread)
+              ? this.workerContinuation(this.board.get(id), thread) : undefined,
+          } : {}),
           currentThread: () => this.turnThread?.replyToMessageId === undefined ? this.lastThread : this.turnThread,
           stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
         }
@@ -1550,6 +1555,29 @@ export class Orchestrator {
     return this.options.config.permissionPreset
   }
 
+  private workerContinuation(ticket: Ticket | undefined, thread: ThreadRef): DispatchRequest['continuation'] {
+    if (thread.source !== 'nearbot' || ticket?.status !== 'ended' || ticket.ended?.by !== 'super' ||
+      ticket.workerSessionId === undefined ||
+      !ticket.threads.some((entry) => !entry.contextOnly && entry.key === threadKey(thread))) return undefined
+    const report = ticket.reports.at(-1)
+    if (report?.kind !== 'ready') return undefined
+    return { sessionId: ticket.workerSessionId, request: ticket.originalRequest ?? ticket.plan ?? ticket.goal, result: report.text }
+  }
+
+  private continuations(thread: ThreadRef | undefined): string[] {
+    if (!this.spawner.remote || thread?.source !== 'nearbot') return []
+    const completed = this.board.list({ status: 'ended', thread })
+      .filter((ticket) => this.workerContinuation(ticket, thread) !== undefined)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 5)
+    if (completed.length === 0) return []
+    return [
+      '【当前聊天中已完成的 Worker 票据】',
+      ...completed.map((ticket) => '- ' + ticket.id + '：' + ticket.goal.replace(/\s+/g, ' ').slice(0, 80)),
+      '仅当用户在接着做上面的旧任务时，派活请明确填写 super110_dispatch 的 continue_ticket_id；不要为无关任务选旧票。',
+    ]
+  }
+
   situationalContext(): string {
     // What the workers have and the router does not — first, because it is true
     // whether or not anything is running, and because a router reasoning from
@@ -1565,8 +1593,9 @@ export class Orchestrator {
             '它们另外还有 shell、文件读写、检索和后台任务。要画图、要网页原文、要读写文件、要在某个目录里跑命令，就派活给它们，不要因为自己手上没有就说做不到。',
           ]
 
+    const completed = this.continuations(this.turnThread)
     const open = this.board.list({ status: 'open' })
-    if (open.length === 0) return handover.join('\n')
+    if (open.length === 0) return [...handover, ...completed].join('\n')
     const lines = open.slice(0, 8).map((ticket) => {
       const stage = this.dispatcher.stageOf(ticket.id) ?? 'unknown'
       const latest = ticket.reports.at(-1)
@@ -1598,6 +1627,7 @@ export class Orchestrator {
       ...(stalled.length === 0 ? [] : ['', '【看起来卡住的】', ...stalled]),
       ...(hidden > 0 ? ['（还有 ' + hidden + ' 件未列出）'] : []),
       ...(waiting.length > 0 ? ['', '【卡在等人回答】', ...waiting] : []),
+      ...(completed.length === 0 ? [] : ['', ...completed]),
       '',
       '这些活是下属代理在做，你不用自己动手。要用结果就用 super110_reply 说给人听，要停就 super110_cancel，要知道它现在在干什么就用 super110_peek，要它改方向就用 super110_tell。',
     ].join('\n')

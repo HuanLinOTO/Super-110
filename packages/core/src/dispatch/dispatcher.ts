@@ -86,6 +86,7 @@ export class Dispatcher {
   private readonly handles = new Map<string, WorkerHandle>()
   private readonly remoteStarts = new Map<string, Promise<WorkerHandle>>()
   private readonly remoteCancellations = new Map<string, Promise<Ticket>>()
+  private readonly remoteStops = new Map<string, Promise<string | undefined>>()
   private detached = false
 
   constructor(private readonly deps: DispatcherDeps) {}
@@ -195,6 +196,19 @@ export class Dispatcher {
   }
 
   private async stopRemoteAttempt(ticket: Ticket): Promise<string | undefined> {
+    const requestId = remoteRequestId(ticket)
+    const existing = this.remoteStops.get(requestId)
+    if (existing !== undefined) return existing
+    const stop = this.cancelRemoteSession(ticket, requestId)
+    this.remoteStops.set(requestId, stop)
+    try {
+      return await stop
+    } finally {
+      this.remoteStops.delete(requestId)
+    }
+  }
+
+  private async cancelRemoteSession(ticket: Ticket, requestId: string): Promise<string | undefined> {
     const { id } = ticket
     const pending = this.remoteStarts.get(id)
     if (pending === undefined && ticket.workerSessionId === undefined && this.controllers.has(id)) return undefined
@@ -202,7 +216,7 @@ export class Dispatcher {
     const sessionId = started?.sessionId ?? this.deps.board.get(id)?.workerSessionId
     if (sessionId === undefined && ticket.remoteWorkerAttempt === undefined) return undefined
     return this.deps.spawner.cancelAttempt?.({
-      ticketId: id, requestId: remoteRequestId(ticket), goal: ticket.goal,
+      ticketId: id, requestId, goal: ticket.goal,
       task: ticket.plan ?? buildWorkerTask(ticket), signal: new AbortController().signal,
     }, sessionId)
   }
@@ -235,6 +249,12 @@ export class Dispatcher {
           (ticket.assignment?.status === 'running' || ticket.workerSessionId !== undefined)) {
         board.update(id, (current) => ({ ...current, remoteWorkerAttempt: 0 }), undefined, this.now)
       } else if (!reattach && ticket.assignment?.status === 'ended') {
+        if (ticket.workerSessionId === undefined) {
+          await this.stopRemoteAttempt(ticket)
+          const current = board.get(id)
+          if (current?.status !== 'open' || this.controllers.has(id) || this.remoteCancellations.has(id) ||
+              current.remoteWorkerAttempt !== ticket.remoteWorkerAttempt) return current
+        }
         board.update(id, (current) => ({
           ...current,
           remoteWorkerAttempt: (current.remoteWorkerAttempt ?? 0) + 1,

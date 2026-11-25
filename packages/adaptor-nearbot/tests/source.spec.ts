@@ -34,6 +34,8 @@ async function wire() {
   let replyStatus = 204
   let hold: ServerResponse | undefined
   let beforeWorkerCreateReply: Promise<void> | undefined
+  let loseWorkerCreateReply = false
+  let workerCancelStatus = 204
   const server = createServer(async (req, res) => {
     auth.push(req.headers.authorization)
     requests.push(req.method + ' ' + req.url)
@@ -61,8 +63,17 @@ async function wire() {
       const gate = beforeWorkerCreateReply
       beforeWorkerCreateReply = undefined
       await gate
+      if (loseWorkerCreateReply) {
+        loseWorkerCreateReply = false
+        res.destroy()
+        return
+      }
       res.writeHead(201).end(JSON.stringify({ id: session.id, status: 'running' }))
     } else if (event.type === 'worker.session.followup' || event.type === 'worker.session.cancel') {
+      if (event.type === 'worker.session.cancel' && workerCancelStatus !== 204) {
+        res.writeHead(workerCancelStatus).end()
+        return
+      }
       workerCommands.push(event.type === 'worker.session.followup'
         ? { type: 'worker.followup', id: event.sessionId + '-followup', leaseId: 'followup-lease', sessionId: event.sessionId, body: event.body }
         : { type: 'worker.cancel', id: event.sessionId + '-cancel', leaseId: 'cancel-lease', sessionId: event.sessionId })
@@ -105,6 +116,8 @@ async function wire() {
       beforeWorkerCreateReply = gate.promise
       return gate.resolve
     },
+    loseWorkerCreateReply: () => { loseWorkerCreateReply = true },
+    workerCancelWith: (status: number) => { workerCancelStatus = status },
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
@@ -327,6 +340,22 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
+  f.loseWorkerCreateReply()
+  const { ticket_id: ambiguous } = await dispatches.get(firstSession)!({ goal: 'Retry a create whose response was lost' })
+  expect(resumedBot.getTicket(ambiguous)?.stage).toBe('person/failed')
+  const ambiguousRequest = ambiguous + ':1'
+  const ambiguousSession = f.sessions.get(ambiguousRequest)!.id
+  f.workerCancelWith(503)
+  await expect(resumedBot.retryTicket(ambiguous)).rejects.toThrow('Worker Session cancel returned HTTP 503')
+  expect(f.sessions.has(ambiguous + ':2')).toBe(false)
+  f.workerCancelWith(204)
+  const beforeRetry = f.events.length
+  await resumedBot.retryTicket(ambiguous)
+  expect(f.events.slice(beforeRetry)).toEqual([
+    expect.objectContaining({ type: 'worker.session.create', requestId: ambiguousRequest }),
+    { type: 'worker.session.cancel', sessionId: ambiguousSession },
+    expect.objectContaining({ type: 'worker.session.create', requestId: ambiguous + ':2' }),
+  ])
   const botState = restarted.core.bots.get(create.botId)!.stateDir
   f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))

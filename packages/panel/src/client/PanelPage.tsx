@@ -413,6 +413,10 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
     return () => stream.close()
   }, [botId, refreshTickets, refreshSettings])
 
+  useEffect(() => {
+    if (view === 'settings') void refreshSettings()
+  }, [view, refreshSettings])
+
   // Both are only read by the settings view, so they are fetched on arrival
   // rather than on every dashboard load.
   useEffect(() => {

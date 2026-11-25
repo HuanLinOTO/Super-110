@@ -89,7 +89,7 @@ export interface ModelCatalog {
   readonly failures: readonly unknown[]
 }
 
-/** One registered source kind and its live instance names. */
+/** One registered source kind and its configured instance names. */
 export interface SourceKind {
   readonly kind: string
   readonly instances: readonly string[]

@@ -22,12 +22,13 @@ function metaOf(health: SourceHealth): string {
 }
 
 /** One instance's row. */
-function Row({ health, onReconnect }: {
+function Row({ health, onReconnect, unavailable = false }: {
   readonly health: SourceHealth
   readonly onReconnect: (kind: string, instance: string) => void
+  readonly unavailable?: boolean
 }): ReactElement {
   const status = health.status
-  const name = status?.self?.name ?? status?.self?.id ?? health.instance
+  const name = unavailable ? '未连接' : status?.self?.name ?? status?.self?.id ?? health.instance
   const avatar = status?.self?.avatar
   return (
     <div className="s110-source">
@@ -58,7 +59,7 @@ function Row({ health, onReconnect }: {
  * Draw every instance of the source kind this section configures.
  *
  * @param props - the section being drawn, the sources the host reported, and the reconnect sink.
- * @returns the rows, one "not connected" row, or nothing when the section is not an adapter.
+ * @returns the rows, or nothing when the section is not an adapter.
  */
 export function SourceHealthCard({ sectionId, sources, kinds, onReconnect }: {
   readonly sectionId: string
@@ -66,25 +67,17 @@ export function SourceHealthCard({ sectionId, sources, kinds, onReconnect }: {
   readonly kinds: readonly SourceKind[]
   readonly onReconnect: (kind: string, instance: string) => void
 }): ReactElement | null {
-  const rows = sources.filter((health) => health.kind === sectionId)
+  const rows = new Map(sources.filter((health) => health.kind === sectionId).map((health) => [health.instance, health]))
   const declared = kinds.find((entry) => entry.kind === sectionId)
-  // Nothing running is the interesting case, not the boring one: the adapter
-  // registered a kind, so this section is ours, and an empty page would leave
-  // somebody wondering whether their credentials were even read.
-  if (rows.length === 0) {
-    if (declared === undefined) return null
-    const instance = declared.instances[0] ?? 'default'
-    return (
-      <div className="s110-source">
-        <span className="s110-source-face"><i className="s110-dot" data-link="down" /></span>
-        <span className="s110-source-id"><b>未连接</b><small>{sectionId} · {instance}</small></span>
-        <button type="button" className="s110-source-retry" onClick={() => onReconnect(sectionId, instance)}>
-          重连
-        </button>
-      </div>
-    )
-  }
-  return <>{rows.map((health) => (
-    <Row key={health.kind + '/' + health.instance} health={health} onReconnect={onReconnect} />
+  if (rows.size === 0 && declared === undefined) return null
+  const instances = new Set([...(declared?.instances ?? []), ...rows.keys()])
+  if (instances.size === 0) instances.add('default')
+  return <>{[...instances].map((instance) => (
+    <Row
+      key={instance}
+      health={rows.get(instance) ?? { kind: sectionId, instance }}
+      unavailable={!rows.has(instance)}
+      onReconnect={onReconnect}
+    />
   ))}</>
 }

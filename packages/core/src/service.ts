@@ -311,6 +311,15 @@ export class Orchestrator {
         // report landing mid-turn would interrupt whatever it was saying.
         this.hostLog('info', `ticket ${ticket.id} settled: ${this.dispatcher.stageOf(ticket.id) ?? 'ended'}`)
       },
+      onQueuedAnswerFailed: (id, answer) => {
+        const address = replyAddress(answer)
+        if (!this.awaitingReply.has(address)) return
+        this.notify(
+          '<notice>票据 ' + id + ' 的澄清答复未能送达下属。用 super110_status 查看失败原因，并用 super110_reply 告知用户。reply_to: ' + address + '</notice>',
+          '澄清答复未能送达 ' + id,
+          answer,
+        )
+      },
     })
 
     this.watchdog = new Watchdog(

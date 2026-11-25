@@ -60,6 +60,8 @@ export function tellTool(options: TellToolOptions) {
             return '现在没有空闲槽位，等一张票结束再发。'
           case 'not-awaiting-answer':
             return '这张票没有在该会话中等待澄清答复。'
+          case 'answer-claimed':
+            return '这条用户消息的唯一回复已归另一张票，不能再次绑定。'
           case 'unresumable':
             return (
               '票据 ' + id + ' 的下属会话叫不回来了（它那一轮没有留下可续跑的状态）。' +

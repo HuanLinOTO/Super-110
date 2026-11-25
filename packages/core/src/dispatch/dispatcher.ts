@@ -11,7 +11,7 @@
  * @module @super110/core/dispatch/dispatcher
  */
 
-import type { ThreadRef, Ticket } from '../domain/model.ts'
+import { replyAddress, type ThreadRef, type Ticket } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
 import { buildWorkerTask, outcomeOf, type WorkerHandle, type WorkerSpawner } from './spawner.ts'
@@ -46,7 +46,7 @@ export type TellOutcome =
        * retry with the same ticket: its session has no continuation state, so no
        * amount of waiting will make the same worker answer again.
        */
-      readonly reason: 'not-found' | 'closed' | 'no-worker' | 'no-slot' | 'unresumable' | 'not-awaiting-answer'
+      readonly reason: 'not-found' | 'closed' | 'no-worker' | 'no-slot' | 'unresumable' | 'not-awaiting-answer' | 'answer-claimed'
     }
 
 export interface DispatcherDeps {
@@ -55,6 +55,7 @@ export interface DispatcherDeps {
   readonly spawner: WorkerSpawner
   /** Called when a worker settles, so the session can tell a person. */
   readonly onSettled?: (ticket: Ticket) => void
+  readonly onQueuedAnswerFailed?: (ticketId: string, answer: ThreadRef) => void
   /** Clock injection point. */
   readonly now?: () => number
 }
@@ -217,7 +218,7 @@ export class Dispatcher {
    * @returns whether it was delivered, and whether the delivery woke the worker.
    */
   async tell(id: string, message: string, answer?: ThreadRef): Promise<TellOutcome> {
-    const { board, pool } = this.deps
+    const { board } = this.deps
     const ticket = board.get(id)
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
@@ -225,7 +226,21 @@ export class Dispatcher {
     if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
     if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
     if (this.answers.has(id)) return { ok: false, reason: 'no-slot' }
+    if (answer === undefined) return this.send(ticket, sessionId, message)
 
+    const address = replyAddress(answer)
+    if (board.hasReplyClaim(id, answer) || [...this.answers.values()].some(({ thread }) => replyAddress(thread) === address)) {
+      return { ok: false, reason: 'answer-claimed' }
+    }
+    this.answers.set(id, { message, thread: answer })
+    const outcome = await this.send(ticket, sessionId, message, answer)
+    if (!outcome.ok || !outcome.queued) this.answers.delete(id)
+    return outcome
+  }
+
+  private async send(ticket: Ticket, sessionId: string, message: string, answer?: ThreadRef): Promise<TellOutcome> {
+    const { board, pool } = this.deps
+    const id = ticket.id
     const live = this.controllers.get(id)
     if (live !== undefined) {
       const before = ticket.reports.length
@@ -246,8 +261,8 @@ export class Dispatcher {
     const grant = pool.acquire({ id, priority: ticket.priority, fromPerson: false, queue: answer !== undefined })
     if (!grant.ok) {
       if (answer === undefined) return { ok: false, reason: 'no-slot' }
-      this.answers.set(id, { message, thread: answer })
       board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
+      board.report(id, { kind: 'progress', text: '澄清答复已排队，等待槽位。', at: this.now }, this.now)
       return { ok: true, woken: false, queued: true }
     }
     return this.resume(id, sessionId, message, ticket.reports.length, answer)
@@ -458,17 +473,20 @@ export class Dispatcher {
   private async admit(id: string): Promise<void> {
     const answer = this.answers.get(id)
     if (answer === undefined) return this.launch(id)
-    this.answers.delete(id)
     const { board } = this.deps
     const ticket = board.get(id)
     if (ticket?.status !== 'open' || ticket.workerSessionId === undefined || !board.awaitsFollowup(id, answer.thread)) {
+      this.answers.delete(id)
       this.release(id)
       return
     }
     const outcome = await this.resume(id, ticket.workerSessionId, answer.message, ticket.reports.length, answer.thread)
+    this.answers.delete(id)
     if (outcome.ok || board.get(id)?.status !== 'open') return
+    board.acceptFollowup(id, answer.thread)
     board.update(id, (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }), undefined, this.now)
     board.report(id, { kind: 'failed', text: '澄清答复未能送达：' + outcome.reason, at: this.now }, this.now)
     this.deps.onSettled?.(board.get(id) ?? ticket)
+    this.deps.onQueuedAnswerFailed?.(id, answer.thread)
   }
 }

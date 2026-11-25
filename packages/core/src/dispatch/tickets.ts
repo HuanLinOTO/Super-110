@@ -134,6 +134,13 @@ export class TicketBoard {
       entry.thread.replyToMessageId !== thread.replyToMessageId)
   }
 
+  hasReplyClaim(id: string, thread: ThreadRef): boolean {
+    const key = threadKey(thread)
+    return [...this.tickets.values()].some((ticket) => ticket.id !== id && ticket.status === 'open' &&
+      ticket.threads.some((entry) => !entry.contextOnly && entry.key === key &&
+        entry.thread.replyToMessageId === thread.replyToMessageId))
+  }
+
   acceptFollowup(id: string, thread: ThreadRef): void {
     const ticket = this.tickets.get(id)
     if (ticket?.status !== 'open') return

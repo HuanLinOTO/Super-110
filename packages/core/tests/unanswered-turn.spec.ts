@@ -1,18 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
+import { createAssistantMessage, type Message, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
 import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
-
-/**
- * What happens to a turn that ends without using the only exit.
- *
- * It used to be answered for: the model's own prose went out as the conclusion.
- * That guess spoke into a real group on 2026-11-19, so the loop no longer
- * speaks — it tells the model the turn went silent and leaves the judgement to
- * the one party that can make it.
- */
 
 function config(): Config {
   return {
@@ -52,19 +44,24 @@ function harness() {
   const delivered: { thread: ThreadRef; message: OutboundMessage }[] = []
   const inbox: string[] = []
   const definitions = new Map<string, ToolLike>()
-  let goIdle: () => void = () => {}
-  const idle = new Promise<void>((resolve) => {
-    goIdle = resolve
-  })
+  const messages: Message[] = []
+  let idle = Promise.withResolvers<void>()
+  function goIdle(text?: string) {
+    if (text !== undefined) {
+      messages.push(createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'gw', model: 'm' } }))
+    }
+    idle.resolve()
+  }
   const agent = {
     status: 'idle' as 'idle' | 'running',
-    session: { id: 'super110-super', header: { createdAt: 0 } },
-    followup: (message: { content?: { type: string; text?: string }[] }) => {
-      const text = (message.content ?? []).map((part) => part.text ?? '').join(' ')
-      inbox.push(text)
+    session: { id: 'super110-super', header: { createdAt: 0 }, deriveMessages: () => messages.slice() },
+    followup: (message: UserMessage) => {
+      idle = Promise.withResolvers<void>()
+      messages.push(message)
+      inbox.push(message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join(' '))
     },
     cancel: () => {},
-    whenIdle: () => idle,
+    whenIdle: () => idle.promise,
   }
   const ctx = {
     workspaceRegistry: { create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }) },
@@ -148,8 +145,7 @@ describe('a turn that ends without using the tool', () => {
     h.goIdle()
     await settle()
 
-    // Nothing was spoken into the conversation on the model's behalf — that is
-    // the whole point of removing the floor.
+    // Initial assistant prose is not sent; the model gets a chance to reply.
     expect(h.delivered).toHaveLength(0)
     // The model itself is told, with the address it would answer to.
     expect(h.inbox).toHaveLength(2)
@@ -191,8 +187,45 @@ describe('a turn that ends without using the tool', () => {
     // The reminder starts a turn of its own. If that turn armed another check,
     // a model that stays silent would be nagged forever; only an inbound wake
     // arms this, so the inbox stops at the reminder.
+    h.goIdle()
     await settle()
     expect(h.inbox).toHaveLength(2)
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('delivers only the retry turn’s final text to the original request when the model never calls reply', async () => {
+    const h = await ready()
+    const thread = { ...groupA, replyToMessageId: 'command-1' }
+    await h.service.ingest('mem', 'default', event(thread))
+    h.goIdle('Do not send the initial prose.')
+    await settle()
+    expect(h.inbox).toHaveLength(2)
+    expect(h.delivered).toHaveLength(0)
+
+    h.goIdle('37 + 58 = 95.')
+    await settle()
+    expect(h.delivered).toEqual([{ thread, message: { text: '37 + 58 = 95.' } }])
+    expect(h.inbox).toHaveLength(2)
+  })
+
+  it('does not retry a request delegated to a worker', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    expect(await h.definitions.get('super110_dispatch')!.execute({ goal: '查请求' })).toMatchObject({ ok: true })
+    h.goIdle('Internal handoff note.')
+    await settle()
+    expect(h.inbox).toHaveLength(1)
+    expect(h.delivered).toHaveLength(0)
+  })
+
+  it('does not use assistant text from a later inbound wake as the original request’s fallback', async () => {
+    const h = await ready()
+    await h.service.ingest('mem', 'default', event(groupA))
+    h.goIdle()
+    await settle()
+    await h.service.ingest('mem', 'default', event(groupB))
+    h.goIdle('This belongs to the second room.')
+    await settle()
     expect(h.delivered).toHaveLength(0)
   })
 })

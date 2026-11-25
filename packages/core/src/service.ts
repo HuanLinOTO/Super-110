@@ -23,7 +23,9 @@ import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
@@ -226,6 +228,7 @@ export class Orchestrator {
    * asked nothing and the group that did is left reading silence.
    */
   private turnThread: ThreadRef | undefined
+  private turnWake: UserMessage['id'] | undefined
   /**
    * How many replies the model has sent through the tool, ever.
    *
@@ -234,6 +237,7 @@ export class Orchestrator {
    * whole question is "did this turn use the one exit at all".
    */
   private repliesSent = 0
+  private ticketsDispatched = 0
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -283,7 +287,10 @@ export class Orchestrator {
       legacy,
       log: (level, message) => this.hostLog(level, message),
     })
-    this.board = new TicketBoard((ticket) => this.persistence.saveTicket(ticket), bot?.id)
+    this.board = new TicketBoard((ticket) => {
+      if (ticket.revision === 1) this.ticketsDispatched += 1
+      this.persistence.saveTicket(ticket)
+    }, bot?.id)
 
     // Resolved once, because it is the same directory for the life of the
     // process: workers share it, and a path that moved under them mid-ticket
@@ -917,8 +924,8 @@ export class Orchestrator {
       agent.cancel({ kind: 'user' }, { keepInbox: true })
     }
 
-    agent.followup(
-      createUserMessage({
+    const wake = createUserMessage(
+      {
         content: [
           {
             type: 'text',
@@ -965,7 +972,7 @@ export class Orchestrator {
             ? {}
             : { context: context.map((entry) => ({ at: entry.at, who: entry.sender.name, text: entry.text })) }),
         },
-      }),
+      },
     )
     // This turn was woken by a message from exactly this conversation, so it is
     // what a reply without a target means. Recorded beside the debt, not
@@ -974,67 +981,54 @@ export class Orchestrator {
     // another's chat.
     this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
     this.turnThread = trigger.thread
+    this.turnWake = wake.id
     this.lastWakeAt = Date.now()
-    this.remindUnansweredTurn(agent, trigger.thread)
+    agent.followup(wake)
+    if (called) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
     return this.finish(trigger, 'woken')
   }
 
   /**
    * Send what Super said when it forgot to route it through the tool.
    *
-   * Assistant text is never delivered on its own, and that is deliberate: an
-   * uncontrolled outbound surface is what made the old bot a wall of text. But
-   * the failure on the other side is worse than any wording this codebase would
-   * have rejected. A freshly reset session has no history to teach it the habit,
-   * so a model that answers in prose and stops leaves the person staring at a
-   * chat window that never moves — and from their side that is not "the model
-   * chose prose", it is "she stopped talking".
-   *
-   * This used to deliver the model's own prose as the answer — a "floor" under
-   * the one exit, for a session too fresh to know the habit. On 2026-11-19 that
-   * floor spoke into a real group: a turn answered the owner's private chat
-   * three times as asked, then mentioned "查完了，私聊发你了：…渠道名…" in prose,
-   * and the floor delivered that aside to the group the wake came from. The
-   * prose was a note to itself; the guess that made it a message was this code.
-   *
-   * So it no longer speaks. A turn that ends without using the tool gets told
-   * that it did, and decides for itself whether a person is owed anything —
-   * which is the one judgement the model can make and this loop cannot. The
-   * reminder names the conversations still waiting, addresses included, so
-   * answering it is one copy rather than a lookup.
-   *
-   * Only an inbound wake arms this (see {@link admit}), and the reminder starts
-   * a turn that arms nothing: a model that stays silent after being told once
-   * is not nagged in a loop.
-   *
-   * @param agent - the resident agent, whose idleness marks the end of the turn.
-   * @param thread - the conversation that wake was for.
+   * Retry one directly addressed wake. Never forward the original turn's prose:
+   * it can be an internal aside about work or a reply sent to another room.
+   * Only text written in direct response to the scoped reminder can go out.
    */
-  private remindUnansweredTurn(agent: { whenIdle?: () => Promise<void> }, thread: ThreadRef): void {
-    // A host without the seam (or a test double) simply has no reminder.
+  private async remindUnansweredTurn(agent: Agent, thread: ThreadRef, wake: UserMessage['id']): Promise<void> {
     if (typeof agent.whenIdle !== 'function') return
+    const address = replyAddress(thread)
     const sentAtWake = this.repliesSent
-    void agent
-      .whenIdle()
-      .then(() => {
-        // The exit was used, somewhere, for something. Whether that was enough
-        // is the model's call, not a rule about which thread got the words.
-        if (this.repliesSent !== sentAtWake) return
-        // Answered or retired by other means: there is nothing to remind about.
-        if (!this.awaitingReply.has(replyAddress(thread))) return
-        const waiting = [...this.awaitingReply.values()]
-        this.hostLog('warn', 'super ended a turn without replying; reminding it (' + String(waiting.length) + ' waiting)')
-        this.notify(
-          '<notice>这一轮你一条消息都没发。' +
-            '还在等你回话的是：' + waiting.map(replyAddress).join('、') + '。' +
-            '该回就用 super110_reply 发（to 直接抄上面的地址）；这一轮本来就不需要说话，就忽略这条。</notice>',
-          '这一轮没有回话',
-          thread,
-        )
-      })
-      .catch((error: unknown) => {
-        this.hostLog('warn', 'unanswered-turn check failed: ' + (error instanceof Error ? error.message : String(error)))
-      })
+    const dispatchedAtWake = this.ticketsDispatched
+    const unanswered = (id: UserMessage['id']) =>
+      this.turnWake === id && this.superSession.peek() === agent &&
+      this.repliesSent === sentAtWake && this.ticketsDispatched === dispatchedAtWake &&
+      this.awaitingReply.has(address) && !this.outgoingReplies.has(address)
+    try {
+      await agent.whenIdle()
+      if (!unanswered(wake)) return
+      this.hostLog('warn', 'super ended a turn without replying; reminding it (' + address + ')')
+      const reminder = this.sendNotice(
+        '<notice>这一轮你一条消息都没发。' +
+          '请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。' +
+          '如果不用工具，只写能直接给这个会话的最终答复，不要写内部备注或其他会话的内容。无需答复就不要输出。</notice>',
+        '这一轮没有回话',
+        thread,
+      )
+      if (reminder === undefined) return
+      await agent.whenIdle()
+      if (!unanswered(reminder) || this.awaitingReply.size !== 1) return
+      const messages = agent.session.deriveMessages?.()
+      const lastInput = messages?.findLast((message) => message.role === 'user')
+      const final = messages?.at(-1)
+      if (lastInput?.id !== reminder || final?.role !== 'assistant') return
+      const text = final.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('').trim()
+      if (text === '' || final.content.some((part) => part.type === 'tool-call')) return
+      const result = await this.replies.send({ thread, kind: 'conclusion', text })
+      if (result.ok) this.onReplied(thread, 'conclusion')
+    } catch (error: unknown) {
+      this.hostLog('warn', 'unanswered-turn check failed: ' + (error instanceof Error ? error.message : String(error)))
+    }
   }
 
   /**
@@ -1269,6 +1263,10 @@ export class Orchestrator {
    * the default empty, which is the only honest answer for "say it somewhere".
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
+    this.sendNotice(text, summary, thread)
+  }
+
+  private sendNotice(text: string, summary?: string, thread?: ThreadRef): UserMessage['id'] | undefined {
     if (thread?.botId !== undefined && thread.botId !== this.botId) {
       throw new Error('super110: notice belongs to another Bot')
     }
@@ -1279,19 +1277,20 @@ export class Orchestrator {
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
     this.lastWakeAt = Date.now()
-    agent.followup(
-      createUserMessage({
-        content: [{ type: 'text', text }],
-        source: {
-          kind: 'super110',
-          form: 'notice',
-          summary: boundContextSummary(summary ?? text),
-          sourceKind: 'super110',
-          notice: true,
-        },
-      }),
-    )
+    const wake = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: {
+        kind: 'super110',
+        form: 'notice',
+        summary: boundContextSummary(summary ?? text),
+        sourceKind: 'super110',
+        notice: true,
+      },
+    })
+    this.turnWake = wake.id
+    agent.followup(wake)
     this.hostLog('info', 'notified super: ' + (summary ?? text).slice(0, 60))
+    return wake.id
   }
 
   /**

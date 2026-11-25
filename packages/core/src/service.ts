@@ -371,13 +371,11 @@ export class Orchestrator {
         )
         const shared: DispatchToolOptions = {
           dispatcher: {
-            dispatch: (request) => this.handleInbound(this.turnThread, () => this.dispatcher.dispatch(request), () => true),
-            retry: (id, note) => this.handleInbound(
-              this.turnThread, () => this.dispatcher.retry(id, note), (ticket) => ticket !== undefined,
+            dispatch: (request) => this.handleInbound(
+              request.threads[0]?.thread, () => this.dispatcher.dispatch(request), () => true,
             ),
-            cancel: (id, reason) => this.handleInbound(
-              this.turnThread, () => this.dispatcher.cancel(id, reason), () => true,
-            ),
+            retry: (id, note) => this.dispatcher.retry(id, note),
+            cancel: (id, reason) => this.dispatcher.cancel(id, reason),
           },
           board: this.board,
           currentThread: () => this.turnThread?.replyToMessageId === undefined ? this.lastThread : this.turnThread,
@@ -390,7 +388,7 @@ export class Orchestrator {
         agentCtx.tools.register(tellTool({
           dispatcher: {
             tell: (id, message, answer) => this.handleInbound(
-              answer ?? this.turnThread, () => this.dispatcher.tell(id, message, answer), (outcome) => outcome.ok,
+              answer, () => this.dispatcher.tell(id, message, answer), (outcome) => outcome.ok,
             ),
           },
           resolveAnswer: (address) => this.awaitingReply.get(address),

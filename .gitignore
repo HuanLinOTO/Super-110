@@ -16,3 +16,5 @@ tmp-md2img/
 .env
 .env.*
 !.env.example
+# codegraph 的本地索引缓存
+.codegraph/

@@ -12,6 +12,7 @@ export class NearBotControl {
   private readonly statePath: string
   private readonly abort = new AbortController()
   private readonly managed = new Map<string, ManagedBot>()
+  private readonly shadowed = new Map<string, ManagedBot>()
   private readonly applied = new Set<string>()
   private run: Promise<void> | undefined
 
@@ -50,7 +51,13 @@ export class NearBotControl {
         if (this.abort.signal.aborted) return
         const { id, name, persona, model } = BotConfig(raw)
         if (name === undefined || persona === undefined) throw new Error('invalid saved NearBot Bot')
-        await this.upsert({ id, name, persona, model })
+        const bot = { id, name, persona, model }
+        if (this.service.bots.get(id) !== undefined) {
+          this.warn('Skipping saved NearBot Bot ' + id + ': ID is configured outside NearBot control')
+          this.shadowed.set(id, bot)
+        } else {
+          await this.upsert(bot)
+        }
       }
       for (const id of applied) this.applied.add(id)
     }
@@ -90,7 +97,7 @@ export class NearBotControl {
   }
 
   private async persist(commandId: string): Promise<void> {
-    const next = JSON.stringify({ bots: [...this.managed.values()], applied: [...this.applied, commandId] })
+    const next = JSON.stringify({ bots: [...this.managed.values(), ...this.shadowed.values()], applied: [...this.applied, commandId] })
     const part = this.statePath + '.' + randomUUID()
     await mkdir(this.service.stateDir, { recursive: true, mode: 0o700 })
     try {

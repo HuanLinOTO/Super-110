@@ -83,7 +83,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const personas = new Map<string, () => string>()
   const dispatches = new Map<string, (args: { goal: string }) => Promise<{ ticket_id: string }>>()
   let workersDisposed = 0
-  async function mount() {
+  async function mount(configuredBotId?: string) {
     const open = async (options: { sessionId: string; setup: (scope: Context) => void }) => {
       const id = String(options.sessionId)
       options.setup({
@@ -135,7 +135,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       sessionTitle: { rename: (session: { id: string }, name: string) => names.set(session.id, name) },
       get: () => undefined,
     } as unknown as Context
-    const core = new Super110(ctx, { stateDir, config: Config({ listenMode: 'denylist', listen: [] }) })
+    const core = new Super110(ctx, { stateDir, config: Config({
+      listenMode: 'denylist', listen: [],
+      ...(configuredBotId === undefined ? {} : { bots: [{ id: configuredBotId, name: 'Static configuration' }] }),
+    }) })
     core.registerSource(nearBotFactory())
     await core.start()
     const control = new NearBotControl(core, f.credentials, (message) => f.logs.push(message))
@@ -201,6 +204,20 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(restarted.core.bots.get(second.botId)).toBeDefined()
   expect(existsSync(botState)).toBe(true)
   expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toEqual([{ id: second.botId, name: second.name, persona: second.persona }])
+  await restarted.stop()
+
+  const shadowed = await mount(second.botId)
+  f.queue.push({ ...create, id: 'create-after-conflict', leaseId: 'r2' })
+  await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
+    type: 'command.ack', commandId: 'create-after-conflict', leaseId: 'r2', ok: true,
+  }))
+  expect(f.logs).toContain('Skipping saved NearBot Bot ' + second.botId + ': ID is configured outside NearBot control')
+  expect(shadowed.core.bots.get(second.botId)?.sourceForResident('nearbot')).toBeUndefined()
+  expect(names.get(secondSession)).toBe('Static configuration')
+  expect(shadowed.core.bots.get(create.botId)?.sourceForResident('nearbot')).toBeDefined()
+  expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toContainEqual({
+    id: second.botId, name: second.name, persona: second.persona,
+  })
 })
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {

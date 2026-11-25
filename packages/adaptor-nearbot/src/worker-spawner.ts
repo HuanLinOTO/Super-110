@@ -30,6 +30,12 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     return { sessionId: id, dispose: () => this.interrupt(id) }
   }
 
+  async cancelAttempt(job: WorkerJob, sessionId?: string): Promise<string> {
+    const id = sessionId ?? (await this.spawn(job)).sessionId
+    await this.cancelSession(id)
+    return id
+  }
+
   async send(sessionId: string, body: string, signal: AbortSignal): Promise<void> {
     const response = await this.bridge.post('events', signal, 10_000, {
       type: 'worker.session.followup', sessionId, body: validateText(body, 'Worker follow-up', 16_000),
@@ -40,14 +46,18 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
 
   async interrupt(sessionId: string): Promise<void> {
     try {
-      const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
-        type: 'worker.session.cancel', sessionId,
-      })
-      if (!response.ok) await this.bridge.fail(response, 'Worker Session cancel')
-      await response.body?.cancel()
+      await this.cancelSession(sessionId)
     } catch (error) {
       this.warn(error instanceof Error ? error.message : 'NearBot Worker Session cancel failed')
     }
+  }
+
+  private async cancelSession(sessionId: string): Promise<void> {
+    const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
+      type: 'worker.session.cancel', sessionId,
+    })
+    if (!response.ok) await this.bridge.fail(response, 'Worker Session cancel')
+    await response.body?.cancel()
   }
 
   async waitIdle(): Promise<boolean> {

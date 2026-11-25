@@ -11,7 +11,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { Ticket } from '../domain/model.ts'
-import type { Dispatcher } from '../dispatch/dispatcher.ts'
+import { ContinuationTooLargeError, type DispatchRequest, type Dispatcher } from '../dispatch/dispatcher.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
 import type { ThreadRef } from '../domain/model.ts'
 
@@ -19,6 +19,7 @@ export interface DispatchToolOptions {
   readonly dispatcher: Pick<Dispatcher, 'dispatch' | 'retry' | 'cancel'>
   readonly board: TicketBoard
   readonly currentThread: () => ThreadRef | undefined
+  readonly continuation?: (thread: ThreadRef, id: string) => DispatchRequest['continuation']
   readonly stageOf: (ticketId: string) => string | undefined
 }
 
@@ -45,6 +46,12 @@ export function dispatchTool(options: DispatchToolOptions) {
     parameters: {
       goal: { type: 'string', required: true, description: '这件事做完时世界应该是什么样子：一个可交付的终态，不是步骤清单。' },
       context: { type: 'string', description: '可选的补充背景：已知信息、约束、期望的报告格式。下属看不到你们的对话。' },
+      ...(options.continuation === undefined ? {} : {
+        continue_ticket_id: {
+          type: 'string' as const,
+          description: '仅用于继续当前聊天中已完成的指定 Worker 票据。新 Worker 会收到旧请求和结果，但没有原沙箱的文件。无关的新任务不要填写。',
+        },
+      }),
       priority: {
         type: 'string',
         enum: ['urgent', 'normal', 'low'],
@@ -63,14 +70,26 @@ export function dispatchTool(options: DispatchToolOptions) {
       const goal = args.goal.trim()
       if (goal === '') return { ok: false, reason: 'empty-goal', message: 'goal 不能为空。' }
       const context = args.context?.trim() ?? ''
+      const priorId = args.continue_ticket_id?.trim()
+      const continuation = priorId ? options.continuation?.(thread, priorId) : undefined
+      if (priorId && continuation === undefined) {
+        return { ok: false, reason: 'invalid-continuation', message: '指定的已完成 Worker 票据不在当前聊天中。' }
+      }
       const result = await options.dispatcher.dispatch({
         goal,
         threads: [{ key: `${thread.source}/${thread.instance}/${thread.channel}:${thread.channelId}`, thread }],
         originTriggerId: 'super110/tool',
         fromPerson: true,
         ...(args.priority === undefined ? {} : { priority: args.priority }),
+        ...(continuation === undefined ? {} : { continuation }),
         trigger: { text: context === '' ? goal : context, sender: '用户' },
+      }).catch((error: unknown) => {
+        if (!(error instanceof ContinuationTooLargeError)) throw error
+        return undefined
       })
+      if (result === undefined) {
+        return { ok: false, reason: 'continuation-too-large', message: '原请求、Worker 结果和本轮请求合计超过 Worker 任务长度限制。' }
+      }
       return {
         ok: true,
         ticket_id: result.ticket.id,

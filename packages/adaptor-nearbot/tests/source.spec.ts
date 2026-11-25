@@ -130,7 +130,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const disposed: string[] = []
   const routes = new Map<string, unknown>()
   const personas = new Map<string, () => string>()
-  const dispatches = new Map<string, (args: { goal: string }) => Promise<{ ticket_id: string }>>()
+  type DispatchArgs = { goal: string; continue_ticket_id?: string }
+  const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
   const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
   const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
@@ -151,7 +152,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
           context: () => () => {},
         },
         tools: {
-          register: (tool: { name: string; execute: (args: { goal: string }) => Promise<{ ticket_id: string }> }) => {
+          register: (tool: { name: string; execute: (args: DispatchArgs) => Promise<{ ticket_id: string }> }) => {
             if (tool.name === 'super110_dispatch') dispatches.set(id, tool.execute)
             if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
             if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
@@ -323,6 +324,36 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(await cancellation).toMatchObject({ status: 'ended' })
   expect(f.events).toContainEqual({ type: 'worker.session.cancel', sessionId: 'worker-2' })
   await starting
+  expect(resumedBot.getTicket(ticketId)?.status).toBe('ended')
+  const beforeContinuation = f.sessions.size
+  const arrivals = calls.length
+  f.queue.push({ ...command('unrelated-chat', 'different-chat'), sessionId: 'different-chat' })
+  await vi.waitFor(() => expect(calls).toHaveLength(arrivals + 1))
+  expect(await dispatches.get(firstSession)!({ goal: 'Use the previous result', continue_ticket_id: ticketId }))
+    .toMatchObject({ ok: false, reason: 'invalid-continuation' })
+  expect(f.sessions.size).toBe(beforeContinuation)
+  const followup = 'Add the original five rows to the report.'
+  f.queue.push({ ...command('continue-completed', 'continue-lease'), body: followup })
+  await vi.waitFor(() => expect(calls).toHaveLength(arrivals + 2))
+  const { ticket_id: continuation } = await dispatches.get(firstSession)!({
+    goal: 'Extend the report', continue_ticket_id: ticketId,
+  })
+  const continuationRequestId = continuation + ':1'
+  const continuationSession = f.sessions.get(continuationRequestId)!.id
+  expect(continuationSession).not.toBe(sessionId)
+  const createContinuation = f.events.find((event): event is { requestId: string; task: string } =>
+    (event as { requestId?: string }).requestId === continuationRequestId)
+  expect(createContinuation?.task).toContain(followup)
+  expect(createContinuation?.task).toContain(originalRequest)
+  expect(createContinuation?.task).toContain(sessionId)
+  expect(createContinuation?.task).toContain('The report is ready.')
+  f.queue.push({ type: 'worker.result', id: 'continue-result', leaseId: 'continue-result-lease',
+    sessionId: continuationSession, requestId: continuationRequestId, botId: create.botId,
+    status: 'completed', body: 'Follow-up report ready' })
+  await vi.waitFor(() => expect(resumedBot.getTicket(continuation)?.stage).toBe('person/review'))
+  expect(await replies.get(firstSession)!({
+    text: 'Follow-up report ready', ticket_id: continuation, to: 'nearbot:control-remote-bot:session:session-1#reply=continue-completed',
+  })).toMatchObject({ ok: true })
   const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker' })
   const failedAttempt = {
     type: 'worker.result', id: 'retry-failed', leaseId: 'retry-lease',

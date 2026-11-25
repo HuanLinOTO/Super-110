@@ -124,7 +124,7 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @returns the task text.
  */
 export function buildWorkerTask(
-  ticket: Ticket,
+  ticket: Pick<Ticket, 'goal' | 'threads'>,
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,

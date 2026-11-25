@@ -103,7 +103,8 @@ export class TicketBoard {
   delivered(thread: ThreadRef): Ticket | undefined {
     const key = threadKey(thread)
     return [...this.tickets.values()]
-      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) => entry.key === key))
+      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
+        entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
       .filter((ticket) => ticket.reports.at(-1)?.kind === 'ready')
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
   }

@@ -29,7 +29,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { AttachmentRef, Report, ThreadRef, Trigger } from './domain/model.ts'
-import { threadKey, threadLabel, threadOwner } from './domain/model.ts'
+import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
@@ -261,7 +261,7 @@ export class Orchestrator {
   private readonly watchdog: Watchdog
   private readonly persistence: BoardPersistence
   /**
-   * Conversations whose message has not been answered yet, keyed by thread.
+   * Messages that have not been answered yet, keyed by reply address.
    *
    * Super carries every group's conversation at once, so "reply to the newest
    * message" is not a routing rule — with two groups waiting it is a coin flip.
@@ -356,20 +356,19 @@ export class Orchestrator {
           replyTool({
             orchestrator: this.replies,
             currentThread: () => this.turnThread,
-            resolveThread: (hint) => this.findThread(hint),
+            resolveThread: (hint) => this.findReplyTarget(hint),
             awaiting: () => [...this.awaitingReply.values()],
-            addressable: () => this.addressable(),
+            addressable: () => this.replyTargets(),
             onReplied: (thread, kind) => {
               this.repliesSent += 1
               this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
               if (kind !== 'conclusion') return
-              const key = threadKey(thread)
-              if (this.awaitingReply.get(key)?.replyToMessageId === thread.replyToMessageId) this.awaitingReply.delete(key)
+              const address = replyAddress(thread)
+              this.awaitingReply.delete(address)
               // The turn's question is answered, so the next wake has to name
               // its own source instead of inheriting this one: a panel poke
               // after a delivery must not speak into the last answered group.
-              if (this.turnThread !== undefined && threadKey(this.turnThread) === key &&
-                  this.turnThread.replyToMessageId === thread.replyToMessageId) {
+              if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
                 this.turnThread = undefined
               }
               this.closeDelivered(thread)
@@ -379,7 +378,7 @@ export class Orchestrator {
         const shared = {
           dispatcher: this.dispatcher,
           board: this.board,
-          currentThread: () => this.lastThread,
+          currentThread: () => this.turnThread?.replyToMessageId === undefined ? this.lastThread : this.turnThread,
           stageOf: (ticketId: string) => this.dispatcher.stageOf(ticketId) ?? undefined,
         }
         agentCtx.tools.register(dispatchTool(shared))
@@ -955,7 +954,7 @@ export class Orchestrator {
     // derived from it: what is owed and what this turn is about are two facts,
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
-    this.awaitingReply.set(threadKey(trigger.thread), trigger.thread)
+    this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
     this.turnThread = trigger.thread
     this.lastWakeAt = Date.now()
     this.remindUnansweredTurn(agent, trigger.thread)
@@ -1004,13 +1003,12 @@ export class Orchestrator {
         // is the model's call, not a rule about which thread got the words.
         if (this.repliesSent !== sentAtWake) return
         // Answered or retired by other means: there is nothing to remind about.
-        const pending = this.awaitingReply.get(threadKey(thread))
-        if (pending === undefined || pending.replyToMessageId !== thread.replyToMessageId) return
+        if (!this.awaitingReply.has(replyAddress(thread))) return
         const waiting = [...this.awaitingReply.values()]
         this.hostLog('warn', 'super ended a turn without replying; reminding it (' + String(waiting.length) + ' waiting)')
         this.notify(
           '<notice>这一轮你一条消息都没发。' +
-            '还在等你回话的是：' + waiting.map(threadLabel).join('、') + '。' +
+            '还在等你回话的是：' + waiting.map(replyAddress).join('、') + '。' +
             '该回就用 super110_reply 发（to 直接抄上面的地址）；这一轮本来就不需要说话，就忽略这条。</notice>',
           '这一轮没有回话',
           thread,
@@ -1064,14 +1062,18 @@ export class Orchestrator {
    * @param tickets - open tickets whose newest report is a result.
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
-    const lines = tickets.map((ticket) => ticket.id + '（' + ticket.goal + '）').join('、')
+    const lines = tickets.map((ticket) => {
+      const targets = ticket.threads.filter(({ thread }) => thread.replyToMessageId !== undefined)
+        .map(({ thread }) => replyAddress(thread))
+      return ticket.id + '（' + ticket.goal + '）' + (targets.length === 0 ? '' : ' reply_to: ' + targets.join('、'))
+    }).join('、')
     // The ticket knows who asked, so the nudge says where the answer belongs.
     // One conversation among them and it is the default target; several, and
     // the wake names no room at all — a turn that covers two groups cannot pick
     // one of them to speak in.
     const threads = new Map<string, ThreadRef>()
     for (const ticket of tickets) {
-      for (const entry of ticket.threads) threads.set(entry.key, entry.thread)
+      for (const { thread } of ticket.threads) threads.set(replyAddress(thread), thread)
     }
     const only = threads.size === 1 ? [...threads.values()][0] : undefined
     this.notify(
@@ -1839,15 +1841,30 @@ export class Orchestrator {
    * honest answer is "unknown target, here is the list" rather than the room
    * that happened to be remembered first.
    */
-  private findThread(hint: string): ThreadRef | undefined {
+  private findThread(hint: string, candidates = this.addressable()): ThreadRef | undefined {
     const trimmed = hint.trim()
     if (trimmed === '') return undefined
     const short: ThreadRef[] = []
-    for (const thread of this.addressable()) {
+    for (const thread of candidates) {
       if (threadLabel(thread) === trimmed || threadKey(thread) === trimmed) return thread
       if (`${thread.channel}:${thread.channelId}` === trimmed || thread.channelId === trimmed) short.push(thread)
     }
     return short.length === 1 ? short[0] : undefined
+  }
+
+  private replyTargets(): ThreadRef[] {
+    const addressable = this.addressable()
+    const bound = new Set(addressable.map(threadKey))
+    return [
+      ...addressable.filter((thread) => thread.replyToMessageId === undefined),
+      ...[...this.awaitingReply.values()].filter((thread) => thread.replyToMessageId !== undefined && bound.has(threadKey(thread))),
+    ]
+  }
+
+  private findReplyTarget(hint: string): ThreadRef | undefined {
+    const targets = this.replyTargets()
+    const exact = targets.find((thread) => replyAddress(thread) === hint.trim())
+    return exact ?? this.findThread(hint, targets.filter((thread) => thread.replyToMessageId === undefined))
   }
 }
 

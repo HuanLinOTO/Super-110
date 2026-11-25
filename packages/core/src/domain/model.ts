@@ -69,6 +69,11 @@ export function threadLabel(thread: ThreadRef): string {
   return thread.source + ':' + thread.instance + ':' + thread.channel + ':' + thread.channelId
 }
 
+export function replyAddress(thread: ThreadRef): string {
+  const address = threadLabel(thread)
+  return thread.replyToMessageId === undefined ? address : address + '#reply=' + encodeURIComponent(thread.replyToMessageId)
+}
+
 /**
  * Whether this conversation is read in a chat window.
  *

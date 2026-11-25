@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
+import { renderInbound } from '../src/prompt/persona.ts'
 import type { InboundEvent, OutboundMessage, SourceFactory } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
@@ -125,6 +126,22 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it('gives each command in a single session its own published reply address', async () => {
+    const h = await ready()
+    const first = { ...groupA, replyToMessageId: 'one' }
+    const second = { ...groupA, replyToMessageId: 'two' }
+    await h.service.ingest('mem', 'default', event(first, { eventId: 'one' }))
+    await h.service.ingest('mem', 'default', event(second, { eventId: 'two' }))
+    const address = (thread: ThreadRef) => renderInbound({
+      thread, sender: { id: 'person', name: 'Person' }, text: 'hello', addressed: true, at: 0,
+    }).match(/reply_to="([^"]+)"/)?.[1]
+    expect(address(first)).not.toBe(address(second))
+    expect((await h.reply.execute({ text: 'which command?' }))['reason']).toBe('ambiguous-target')
+    expect((await h.reply.execute({ text: 'one', to: address(first) }))['ok']).toBe(true)
+    expect((await h.reply.execute({ text: 'two' }))['ok']).toBe(true)
+    expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
+  })
+
   it('refuses a reply with no target and names the candidates', async () => {
     const h = await ready()
     await h.service.ingest('mem', 'default', event(groupA))

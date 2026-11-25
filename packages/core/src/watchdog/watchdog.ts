@@ -56,6 +56,7 @@ export type WatchdogAction =
 export interface WatchdogDeps {
   readonly board: TicketBoard
   readonly spawner: Pick<WorkerSpawner, 'interrupt'>
+  readonly onWorkerTimeout?: (ticket: Ticket, reason: string) => void
   readonly includeFailures?: boolean
   /** Whether the resident session is currently running a turn. */
   readonly superRunning: () => boolean
@@ -276,7 +277,6 @@ export class Watchdog {
         board.report(ticket.id, { kind: 'progress', text: `watchdog: ${action.reason}`, at: now }, now)
         return
       case 'fail-ticket':
-        if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
         board.report(ticket.id, { kind: 'failed', text: `watchdog: ${action.reason}`, at: now }, now)
         board.update(
           ticket.id,
@@ -284,6 +284,8 @@ export class Watchdog {
           undefined,
           now,
         )
+        if (this.deps.onWorkerTimeout) this.deps.onWorkerTimeout(ticket, action.reason)
+        else if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
         return
       case 'demote':
         board.report(

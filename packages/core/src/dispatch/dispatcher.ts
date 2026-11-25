@@ -497,6 +497,7 @@ export class Dispatcher {
     const { id } = ticket
     if (ticket.workerSessionId !== sessionId) return false
     if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
+    if (ticket.assignment?.status === 'ended' && !this.controllers.has(id)) return true
     const controller = this.controllers.get(id)
     if (controller === undefined) return false
     const now = this.now
@@ -514,6 +515,17 @@ export class Dispatcher {
     if (status === 'blocked') onBlocked(settled)
     this.deps.onSettled?.(settled)
     return true
+  }
+
+  timeoutRemoteWorker(ticket: Ticket, reason: string): void {
+    const { id, workerSessionId } = ticket
+    const handle = this.handles.get(id)
+    this.controllers.get(id)?.abort(new Error(reason))
+    this.controllers.delete(id)
+    this.handles.delete(id)
+    if (handle !== undefined) void handle.dispose().catch(() => undefined)
+    else if (workerSessionId !== undefined) void this.deps.spawner.interrupt(workerSessionId)
+    this.release(id)
   }
 
   detachRemoteWorkers(): void {

@@ -5,6 +5,7 @@ import { WorkerPool } from '../src/dispatch/pool.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
 import type { WorkerJob, WorkerResult, WorkerSpawner } from '../src/dispatch/spawner.ts'
 import { tellTool } from '../src/tools/tell.ts'
+import { waitTool } from '../src/tools/wait.ts'
 
 const NOW = 1_700_000_000_000
 const thread: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '747348481' }
@@ -73,6 +74,19 @@ async function finishedFirstTurn(h: ReturnType<typeof harness>) {
   h.settle.at(-1)?.({ stopReason: 'completed', output: '第一段完成' })
   await Promise.resolve()
   await Promise.resolve()
+}
+
+async function clarification(h: ReturnType<typeof harness>, command: string) {
+  const initial = { ...thread, source: 'nearbot', replyToMessageId: command }
+  const { ticket } = await h.dispatcher.dispatch({
+    goal: '等澄清',
+    threads: [{ key: threadKey(initial), thread: initial }],
+    originTriggerId: command,
+  })
+  h.board.report(ticket.id, { kind: 'blocked', text: '要哪种格式？', at: NOW }, NOW)
+  await finishedFirstTurn(h)
+  h.board.expectFollowup(initial)
+  return ticket.id
 }
 
 describe('Dispatcher.tell', () => {
@@ -162,6 +176,30 @@ describe('Dispatcher.tell', () => {
     expect(h.board.get(first.id)?.threads[0]?.thread).toEqual(answer)
     h.waits[0]?.()
     await vi.waitFor(() => expect(h.board.delivered(answer)?.id).toBe(first.id))
+  })
+
+  it('does not let a second ticket claim a clarification command queued for another ticket', async () => {
+    const h = harness(1)
+    const first = await clarification(h, 'request-one')
+    const second = await clarification(h, 'request-two')
+    await dispatched(h, '占用槽位')
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(first, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    expect(await h.dispatcher.tell(second, '用纯文本', answer)).toMatchObject({ ok: false })
+    await finishedFirstTurn(h)
+    expect(await h.dispatcher.tell(second, '用纯文本', answer)).toMatchObject({ ok: false })
+    expect(h.sends).toHaveLength(1)
+  })
+
+  it('does not return the stale question from wait after queueing its answer', async () => {
+    const h = harness(1)
+    const id = await clarification(h, 'request')
+    await dispatched(h, '占用槽位')
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    const wait = waitTool({ board: h.board, stageOf: id => h.dispatcher.stageOf(id) })
+    expect(await wait.execute({ ticket_id: id }, { signal: AbortSignal.abort() } as never))
+      .toMatchObject({ outcome: 'cancelled' })
   })
 
   it('says unresumable when the worker session cannot be woken at all', async () => {

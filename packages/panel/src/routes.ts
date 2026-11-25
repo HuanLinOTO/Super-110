@@ -353,7 +353,30 @@ export function createBotPanel(
     const bot = bots.get(botId)
     if (bot === undefined) return send(404, { error: 'no such Bot' })
     if (!allowSharedSettings()) {
-      if (rest === '/api/settings') return send(200, { documentPath: '', sections: [] })
+      if (rest === '/api/settings') {
+        if (req.method !== undefined && req.method !== 'GET') {
+          res.writeHead(405, { ...JSON_HEADERS, Allow: 'GET' })
+          res.end(JSON.stringify({ error: 'method not allowed' }))
+          return
+        }
+        const claims = new Map(options.registry?.list().map((section) => [section.id, section]))
+        const kinds = new Set(bot.sourceStatuses().map(({ kind }) => kind))
+        for (const { kind, instances } of bot.listSources?.() ?? []) {
+          if (instances.length > 0) kinds.add(kind)
+        }
+        const sections = [...kinds].map((id) => {
+          const claim = claims.get(id)
+          return {
+            id,
+            title: claim?.title ?? id,
+            order: claim?.order ?? 0,
+            group: claim?.group ?? '适配器',
+            entries: [],
+            groups: [],
+          }
+        })
+        return send(200, { documentPath: '', sections })
+      }
       if (rest?.startsWith('/api/settings/')) return send(403, { error: 'shared configuration is not Bot-scoped' })
     }
     sweep()

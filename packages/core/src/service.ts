@@ -315,7 +315,7 @@ export class Orchestrator {
         const address = replyAddress(answer)
         if (!this.awaitingReply.has(address)) return
         this.notify(
-          '<notice>票据 ' + id + ' 的澄清答复未能送达下属。用 super110_status 查看失败原因，并用 super110_reply 告知用户。reply_to: ' + address + '</notice>',
+          '<notice>票据 ' + id + ' 的澄清答复未能送达下属，答复仍保留。用 super110_status 查看原因；可恢复时用 super110_retry 重投答复，确认无法继续再用 super110_reply 告知用户。reply_to: ' + address + '</notice>',
           '澄清答复未能送达 ' + id,
           answer,
         )

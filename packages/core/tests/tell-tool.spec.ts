@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { threadKey, type ThreadRef } from '../src/domain/model.ts'
+import { threadKey, ticketSchema, type ThreadRef } from '../src/domain/model.ts'
 import { Dispatcher } from '../src/dispatch/dispatcher.ts'
 import { WorkerPool } from '../src/dispatch/pool.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
 import type { WorkerJob, WorkerResult, WorkerSpawner } from '../src/dispatch/spawner.ts'
 import { tellTool } from '../src/tools/tell.ts'
 import { waitTool } from '../src/tools/wait.ts'
+import { Watchdog } from '../src/watchdog/watchdog.ts'
 
 const NOW = 1_700_000_000_000
 const thread: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' }
@@ -197,6 +198,55 @@ describe('Dispatcher.tell', () => {
     await dispatched(h, '占用槽位')
     const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
     expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    const wait = waitTool({ board: h.board, stageOf: id => h.dispatcher.stageOf(id) })
+    expect(await wait.execute({ ticket_id: id }, { signal: AbortSignal.abort() } as never))
+      .toMatchObject({ outcome: 'cancelled' })
+  })
+
+  it('retries the stored clarification on the same worker after a queued delivery fails', async () => {
+    const h = harness(1)
+    const id = await clarification(h, 'request')
+    await dispatched(h, '占用槽位')
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    h.refuse(new Error('worker temporarily unavailable'))
+    await finishedFirstTurn(h)
+    await vi.waitFor(() => expect(h.board.get(id)?.reports.at(-1)?.kind).toBe('failed'))
+    expect(h.board.awaitsFollowup(id, answer)).toBe(true)
+    const stored = h.board.snapshot().map(ticket => ticketSchema.parse(JSON.parse(JSON.stringify(ticket))))
+    h.board.hydrate(stored)
+    expect(h.board.get(id)?.pendingAnswer).toEqual({ message: '用纯文本', thread: answer })
+    await h.dispatcher.retry(id)
+    expect(h.settle).toHaveLength(2)
+    expect(h.sends).toEqual([{ sessionId: 'worker-' + id, content: expect.stringContaining('用纯文本') }])
+    expect(h.board.get(id)?.threads[0]?.thread).toEqual(answer)
+    expect(h.board.get(id)?.pendingAnswer).toBeUndefined()
+  })
+
+  it('does not turn a budget-expired queued answer into a result for wait', async () => {
+    const h = harness(1)
+    const id = await clarification(h, 'request')
+    await dispatched(h, '占用槽位')
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
+    const watchdog = new Watchdog({
+      board: h.board,
+      spawner: { interrupt: () => {} },
+      superRunning: () => false,
+      superTurnStartedAt: () => undefined,
+      cancelSuper: () => {},
+      wakeSuper: () => {},
+      progressOf: async () => undefined,
+      now: () => NOW + 700_000,
+    }, {
+      heartbeatTimeoutMs: 800_000,
+      workerTurnTimeoutMs: 800_000,
+      superTurnTimeoutMs: 800_000,
+      workerStallTimeoutMs: 800_000,
+    })
+    await watchdog.sweep()
+    expect(h.sends).toEqual([])
+    expect(h.board.get(id)?.reports.at(-1)?.kind).toBe('blocked')
     const wait = waitTool({ board: h.board, stageOf: id => h.dispatcher.stageOf(id) })
     expect(await wait.execute({ ticket_id: id }, { signal: AbortSignal.abort() } as never))
       .toMatchObject({ outcome: 'cancelled' })

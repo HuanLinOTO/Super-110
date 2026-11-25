@@ -109,7 +109,7 @@ export class TicketBoard {
     return [...this.tickets.values()]
       .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
         entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
-      .filter((ticket) => ticket.reports.at(-1)?.kind === kind)
+      .filter((ticket) => ticket.pendingAnswer === undefined && ticket.reports.at(-1)?.kind === kind)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
   }
 
@@ -136,17 +136,21 @@ export class TicketBoard {
 
   hasReplyClaim(id: string, thread: ThreadRef): boolean {
     const key = threadKey(thread)
-    return [...this.tickets.values()].some((ticket) => ticket.id !== id && ticket.status === 'open' &&
-      ticket.threads.some((entry) => !entry.contextOnly && entry.key === key &&
-        entry.thread.replyToMessageId === thread.replyToMessageId))
+    const matches = (candidate: ThreadRef) => threadKey(candidate) === key && candidate.replyToMessageId === thread.replyToMessageId
+    return [...this.tickets.values()].some((ticket) => ticket.id !== id && ticket.status === 'open' && (
+      (ticket.pendingAnswer !== undefined && matches(ticket.pendingAnswer.thread)) ||
+      ticket.threads.some((entry) => !entry.contextOnly && matches(entry.thread))
+    ))
   }
 
-  acceptFollowup(id: string, thread: ThreadRef): void {
+  acceptFollowup(id: string): void {
     const ticket = this.tickets.get(id)
-    if (ticket?.status !== 'open') return
+    if (ticket?.status !== 'open' || ticket.pendingAnswer === undefined) return
+    const { thread } = ticket.pendingAnswer
     const key = threadKey(thread)
     this.update(id, (current) => ({
       ...current,
+      pendingAnswer: undefined,
       threads: current.threads.map((entry) =>
         entry.key === key && entry.awaitingFollowup ? { ...entry, thread, awaitingFollowup: undefined } : entry),
     }))

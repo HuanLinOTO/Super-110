@@ -243,6 +243,45 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
 }
 
 describe('Bot registry', () => {
+  it('keeps an offline bound room ambiguous and exposes its instance for reconnect', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    let reply: ToolExecute | undefined
+    const { ctx } = makeService({ captureTools: (name, execute) => {
+      if (name === 'super110_reply') reply = execute
+    } })
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }],
+      listen: ['onebot:left:group:42', 'onebot:right:group:42'],
+    }) })
+    let offline = true
+    const sent: string[] = []
+    try {
+      service.registerSource({ kind: 'onebot', create: (instance) => ({
+        ...sourceOf(() => sent.push(instance))(instance),
+        start: async () => {
+          if (instance === 'right' && offline) throw new Error('offline')
+        },
+      }) })
+      await service.start()
+      await service.startSource('onebot', 'left', {}, 'alpha')
+      await expect(service.startSource('onebot', 'right', {}, 'alpha')).rejects.toThrow('offline')
+      const bot = service.bots.get('alpha')!
+      expect.soft(bot.listSources()).toEqual([{ kind: 'onebot', instances: ['left', 'right'] }])
+      expect.soft(await reply!({ text: 'ok', to: 'group:42' })).toMatchObject({ ok: false, reason: 'unknown-target' })
+      expect.soft(sent).toEqual([])
+      offline = false
+      await bot.reconnectSource('onebot', 'right')
+      await service.stopSource('onebot', 'right')
+      expect(bot.listSources()).toEqual([{ kind: 'onebot', instances: ['left'] }])
+      await expect(bot.reconnectSource('onebot', 'right')).rejects.toThrow(/never started/)
+      expect(await reply!({ text: 'ok', to: 'group:42' })).toMatchObject({ ok: true })
+      expect(sent).toEqual(['left'])
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it('routes a ticketless activation through its live owner without borrowing the resident turn', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     const { ctx } = makeService()

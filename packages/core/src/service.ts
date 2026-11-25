@@ -641,9 +641,13 @@ export class Orchestrator {
     return this.sources.register(factory)
   }
 
-  /** Registered kinds with their live instances. */
+  /** Registered kinds with their configured instances, even if a dial failed. */
   listSources(): SourceInfo[] {
-    return this.sources.list()
+    const bound = [...this.sourceConfigs.keys()]
+    return this.sources.list().map(({ kind }) => {
+      const prefix = kind + '/'
+      return { kind, instances: bound.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).sort() }
+    })
   }
 
   /**
@@ -701,16 +705,21 @@ export class Orchestrator {
   async reconnectSource(kind: string, instance: string): Promise<void> {
     const key = `${kind}/${instance}`
     const config = this.sourceConfigs.get(key)
-    if (config === undefined) {
+    if (!this.sourceConfigs.has(key)) {
       throw new Error(`super110: source "${key}" was never started, so there is no config to retry`)
     }
     this.hostLog('info', 'reconnecting ' + key)
-    await this.stopSource(kind, instance)
+    await this.disconnectSource(kind, instance)
     await this.startSource(kind, instance, config)
   }
 
-  /** Stop one source instance and release its routes. */
+  /** Remove one source binding and release its routes. */
   async stopSource(kind: string, instance: string): Promise<void> {
+    this.sourceConfigs.delete(`${kind}/${instance}`)
+    await this.disconnectSource(kind, instance)
+  }
+
+  private async disconnectSource(kind: string, instance: string): Promise<void> {
     const key = `${kind}/${instance}`
     this.unbinds.get(key)?.()
     this.unbinds.delete(key)
@@ -1792,7 +1801,7 @@ export class Orchestrator {
    */
   private addressable(): ThreadRef[] {
     const out = new Map<string, ThreadRef>()
-    const bound = this.options.bot === undefined ? undefined : new Set(this.router.list())
+    const bound = this.options.bot === undefined ? undefined : this.sourceConfigs
     for (const thread of this.threads.values()) {
       if (bound === undefined || bound.has(threadOwner(thread))) out.set(threadKey(thread), thread)
     }

@@ -8,12 +8,21 @@ export interface Credentials {
   token: string
 }
 
-interface Command {
+export interface MessageCommand {
+  type: 'session.message'
   id: string
   leaseId: string
   botId: string
   sessionId: string
   body: string
+}
+
+export type BridgeCommand = MessageCommand |
+  { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; model?: { provider: string; model: string } } |
+  { type: 'bot.delete'; id: string; leaseId: string; botId: string }
+
+interface BindingCredentials extends Credentials {
+  managedBotId?: string
 }
 
 interface Pending {
@@ -30,11 +39,11 @@ interface BindingState {
 }
 
 export function nearBotFactory(): SourceFactory {
-  const states = new WeakMap<Credentials, BindingState>()
+  const states = new WeakMap<BindingCredentials, BindingState>()
   return {
     kind: NEARBOT_KIND,
     create(instance, raw, host) {
-      const credentials = raw as Credentials
+      const credentials = raw as BindingCredentials
       let state = states.get(credentials)
       if (state === undefined) {
         state = { commands: new Map() }
@@ -45,14 +54,23 @@ export function nearBotFactory(): SourceFactory {
   }
 }
 
-function readCommand(raw: unknown): Command {
-  const { type, id, leaseId, botId, sessionId, body } = (raw ?? {}) as Record<string, unknown>
-  if (type !== 'session.message' || typeof id !== 'string' || !id ||
-      typeof leaseId !== 'string' || !leaseId || typeof botId !== 'string' || !botId ||
-      typeof sessionId !== 'string' || !sessionId || typeof body !== 'string') {
-    throw new Error('invalid NearBot command')
+function readCommand(raw: unknown): BridgeCommand {
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model } = (raw ?? {}) as Record<string, unknown>
+  if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
+    const envelope = { id, leaseId, botId }
+    if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
+      return { ...envelope, type, sessionId, body }
+    }
+    if (type === 'bot.delete') return { ...envelope, type }
+    if (type === 'bot.create' && typeof name === 'string' && typeof persona === 'string') {
+      if (model === undefined) return { ...envelope, type, name, persona }
+      if (model && typeof model === 'object' && 'provider' in model && typeof model.provider === 'string' &&
+          model.provider && 'model' in model && typeof model.model === 'string' && model.model) {
+        return { ...envelope, type, name, persona, model: { provider: model.provider, model: model.model } }
+      }
+    }
   }
-  return { id, leaseId, botId, sessionId, body }
+  throw new Error('invalid NearBot command')
 }
 
 function validateText(text: string, field: string, limit: number): string {
@@ -63,21 +81,12 @@ function validateText(text: string, field: string, limit: number): string {
   return text
 }
 
-export class NearBotSource implements Source {
-  readonly kind = NEARBOT_KIND
-  private readonly origin: string
-  private readonly inbound = new RecentTraffic()
-  private readonly outbound = new RecentTraffic()
-  private abort: AbortController | undefined
-  private loop: Promise<void> | undefined
-  private link: SourceStatus['link'] = 'down'
-  private detail: string | undefined
-  constructor(
-    readonly instance: string,
-    private readonly config: Credentials,
-    private readonly host: SourceHost,
-    private readonly state: BindingState = { commands: new Map() },
-  ) {
+export class NearBotBridge {
+  readonly origin: string
+  link: SourceStatus['link'] = 'down'
+  detail: string | undefined
+
+  constructor(private readonly config: Credentials) {
     let url: URL
     try {
       url = new URL(config.url)
@@ -94,11 +103,72 @@ export class NearBotSource implements Source {
     this.origin = url.origin
   }
 
+  async poll(signal: AbortSignal, accept: (command: BridgeCommand) => Promise<void>, warn: (message: string) => void): Promise<void> {
+    let backoff = 1000
+    while (!signal.aborted) {
+      try {
+        const res = await this.post('commands', signal, 20_000)
+        if (res.status === 200) await accept(readCommand(await res.json().catch(() => undefined)))
+        else if (res.status !== 204) await this.fail(res, 'commands')
+        backoff = 1000
+        this.link = 'up'
+        this.detail = undefined
+      } catch (error) {
+        if (signal.aborted) break
+        this.link = 'down'
+        this.detail = error instanceof Error ? error.message : 'NearBot poll failed'
+        warn(this.detail)
+        await delay(backoff, undefined, { signal }).catch(() => {})
+        backoff = Math.min(backoff * 2, 30_000)
+      }
+    }
+  }
+
+  async post(path: 'commands' | 'events', signal: AbortSignal, timeout: number, event?: object): Promise<Response> {
+    try {
+      return await fetch(`${this.origin}/api/bridge/${path}`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${this.config.token}`,
+          ...(event === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(event === undefined ? {} : { body: JSON.stringify(event) }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+      })
+    } catch {
+      throw new Error(`NearBot ${path} request failed`)
+    }
+  }
+
+  async fail(res: Response, operation: string): Promise<never> {
+    await res.body?.cancel()
+    throw new Error(`NearBot ${operation} returned HTTP ${res.status}`)
+  }
+}
+
+export class NearBotSource implements Source {
+  readonly kind = NEARBOT_KIND
+  private readonly bridge: NearBotBridge
+  private readonly inbound = new RecentTraffic()
+  private readonly outbound = new RecentTraffic()
+  private abort: AbortController | undefined
+  private loop: Promise<void> | undefined
+
+  constructor(
+    readonly instance: string,
+    private readonly config: BindingCredentials,
+    private readonly host: SourceHost,
+    private readonly state: BindingState = { commands: new Map() },
+  ) {
+    this.bridge = new NearBotBridge(config)
+  }
+
   status(): SourceStatus {
     return {
-      link: this.link,
-      ...(this.detail === undefined ? {} : { detail: this.detail }),
-      endpoint: this.origin,
+      link: this.bridge.link,
+      ...(this.bridge.detail === undefined ? {} : { detail: this.bridge.detail }),
+      endpoint: this.bridge.origin,
       inboundPerMinute: this.inbound.perMinute(),
       outboundPerMinute: this.outbound.perMinute(),
       ...(this.state.remoteBot === undefined ? {} : { self: { id: this.state.remoteBot, name: 'NearBot' } }),
@@ -108,9 +178,14 @@ export class NearBotSource implements Source {
   async start(): Promise<void> {
     if (this.abort !== undefined) return
     this.abort = new AbortController()
-    this.link = 'connecting'
-    this.detail = undefined
-    this.loop = this.poll(this.abort.signal)
+    this.bridge.detail = undefined
+    this.bridge.link = this.config.managedBotId === undefined ? 'connecting' : 'up'
+    if (this.config.managedBotId === undefined) {
+      this.loop = this.bridge.poll(this.abort.signal, async (command) => {
+        if (command.type !== 'session.message') throw new Error('NearBot lifecycle commands require a sandbox token')
+        await this.accept(command)
+      }, (message) => this.host.log('warn', message))
+    }
   }
 
   async stop(): Promise<void> {
@@ -118,32 +193,13 @@ export class NearBotSource implements Source {
     await this.loop
     this.abort = undefined
     this.loop = undefined
-    this.link = 'down'
+    this.bridge.link = 'down'
   }
 
-  private async poll(signal: AbortSignal): Promise<void> {
-    let backoff = 1000
-    while (!signal.aborted) {
-      try {
-        const res = await this.post('commands', signal, 20_000)
-        if (res.status === 200) await this.accept(readCommand(await res.json().catch(() => undefined)))
-        else if (res.status !== 204) await this.fail(res, 'commands')
-        backoff = 1000
-        this.link = 'up'
-        this.detail = undefined
-      } catch (error) {
-        if (signal.aborted) break
-        this.link = 'down'
-        this.detail = error instanceof Error ? error.message : 'NearBot poll failed'
-        this.host.log('warn', this.detail)
-        await delay(backoff, undefined, { signal }).catch(() => {})
-        backoff = Math.min(backoff * 2, 30_000)
-      }
-    }
-  }
-
-  private async accept(command: Command): Promise<void> {
-    if (this.state.remoteBot !== undefined && this.state.remoteBot !== command.botId) {
+  async accept(command: MessageCommand): Promise<void> {
+    this.activeSignal()
+    const remoteBot = this.config.managedBotId ?? this.state.remoteBot
+    if (remoteBot !== undefined && remoteBot !== command.botId) {
       throw new Error('NearBot token returned a command for a different Bot')
     }
     this.state.remoteBot = command.botId
@@ -200,10 +256,10 @@ export class NearBotSource implements Source {
     }
     const signal = this.activeSignal()
     const sending = (async () => {
-      const res = await this.post('events', signal, 10_000, {
+      const res = await this.bridge.post('events', signal, 10_000, {
         type: 'session.reply', commandId: id, leaseId: command.leaseId, body,
       })
-      if (res.status !== 204) await this.fail(res, 'reply')
+      if (res.status !== 204) await this.bridge.fail(res, 'reply')
       command.delivered = true
       delete command.reply
       this.outbound.hit()
@@ -218,11 +274,12 @@ export class NearBotSource implements Source {
   }
 
   async requestApproval(title: string, body: string): Promise<string> {
-    const res = await this.post('events', this.activeSignal(), 10_000, {
+    if (this.config.managedBotId !== undefined) throw new Error('NearBot approvals require a Bot-scoped token')
+    const res = await this.bridge.post('events', this.activeSignal(), 10_000, {
       type: 'approval.request', title: validateText(title, 'approval title', 200),
       body: validateText(body, 'approval body', 16_000),
     })
-    if (res.status !== 201) await this.fail(res, 'approval')
+    if (res.status !== 201) await this.bridge.fail(res, 'approval')
     const data = await res.json().catch(() => undefined) as { id?: unknown } | undefined
     if (typeof data?.id !== 'string') throw new Error('invalid NearBot approval response')
     return data.id
@@ -233,25 +290,4 @@ export class NearBotSource implements Source {
     return this.abort.signal
   }
 
-  private async post(path: 'commands' | 'events', signal: AbortSignal, timeout: number, event?: object): Promise<Response> {
-    try {
-      return await fetch(`${this.origin}/api/bridge/${path}`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: {
-          Authorization: `Bearer ${this.config.token}`,
-          ...(event === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        ...(event === undefined ? {} : { body: JSON.stringify(event) }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
-      })
-    } catch {
-      throw new Error(`NearBot ${path} request failed`)
-    }
-  }
-
-  private async fail(res: Response, operation: string): Promise<never> {
-    await res.body?.cancel()
-    throw new Error(`NearBot ${operation} returned HTTP ${res.status}`)
-  }
 }

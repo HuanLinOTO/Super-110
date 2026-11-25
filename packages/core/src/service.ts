@@ -351,6 +351,7 @@ export class Orchestrator {
       ctx,
       stateDir: options.stateDir,
       botId: legacy ? undefined : bot?.id,
+      botName: bot?.name,
       model: bot?.model,
 
       maxTokens: config.maxOutputTokens,

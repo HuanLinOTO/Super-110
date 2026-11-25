@@ -1,21 +1,26 @@
 import { createServer, type ServerResponse } from 'node:http'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { InboundEvent, ThreadRef } from '@super110/core'
-import { NearBotSource, nearBotFactory } from '../src/source.ts'
+import { Config, Super110, type InboundEvent, type ThreadRef } from '@super110/core'
+import { NearBotControl } from '../src/control.ts'
+import { NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-function command(id: string, leaseId: string) {
+function command(id: string, leaseId: string): MessageCommand {
   return { id, leaseId, type: 'session.message', botId: 'remote-bot', sessionId: 'session-1', body: id }
 }
 
 async function wire() {
   const token = 'a'.repeat(64)
-  const queue: (ReturnType<typeof command> | number)[] = []
+  const queue: (BridgeCommand | number)[] = []
   const inbound: InboundEvent[] = []
   const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
@@ -63,9 +68,99 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged,
+  return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
+
+it('creates, updates, restores, routes and deletes sandbox Bots without replaying stale commands', async () => {
+  const f = await wire()
+  const stateDir = mkdtempSync(join(tmpdir(), 'super110-nearbot-control-'))
+  cleanup.push(async () => rmSync(stateDir, { recursive: true, force: true }))
+  const names = new Map<string, string>()
+  const calls: { session: string; message: unknown }[] = []
+  const disposed: string[] = []
+  const routes = new Map<string, unknown>()
+  async function mount() {
+    const open = async (options: { sessionId: string }) => {
+      const id = String(options.sessionId)
+      return {
+        agent: {
+          status: 'idle',
+          session: { id, header: { createdAt: 0 } },
+          followup: (message: unknown) => { calls.push({ session: id, message }) },
+          model: { select: async (route: unknown) => { routes.set(id, route) } },
+        },
+        dispose: async () => { disposed.push(id) },
+      }
+    }
+    const ctx = {
+      reflect: { provide: () => {} },
+      workspaceRegistry: {
+        create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
+      },
+      agents: { create: open, resume: (options: { resumeSessionId: string }) => open({ sessionId: options.resumeSessionId }) },
+      permissionPresets: { set: () => {} },
+      sessionTitle: { rename: (session: { id: string }, name: string) => names.set(session.id, name) },
+      get: () => undefined,
+    } as unknown as Context
+    const core = new Super110(ctx, { stateDir, config: Config({ listenMode: 'denylist', listen: [] }) })
+    core.registerSource(nearBotFactory())
+    await core.start()
+    const control = new NearBotControl(core, f.credentials, (message) => f.logs.push(message))
+    void control.start()
+    const stop = async () => {
+      await control.stop()
+      await core.dispose()
+    }
+    cleanup.push(stop)
+    return { core, stop }
+  }
+
+  const create: BridgeCommand = { type: 'bot.create', id: 'create', leaseId: 'l1', botId: 'remote-bot', name: 'First', persona: 'Helpful' }
+  const update: BridgeCommand = { ...create, id: 'update', leaseId: 'l4', name: 'Updated', persona: 'Careful', model: { provider: 'p', model: 'm' } }
+  const remove: BridgeCommand = { type: 'bot.delete', id: 'delete', leaseId: 'l6', botId: create.botId }
+  const second: BridgeCommand = { ...create, id: 'create-second', leaseId: 'l3', botId: 'second-bot', name: 'Second' }
+  const firstSession = 'super110-bot-' + create.botId
+  const secondSession = 'super110-bot-' + second.botId
+  const reply = { botId: create.botId, source: 'nearbot', instance: 'control-remote-bot', channel: 'session', channelId: 'session-1', replyToMessageId: 'unready' } as const
+  const manifest = join(stateDir, 'nearbot-bots.json')
+  const h = await mount()
+  f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
+  await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
+  expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
+  expect(f.events).toEqual([
+    { type: 'command.ack', commandId: 'create', leaseId: 'l1', ok: true },
+    { type: 'command.ack', commandId: 'create-second', leaseId: 'l3', ok: true },
+  ])
+  await h.core.bots.get(create.botId)!.deliver(reply, { text: 'answer' })
+  expect(f.events.at(-1)).toEqual({ type: 'session.reply', commandId: 'unready', leaseId: 'l2', body: 'answer' })
+  expect(names.get(firstSession)).toBe('First')
+  f.replyWith(404)
+  f.queue.push(update)
+  await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'update', leaseId: 'l4', ok: true }))
+  expect(names.get(firstSession)).toBe('Updated')
+  expect(routes.get(firstSession)).toEqual(update.model)
+  const saved = readFileSync(manifest, 'utf8')
+  expect(saved).toContain('Careful')
+  expect(saved).not.toContain(f.token)
+  expect(disposed).toContain(firstSession)
+  await h.stop()
+
+  const restarted = await mount()
+  f.replyWith(204)
+  f.queue.push({ ...create, leaseId: 'replay-old' }, { ...update, leaseId: 'replay-update' }, command('restored', 'r1'))
+  await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession, firstSession]))
+  expect(names.get(firstSession)).toBe('Updated')
+  expect(routes.get(firstSession)).toEqual(update.model)
+  expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'update', leaseId: 'replay-update', ok: true })
+  const botState = restarted.core.bots.get(create.botId)!.stateDir
+  f.queue.push(remove, { ...remove, id: 'delete-missing', leaseId: 'l7' }, { ...create, leaseId: 'replay-deleted' })
+  await vi.waitFor(() => expect(f.events.at(-1)).toEqual({ type: 'command.ack', commandId: 'create', leaseId: 'replay-deleted', ok: true }))
+  expect(restarted.core.bots.get(create.botId)).toBeUndefined()
+  expect(restarted.core.bots.get(second.botId)).toBeDefined()
+  expect(existsSync(botState)).toBe(true)
+  expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toEqual([{ id: second.botId, name: second.name, persona: second.persona }])
+})
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {
   const host = { ingest: async () => {}, log: () => {} }

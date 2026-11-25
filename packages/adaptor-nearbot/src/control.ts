@@ -1,0 +1,146 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { BOT_ID_PATTERN, BotConfig, type Super110 } from '@super110/core'
+import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Credentials } from './source.ts'
+
+type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string }
+type LifecycleCommand = Exclude<BridgeCommand, { type: 'session.message' }>
+
+export class NearBotControl {
+  private readonly bridge: NearBotBridge
+  private readonly statePath: string
+  private readonly abort = new AbortController()
+  private readonly managed = new Map<string, ManagedBot>()
+  private readonly applied = new Set<string>()
+  private run: Promise<void> | undefined
+
+  constructor(
+    private readonly service: Super110,
+    private readonly credentials: Credentials,
+    private readonly warn: (message: string) => void,
+  ) {
+    this.bridge = new NearBotBridge(credentials)
+    this.statePath = join(service.stateDir, 'nearbot-bots.json')
+  }
+
+  start(): Promise<void> {
+    return this.run ??= this.restoreAndPoll()
+  }
+
+  async stop(): Promise<void> {
+    this.abort.abort()
+    await this.run?.catch(() => undefined)
+    for (const id of this.managed.keys()) {
+      await this.remove(id)
+    }
+  }
+
+  private async restoreAndPoll(): Promise<void> {
+    const stored = await readFile(this.statePath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return undefined
+    })
+    if (stored !== undefined) {
+      const { bots, applied } = JSON.parse(stored)
+      if (!Array.isArray(bots) || !Array.isArray(applied) || !applied.every((id) => typeof id === 'string')) {
+        throw new Error('invalid saved NearBot lifecycle state')
+      }
+      for (const raw of bots) {
+        if (this.abort.signal.aborted) return
+        const { id, name, persona, model } = BotConfig(raw)
+        if (name === undefined || persona === undefined) throw new Error('invalid saved NearBot Bot')
+        await this.upsert({ id, name, persona, model })
+      }
+      for (const id of applied) this.applied.add(id)
+    }
+    await this.bridge.poll(this.abort.signal, (command) => this.accept(command), this.warn)
+  }
+
+  private instance(id: string): string {
+    return 'control-' + id
+  }
+
+  private async upsert(bot: ManagedBot): Promise<void> {
+    const { id } = bot
+    const instance = this.instance(id)
+    const config = { ...bot, sources: [NEARBOT_KIND + '/' + instance] }
+    const previous = this.managed.get(id)
+    if (previous !== undefined) {
+      if (JSON.stringify(previous) !== JSON.stringify(bot)) await this.service.bots.configure(id, config)
+    } else {
+      if (this.service.bots.get(id) !== undefined) throw new Error('Bot ID is already configured outside NearBot control')
+      try {
+        await this.service.bots.create(config)
+        await this.service.startSource(NEARBOT_KIND, instance, { ...this.credentials, managedBotId: id }, id)
+      } catch (error) {
+        await this.remove(id)
+        throw error
+      }
+    }
+    this.managed.set(id, bot)
+  }
+
+  private async remove(id: string): Promise<void> {
+    await this.service.stopSource(NEARBOT_KIND, this.instance(id))
+    await this.service.bots.remove(id)
+    this.managed.delete(id)
+  }
+
+  private async persist(commandId: string): Promise<void> {
+    const next = JSON.stringify({ bots: [...this.managed.values()], applied: [...this.applied, commandId] })
+    const part = this.statePath + '.' + randomUUID()
+    await mkdir(this.service.stateDir, { recursive: true, mode: 0o700 })
+    try {
+      await writeFile(part, next, { mode: 0o600, flag: 'wx' })
+      await rename(part, this.statePath)
+    } finally {
+      await rm(part, { force: true })
+    }
+    this.applied.add(commandId)
+  }
+
+  private async accept(command: BridgeCommand): Promise<void> {
+    const { botId } = command
+    if (command.type === 'session.message') {
+      const source = this.managed.has(botId) ? this.service.bots.get(botId)?.sourceForResident(NEARBOT_KIND) : undefined
+      if (!(source instanceof NearBotSource)) {
+        this.warn('NearBot message has no active managed Bot; leaving the command to re-lease')
+        return
+      }
+      await source.accept(command)
+      return
+    }
+    await this.lifecycle(command)
+  }
+
+  private async lifecycle(command: LifecycleCommand): Promise<void> {
+    const { id, leaseId, botId } = command
+    let error: string | undefined
+    if (!this.applied.has(id)) {
+      if (!BOT_ID_PATTERN.test(botId)) {
+        error = 'invalid Bot ID'
+      } else if (this.service.bots.get(botId) !== undefined && !this.managed.has(botId)) {
+        error = 'Bot ID is already configured outside NearBot control'
+      } else {
+        try {
+          if (command.type === 'bot.create') {
+            const model = command.model ?? this.managed.get(botId)?.model
+            await this.upsert({ id: botId, name: command.name, persona: command.persona, model })
+          } else if (this.managed.has(botId)) {
+            await this.remove(botId)
+          }
+        } catch {
+          error = 'could not apply Bot lifecycle command'
+          this.warn(error)
+        }
+      }
+      if (error === undefined) await this.persist(id)
+    }
+    const result = await this.bridge.post('events', this.abort.signal, 10_000, {
+      type: 'command.ack', commandId: id, leaseId, ok: error === undefined,
+      ...(error === undefined ? {} : { error }),
+    })
+    if (result.status !== 204) await this.bridge.fail(result, 'command acknowledgement')
+  }
+}

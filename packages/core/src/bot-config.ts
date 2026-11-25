@@ -5,6 +5,7 @@ export const BOT_ID_PATTERN = /^(?!.*--)[a-z0-9][a-z0-9-]{0,47}$/
 
 export interface BotConfig {
   id: string
+  name?: string
   persona?: string
   model?: { provider: string; model: string } | undefined
   sources?: string[] | undefined
@@ -13,6 +14,7 @@ export interface BotConfig {
 
 export const BotConfig: Schema<BotConfig> = Schema.object({
   id: Schema.string().pattern(BOT_ID_PATTERN).required(),
+  name: Schema.string(),
   persona: Schema.string(),
   model: Schema.union([Schema.const(undefined), Schema.object({
     provider: Schema.string().required(),

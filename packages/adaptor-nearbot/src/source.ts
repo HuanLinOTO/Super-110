@@ -65,6 +65,9 @@ export class NearBotSource implements Source {
         url.pathname !== '/' || url.search || url.hash) {
       throw new Error('NearBot url must be an HTTP(S) origin')
     }
+    if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+      throw new Error('NearBot requires HTTPS except on loopback')
+    }
     this.origin = url.origin
   }
 

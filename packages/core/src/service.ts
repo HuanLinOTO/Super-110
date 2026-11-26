@@ -1451,6 +1451,10 @@ export class Orchestrator {
     return stored.map((ticket) => this.view(ticket))
   }
 
+  get ticketBoardDurable(): boolean {
+    return this.persistence.durable
+  }
+
   /** One ticket, or undefined when the id is unknown. */
   getTicket(id: string): TicketView | undefined {
     const ticket = this.board.get(id)

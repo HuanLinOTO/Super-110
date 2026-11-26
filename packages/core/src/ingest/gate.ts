@@ -165,8 +165,11 @@ export function decideIngest(input: IngestGateInput): IngestDecision {
 
   if (trigger.origin === 'bot') return { action: 'drop', reason: 'self' }
   if (seen.has(trigger.id)) return { action: 'drop', reason: 'duplicate' }
+  // A wake is the source's own scheduler speaking: there is no person to
+  // authorize and no listening list to consult, so only the source that raised
+  // it can vouch for it, the same way it vouches for a summons.
   if (trigger.origin === 'wake') {
-    return trigger.thread.source === 'nearbot' && trigger.thread.channel === 'session'
+    return (input.called?.(trigger) ?? trigger.addressed) === true
       ? { action: 'wake' }
       : { action: 'drop', reason: 'not-authorized' }
   }

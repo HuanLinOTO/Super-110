@@ -919,6 +919,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...command('promised-request', 'main-lease'), botId: resetBotId })
   await vi.waitFor(() => expect(calls).toHaveLength(runCount + 1))
   const { ticket_id: promisedTicket } = await dispatches.get(resetSession)!({ goal: 'Check the report', title: 'Check report' })
+  const { ticket_id: siblingTicket } = await dispatches.get(resetSession)!({ goal: 'Check the dependencies', title: 'Check dependencies' })
   const promisedRequest = promisedTicket + ':1'
   const promisedWorker = f.sessions.get(promisedRequest)!.id
   f.queue.push({ ...failedAttempt, botId: resetBotId, id: 'promised-result', status: 'completed',
@@ -946,6 +947,14 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     body: 'The report is complete.\n\nNot fully verified: The Worker did not supply evidence.',
   })
   expect(resetBot.getTicket(promisedTicket)?.status).toBe('ended')
+  // The sibling Worker from the same request still answers the original message.
+  f.queue.push({ ...failedAttempt, botId: resetBotId, id: 'sibling-result', status: 'completed',
+    body: 'The dependencies are current.', requestId: siblingTicket + ':1', sessionId: f.sessions.get(siblingTicket + ':1')!.id })
+  await vi.waitFor(() => expect(resetBot.getTicket(siblingTicket)?.stage).toBe('person/review'))
+  expect(await replies.get(resetSession)!({
+    ...conclusion, text: 'The dependencies are current.', ticket_id: siblingTicket, to: wakeTarget + 'promised-request',
+  })).toMatchObject({ ok: true })
+  expect(resetBot.getTicket(siblingTicket)?.status).toBe('ended')
   const exec = { agent: { id: resetSession } }
   const revised = '2026-11-27T12:00:00Z'
   expect(await wakeTools.get('super110_nearbot_redate_promise')!({ id: 'promise-1', dueAt: revised }, exec))

@@ -44,7 +44,7 @@ it.each(['create', 'resume'] as const)('mounts the worker preset before the firs
     permissionPresets: { set: () => {} },
   } as unknown as Context
   try {
-    const worker = new StandaloneWorkerAgent(ctx, 'test-worker', cwd, () => calls.push('setup tools'))
+    const worker = new StandaloneWorkerAgent(ctx, 'test-worker', cwd, { sourceKind: 'test', summary: 'Worker command' }, () => calls.push('setup tools'))
     const result = await worker.run('Do work', () => {}, new AbortController().signal)
     expect(mount).toHaveBeenCalledExactlyOnceWith(scope, 'super110-worker')
     expect(calls).toEqual(['mount', 'setup tools', 'turn'])

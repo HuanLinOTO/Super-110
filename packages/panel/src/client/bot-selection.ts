@@ -1,5 +1,6 @@
 import type { PanelBot } from '../contract.ts'
 import { fetchBots } from './api.ts'
+import { errorMessage } from './error.ts'
 
 interface BotSelectionOptions {
   load(signal: AbortSignal): Promise<readonly PanelBot[]>
@@ -46,7 +47,7 @@ export function createBotSelection(options: BotSelectionOptions) {
       const bots = await options.load(controller.signal)
       if (!controller.signal.aborted) reconcile(bots)
     } catch (cause: unknown) {
-      if (!controller.signal.aborted) publish({ ...state, loading: false, error: cause instanceof Error ? cause.message : String(cause) })
+      if (!controller.signal.aborted) publish({ ...state, loading: false, error: errorMessage(cause) })
     } finally {
       request = undefined
       if (subscribers.size > 0) timer = setTimeout(() => { void poll() }, controller.signal.aborted ? 0 : options.intervalMs)

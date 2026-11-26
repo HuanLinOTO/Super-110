@@ -255,21 +255,18 @@ export class SuperSession {
    * tool — has to land on *this* agent's registry rather than the global one,
    * because the global layer is inherited by every worker as well.
    *
-   * A hook registered while the agent is already live runs immediately. An
-   * operator who adds a package to a running process should see the effect
-   * without a restart; a hook registered earlier waits for the next open.
+   * A hook runs on every scope opened while it is subscribed, including the
+   * one already live when it registers: an operator who adds a package to a
+   * running process should see the effect without a restart, and a reset that
+   * replaces the scope must not leave the new conversation without it.
    *
    * @param hook - receives the agent's scoped context.
-   * @returns a disposer that withdraws a *pending* hook. Contributions already
-   *   installed belong to the agent and are not retracted.
+   * @returns a disposer that stops the hook from running on later scopes.
+   *   Contributions already installed belong to the agent and are not retracted.
    */
   useAgent(hook: (agentCtx: Context) => void): () => void {
-    const live = this.agentCtx
-    if (live !== undefined) {
-      hook(live)
-      return () => undefined
-    }
     this.agentHooks.push(hook)
+    if (this.agentCtx !== undefined) hook(this.agentCtx)
     return () => {
       const at = this.agentHooks.indexOf(hook)
       if (at >= 0) this.agentHooks.splice(at, 1)
@@ -301,7 +298,7 @@ export class SuperSession {
     const handle = this.handle
     this.handle = undefined
     // The scope dies with the agent; the next open installs a fresh one and
-    // re-runs every pending hook.
+    // re-runs every subscribed hook.
     this.agentCtx = undefined
     this.disposal = (async () => {
       if (handle) await handle.dispose()

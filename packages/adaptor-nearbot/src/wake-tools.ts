@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { NEARBOT_KIND, NearBotSource, type WakeAction } from './source.ts'
+import { errorMessage } from '@super110/core'
+import { sessionSource, type WakeAction } from './source.ts'
+import { jsonOutput } from './tool-output.ts'
 
 type ToolSpec = {
   name: string
@@ -63,19 +65,16 @@ export function registerWakeTools(ctx: Context): void {
       name: `super110_nearbot_${name}`,
       description,
       parameters,
-      output: {
-        schema: { type: 'json' },
-        render: (_args, output) => [{ type: 'text', text: JSON.stringify(output) }],
-      },
+      output: jsonOutput,
       async execute(args, exec) {
-        const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND, {
+        const source = sessionSource(ctx.super110, String(exec?.agent?.id ?? ''), {
           requireCurrentTurn: true, channel: 'session', allowRepliedTurn: action === 'promise.update',
         })
-        if (!(source instanceof NearBotSource)) return { ok: false, message: 'A current NearBot user chat is required.' }
+        if (source === undefined) return { ok: false, message: 'A current NearBot user chat is required.' }
         try {
           return { ok: true, result: await source.manageWake(action, { ...args, ...data }, exec?.signal) }
         } catch (error) {
-          return { ok: false, message: error instanceof Error ? error.message : 'NearBot wake management failed.' }
+          return { ok: false, message: errorMessage(error) }
         }
       },
     })))

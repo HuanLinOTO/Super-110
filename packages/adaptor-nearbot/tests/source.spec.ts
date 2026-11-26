@@ -39,6 +39,7 @@ async function wire() {
   const peerAuth: (string | undefined)[] = []
   const logs: string[] = []
   let replyStatus = 204
+  let legacyReplies = false
   let hold: ServerResponse | undefined
   let beforeWorkerCreateReply: Promise<void> | undefined
   let beforeWorkerAnnouncementReply: Promise<void> | undefined
@@ -132,7 +133,9 @@ async function wire() {
       const file = uploads.find(({ file }) => file.id === event.fileId)?.file
       res.writeHead(file === undefined ? 404 : 201).end(JSON.stringify(file))
     } else if (event.type === 'approval.request') res.writeHead(201).end(JSON.stringify({ id: 'approval-1' }))
-    else res.writeHead(replyStatus).end()
+    else if (legacyReplies && event.type === 'session.reply' && event.workerVerification !== undefined) {
+      res.writeHead(400).end(JSON.stringify({ error: 'invalid JSON body' }))
+    } else res.writeHead(replyStatus).end()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   cleanup.push(() => new Promise<void>((resolve) => {
@@ -168,7 +171,9 @@ async function wire() {
     },
     loseWorkerCreateReply: () => { loseWorkerCreateReply = true },
     workerCancelWith: (status: number) => { workerCancelStatus = status },
-    replyWith: (status: number) => { replyStatus = status }, held: () => hold }
+    replyWith: (status: number) => { replyStatus = status },
+    legacyReplies: () => { legacyReplies = true },
+    held: () => hold }
 }
 
 it('uploads Bot-local bytes without ending the chat turn and rejects unsafe paths', async () => {
@@ -281,8 +286,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string; title?: string }
   const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
   const dispatchRequired = new Map<string, string[] | undefined>()
-  const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
+  const replies = new Map<string, (args: {
+    text: string; ticket_id: string; to: string; verification_verdict?: 'verified' | 'unverified'
+    verification_notes?: string; verified_evidence?: string[]
+  }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
+  const statuses = new Map<string, (args: { ticket_id: string; artifact_name?: string }) => Promise<unknown>>()
   const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
   let workersDisposed = 0
   async function mount(configuredBotId?: string) {
@@ -308,6 +317,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
             }
             if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
             if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
+            if (tool.name === 'super110_status') statuses.set(id, tool.execute as never)
           },
           restrict: () => () => {},
         },
@@ -501,8 +511,30 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       reports: expect.arrayContaining([expect.objectContaining({ kind: 'ready', text: expect.stringContaining('file_id=' + fileId + ' "about-shiling.html"') })]),
     })])
   })
-  expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
-  expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
+  const resultReply = { text: 'The report is ready.', ticket_id: ticketId, to: answerTarget }
+  expect(await statuses.get(firstSession)!({ ticket_id: ticketId })).toMatchObject({
+    original_request: originalRequest,
+    evidence: {
+      text_artifacts: expect.arrayContaining([{ name: '明细.md', excerpt: '# 明细\n梨 ✓', truncated: false }]),
+      uploaded_files: expect.arrayContaining([expect.objectContaining({ id: fileId, name: 'about-shiling.html' })]),
+    },
+  })
+  expect(await statuses.get(firstSession)!({ ticket_id: ticketId, artifact_name: '明细.md' })).toEqual({
+    name: '明细.md', body: '# 明细\n梨 ✓',
+  })
+  expect(await replies.get(firstSession)!(resultReply)).toMatchObject({ ok: false, reason: 'verification-required' })
+  expect(await replies.get(firstSession)!({
+    ...resultReply, verification_verdict: 'verified', verification_notes: 'The table has five rows.', verified_evidence: ['missing.md'],
+  })).toMatchObject({ ok: false, reason: 'verification-evidence' })
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'session.reply', commandId: 'clarification' }))
+  expect(await replies.get(firstSession)!({
+    ...resultReply, verification_verdict: 'verified', verification_notes: 'I checked the item in 明细.md against the request.',
+    verified_evidence: ['明细.md'],
+  })).toMatchObject({ ok: true })
+  expect(f.events).toContainEqual({
+    type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', workerVerification: 'verified',
+    body: 'The report is ready.\n\nVerified: I checked the item in 明细.md against the request.',
+  })
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id
@@ -571,7 +603,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await vi.waitFor(() => expect(resumedBot.getTicket(continuation)?.stage).toBe('person/review'))
   expect(await replies.get(firstSession)!({
     text: 'Follow-up report ready', ticket_id: continuation, to: 'nearbot:control-remote-bot:session:session-1#reply=continue-completed',
+    verification_verdict: 'unverified', verification_notes: 'The Worker did not supply evidence for the follow-up.',
   })).toMatchObject({ ok: true })
+  expect(f.events).toContainEqual(expect.objectContaining({
+    type: 'session.reply', commandId: 'continue-completed', workerVerification: 'unverified',
+    body: expect.stringContaining('Not fully verified:'),
+  }))
   const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker', title: 'Retry worker' })
   const failedAttempt = {
     type: 'worker.result', id: 'retry-failed', leaseId: 'retry-lease',
@@ -779,6 +816,18 @@ it('deduplicates a command with no answer yet and retries an answer on a new lea
     { type: 'session.reply', commandId: 'one', leaseId: 'lease-2', body: 'late answer' },
     { type: 'session.reply', commandId: 'one', leaseId: 'lease-3', body: 'late answer' },
   ])
+})
+
+it('includes the verification in the reply text on older Control releases', async () => {
+  const f = await wire()
+  f.legacyReplies()
+  f.queue.push(command('one', 'lease-1'))
+  await f.source.start()
+  await vi.waitFor(() => expect(f.inbound).toHaveLength(1))
+  const body = 'Done.\n\nNot fully verified: the Worker supplied no evidence.'
+  await f.source.deliver(f.inbound[0]!.thread, { text: body, workerVerification: 'unverified' })
+  const event = { type: 'session.reply', commandId: 'one', leaseId: 'lease-1', body }
+  expect(f.events).toEqual([{ ...event, workerVerification: 'unverified' }, event])
 })
 
 it('reports poll failures, backs off, recovers, and aborts an in-flight long poll', async () => {

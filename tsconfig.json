@@ -18,6 +18,7 @@
     { "path": "./packages/adaptor-github" },
     { "path": "./packages/adaptor-nearbot" },
     { "path": "./packages/tool-md2img" },
+    { "path": "./packages/computer-use" },
     { "path": "./packages/memory" },
     { "path": "./packages/dreaming" },
     { "path": "./packages/speculative" },

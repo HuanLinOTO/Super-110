@@ -462,7 +462,10 @@ export class Orchestrator {
 
   sourceForWorker(sessionId: string, kind: string): Source | undefined {
     const ticket = this.board.ofWorker(sessionId)
-    if (ticket === undefined) return undefined
+    return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+  }
+
+  private sourceForTicket(ticket: Ticket, kind: string): Source | undefined {
     const instances = new Set(ticket.threads.map(({ thread }) => thread).filter((thread) => thread.source === kind).map((thread) => thread.instance))
     const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
     return candidates.length === 1 ? candidates[0] : undefined
@@ -482,9 +485,14 @@ export class Orchestrator {
     return this.onlySourceOfKind(kind)
   }
 
-  sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
+  sourceForOwnedChild(sessionId: SessionId, kind: string): Source | undefined {
     const parent = this.session.peek()
     if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    const ticketId = this.localSpawner.ticketForWorker(sessionId)
+    if (ticketId !== undefined) {
+      const ticket = this.board.get(ticketId)
+      return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+    }
     return this.onlySourceOfKind(kind)
   }
 

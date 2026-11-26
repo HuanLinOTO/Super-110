@@ -2,6 +2,8 @@ import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { errorMessage } from '@super110/core'
+import { jsonOutput } from './tool-output.ts'
 
 export const maxPresentedBytes = 8 << 20
 const fileIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -79,17 +81,14 @@ export function presentFileTool(present: (input: { path?: string; fileId?: strin
         : 'Bot 的 DSH_HOME 下 presented-files/ 或 super110/cards/ 内的文件路径。' },
       ...(worker ? {} : { file_id: { type: 'string' as const, description: 'Worker 报告中的文件 ID；与 path 二选一。' } }),
     },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    output: jsonOutput,
     async execute({ path, file_id }, exec) {
       try {
         const file = await present({ ...(typeof path === 'string' ? { path } : {}), ...(typeof file_id === 'string' ? { fileId: file_id } : {}) },
           String(exec?.agent?.id ?? ''), exec?.signal)
         return { ok: true, file_id: file.id, name: file.name, size: file.size }
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : 'Could not present file' }
+        return { ok: false, error: errorMessage(error) }
       }
     },
   })

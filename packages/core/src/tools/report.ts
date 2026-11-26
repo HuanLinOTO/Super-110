@@ -16,12 +16,24 @@ export type WorkerReportOutcome =
   | { readonly ok: true; readonly ticketId: string; readonly kind: 'progress' | 'blocked' }
   | { readonly ok: false; readonly reason: 'no-ticket' }
 
+/**
+ * What a report marks in the work. `blocked` and `decision` mean the worker
+ * has stopped until somebody answers; the other two are news it keeps working
+ * past.
+ */
+export const WORKER_MILESTONES = ['progress', 'pr_opened', 'blocked', 'decision'] as const
+
+export type WorkerMilestone = typeof WORKER_MILESTONES[number]
+
+export function waitsForReply(milestone: WorkerMilestone): milestone is 'blocked' | 'decision' {
+  return milestone === 'blocked' || milestone === 'decision'
+}
+
 export interface WorkerReportInput {
   /** The worker's own session id, taken from `exec.agent.id`. */
   readonly sessionId: string
   readonly text: string
-  /** Whether the worker has stopped and needs an answer to continue. */
-  readonly needReply: boolean
+  readonly milestone: WorkerMilestone
 }
 
 export interface WorkerReportSink {
@@ -32,12 +44,13 @@ export function reportTool(sink: WorkerReportSink) {
   return defineTool({
     name: 'super110_report',
     description:
-      '跟上级说一句话，它会立刻看到（会为此醒一轮）。干活途中要补充信息、发现方向不对、要人拍板时用它：need_reply=true 表示「我停在这儿等答复」。不要用它交代结果——活干完直接结束，结果自己会交上去；也不要每一步都汇报，只在你确实带来新信息时用。',
+      '干活途中给上级报一个里程碑，它会立刻看到（会为此醒一轮）。milestone：pr_opened = 开了 PR（text 里带链接）；blocked = 卡住了，缺东西（权限、密钥、环境）才能继续；decision = 要人拍板（text 里写清选项和你的推荐）；progress = 其他上级该知道的新信息。blocked/decision 表示「我停在这儿等答复」，报完就结束这一轮。不要用它交代最终结果——活干完直接结束，结果自己会交上去；也不要每一步都汇报。',
     parameters: {
       text: { type: 'string', required: true, description: '要说的话，一句话说清。' },
-      need_reply: {
-        type: 'boolean',
-        description: '可选。默认 false；没有答复就没法继续做时才写 true。',
+      milestone: {
+        type: 'string',
+        enum: [...WORKER_MILESTONES],
+        description: '可选，默认 progress。',
       },
     },
     output: {
@@ -51,7 +64,8 @@ export function reportTool(sink: WorkerReportSink) {
       }
       const text = args.text.trim()
       if (text === '') return { ok: false, reason: 'empty-text', message: 'text 不能为空。' } as unknown as JsonValue
-      const outcome = sink.reportFromWorker({ sessionId, text, needReply: args.need_reply === true })
+      const milestone = args.milestone ?? 'progress'
+      const outcome = sink.reportFromWorker({ sessionId, text, milestone })
       if (!outcome.ok) {
         return { ok: false, reason: outcome.reason, message: '你现在没有在进行中的票，没什么可回报的。' } as unknown as JsonValue
       }

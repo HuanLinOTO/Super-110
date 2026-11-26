@@ -50,6 +50,7 @@ import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
+import { waitsForReply, type WorkerMilestone } from './tools/report.ts'
 import { peekTool } from './tools/peek.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
@@ -568,14 +569,17 @@ export class Orchestrator {
     id: string
     status: 'completed' | 'failed' | 'blocked'
     body: string
+    milestone?: 'blocked' | 'decision'
     artifacts?: WorkerArtifact[]
     files?: WorkerFile[]
   }): Promise<boolean> {
+    const milestone = input.status === 'blocked' ? input.milestone ?? 'blocked' : undefined
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
-      (ticket) => this.notifyWorkerReport(ticket, input.body, true),
+      (ticket) => this.notifyWorkerReport(ticket, input.body, milestone ?? 'blocked'),
       input.artifacts,
       input.files,
+      milestone,
     )
     if (accepted) await this.persistence.flush()
     return accepted
@@ -592,7 +596,7 @@ export class Orchestrator {
     this.awaitingReply.set(address, thread)
     const report = ticket.reports.at(-1)
     if (report?.kind === 'ready' || report?.kind === 'failed') this.nudgeSuper([ticket])
-    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, true)
+    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, report.milestone === 'decision' ? 'decision' : 'blocked')
     return true
   }
 
@@ -1099,36 +1103,58 @@ export class Orchestrator {
   reportFromWorker(input: {
     readonly sessionId: string
     readonly text: string
-    readonly needReply: boolean
+    readonly milestone: WorkerMilestone
   }): { ok: true; ticketId: string; kind: 'progress' | 'blocked' } | { ok: false; reason: 'no-ticket' } {
     const ticket = this.board.ofWorker(input.sessionId)
     if (ticket === undefined) return { ok: false, reason: 'no-ticket' }
     const now = Date.now()
-    const kind = input.needReply ? 'blocked' : 'progress'
+    const kind = waitsForReply(input.milestone) ? 'blocked' : 'progress'
     this.board.report(
       ticket.id,
-      { kind, text: input.text, at: now },
+      { kind, text: input.text, at: now, milestone: input.milestone },
       now,
     )
-    this.notifyWorkerReport(ticket, input.text, input.needReply)
+    this.notifyWorkerReport(ticket, input.text, input.milestone)
     return { ok: true, ticketId: ticket.id, kind }
   }
 
-  private notifyWorkerReport(ticket: Ticket, text: string, needReply: boolean): void {
+  /**
+   * A milestone a remote worker reported while it keeps working: an opened PR
+   * or a line of progress. Filed and woken for like a local report; a waiting
+   * milestone never comes this way, it arrives as the blocked result.
+   */
+  async acceptWorkerMilestone(input: {
+    requestId: string
+    sessionId: string
+    milestone: 'progress' | 'pr_opened'
+    body: string
+  }): Promise<boolean> {
+    const ticket = this.dispatcher.remoteTicket(input.requestId, input.sessionId)
+    if (ticket === undefined) return false
+    if (ticket !== 'stale' && ticket.status === 'open' && ticket.assignment?.status === 'running') {
+      const now = Date.now()
+      this.board.report(ticket.id, { kind: 'progress', text: input.body, at: now, milestone: input.milestone }, now)
+      this.notifyWorkerReport(ticket, input.body, input.milestone)
+      await this.persistence.flush()
+    }
+    return true
+  }
+
+  private notifyWorkerReport(ticket: Ticket, text: string, milestone: WorkerMilestone): void {
     // One conversation among the ticket threads makes that conversation the
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
     const head = '下属 ' + ticket.id + '（' + ticket.goal.slice(0, 40) + '）'
-    this.notify(
-      needReply
-        ? '<notice>' + head + '停下来等答复：' + text +
-          '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
-          '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
-        : '<notice>' + head + '报了一句进展：' + text +
-          '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
-      (needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
-      only,
-    )
+    const waiting = waitsForReply(milestone)
+    const notice = waiting
+      ? head + (milestone === 'decision' ? '停下来等人拍板：' : '卡住了，等答复：') + text +
+        '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
+        '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
+      : milestone === 'pr_opened'
+        ? head + '开了 PR：' + text + '。它还在继续干；用 super110_reply 指定 ticket_id=' + ticket.id + ' 把 PR 链接告诉问你的人，已经说过就跳过。'
+        : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
+    const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
+    this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
   }
 
   /**

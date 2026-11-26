@@ -1686,10 +1686,14 @@ export class Orchestrator {
     const source = this.sources.get(thread.source, thread.instance)
     if (ticket.workerSessionId !== undefined && source?.linkedWakeWorker?.(thread) === ticket.workerSessionId) {
       const key = threadKey(thread)
+      // A sibling ticket dispatched from the same request still answers there,
+      // so the original address stays owed until the last of them delivers.
+      const siblings = this.board.list({ status: 'open', thread }).filter((other) => other.id !== ticket.id)
       for (const entry of ticket.threads) {
         const original = replyAddress(entry.thread)
         if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
-            original !== address && this.awaitingReply.has(original)) {
+            original !== address && this.awaitingReply.has(original) &&
+            !siblings.some((other) => other.threads.some((it) => !it.contextOnly && replyAddress(it.thread) === original))) {
           this.settledReplies.add(original)
           this.clearReplyDebt(original)
         }

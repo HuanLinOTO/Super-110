@@ -244,6 +244,34 @@ function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
 }
 
 describe('Bot registry', () => {
+  it('requires the resident turn to match the source for turn-scoped actions', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    const { ctx } = makeService()
+    const nearbot: ThreadRef = { source: 'nearbot', instance: 'chat', channel: 'session', channelId: 'chat-1' }
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }],
+      listen: ['onebot:default:group:20001', 'nearbot:chat:session:chat-1'],
+    }) })
+    try {
+      service.registerSource({ kind: 'onebot', create: sourceOf(() => {}) })
+      service.registerSource({ kind: 'nearbot', create: (instance) => ({ ...sourceOf(() => {})(instance), kind: 'nearbot' }) })
+      await service.start()
+      await service.startSource('onebot', 'default', {}, 'alpha')
+      await service.startSource('nearbot', 'chat', {}, 'alpha')
+      const id = service.bots.get('alpha')!.session.sessionId
+      const turnSource = () => service.sourceForSession(id, 'nearbot', { requireCurrentTurn: true })
+      expect(turnSource()).toBeUndefined()
+      expect(await service.ingest('onebot', 'default', event())).toBe('woken')
+      expect(service.sourceForSession(id, 'nearbot')?.instance).toBe('chat')
+      expect(turnSource()).toBeUndefined()
+      expect(await service.ingest('nearbot', 'chat', event({ eventId: 'nearbot-1', thread: nearbot }))).toBe('woken')
+      expect(turnSource()?.instance).toBe('chat')
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps an offline bound room ambiguous and exposes its instance for reconnect', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     let reply: ToolExecute | undefined

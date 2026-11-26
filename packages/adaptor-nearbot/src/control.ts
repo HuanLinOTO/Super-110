@@ -6,7 +6,7 @@ import { workerFileReport } from './present.ts'
 import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Credentials } from './source.ts'
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
-type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string }
+type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string; peerToken?: string }
 type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.delete' }>
 
 export class NearBotControl {
@@ -53,7 +53,7 @@ export class NearBotControl {
         if (this.abort.signal.aborted) return
         const { id, name, persona, model } = BotConfig(raw)
         if (name === undefined || persona === undefined) throw new Error('invalid saved NearBot Bot')
-        const bot = { id, name, persona, model }
+        const bot = { id, name, persona, model, ...(typeof raw.peerToken === 'string' ? { peerToken: raw.peerToken } : {}) }
         if (this.service.bots.get(id) !== undefined) {
           this.warn('Skipping saved NearBot Bot ' + id + ': ID is configured outside NearBot control')
           this.shadowed.set(id, bot)
@@ -71,19 +71,21 @@ export class NearBotControl {
   }
 
   private async upsert(bot: ManagedBot): Promise<void> {
-    const { id } = bot
+    const { id, peerToken, ...profile } = bot
     const instance = this.instance(id)
-    const config = { ...bot, sources: [NEARBOT_KIND + '/' + instance] }
+    const config = { id, ...profile, sources: [NEARBOT_KIND + '/' + instance] }
     const previous = this.managed.get(id)
     if (previous !== undefined) {
       if (JSON.stringify(previous) !== JSON.stringify(bot)) {
         await this.service.bots.updateProfile(id, { name: bot.name, persona: bot.persona, model: bot.model })
       }
+      const source = this.service.bots.get(id)?.sourceForResident(NEARBOT_KIND)
+      if (peerToken !== undefined && source instanceof NearBotSource) source.setPeerToken(peerToken)
     } else {
       if (this.service.bots.get(id) !== undefined) throw new Error('Bot ID is already configured outside NearBot control')
       try {
         await this.service.bots.create(config, new NearBotWorkerSpawner(this.bridge, id, this.warn))
-        await this.service.startSource(NEARBOT_KIND, instance, { ...this.credentials, managedBotId: id }, id)
+        await this.service.startSource(NEARBOT_KIND, instance, { ...this.credentials, managedBotId: id, ...(peerToken === undefined ? {} : { peerToken }) }, id)
       } catch (error) {
         await this.remove(id)
         throw error
@@ -126,14 +128,22 @@ export class NearBotControl {
       return
     }
     const { botId } = command
-    if (command.type === 'session.message') {
+    if (command.type === 'session.message' || command.type === 'bot.message') {
       const bot = this.managed.has(botId) ? this.service.bots.get(botId) : undefined
       const source = bot?.sourceForResident(NEARBOT_KIND)
       if (!(source instanceof NearBotSource)) {
         this.warn('NearBot message has no active managed Bot; leaving the command to re-lease')
         return
       }
-      await source.accept(command, (thread) => bot?.recoverWorkerReply(thread) ?? false)
+      if (command.type === 'bot.message') {
+        if (!this.applied.has(command.id)) {
+          await source.acceptPeer(command)
+          await this.persist(command.id)
+        }
+        await this.ack(command)
+      } else {
+        await source.accept(command, (thread) => bot?.recoverWorkerReply(thread) ?? false)
+      }
       return
     }
     await this.lifecycle(command)
@@ -151,7 +161,8 @@ export class NearBotControl {
         try {
           if (command.type === 'bot.create') {
             const model = command.model ?? this.managed.get(botId)?.model
-            await this.upsert({ id: botId, name: command.name, persona: command.persona, model })
+            const peerToken = command.peerToken ?? this.managed.get(botId)?.peerToken
+            await this.upsert({ id: botId, name: command.name, persona: command.persona, model, ...(peerToken === undefined ? {} : { peerToken }) })
           } else if (this.managed.has(botId)) {
             await this.remove(botId)
           }

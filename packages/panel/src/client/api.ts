@@ -9,6 +9,8 @@
  * @module @super110/panel/client/api
  */
 
+import type { PanelBot } from '../contract.ts'
+
 /** Mount point of the server half; keep in step with its `Config.path`. */
 export const BASE = '/super110'
 
@@ -16,8 +18,8 @@ export function botUrl(path: string, botId: string): string {
   return BASE + path + (path.includes('?') ? '&' : '?') + 'botId=' + encodeURIComponent(botId)
 }
 
-export async function fetchBots(): Promise<readonly string[]> {
-  return (await readJson<{ bots: string[] }>(await fetch(BASE + '/api/bots'), '读取 Bot')).bots
+export async function fetchBots(signal: AbortSignal): Promise<readonly PanelBot[]> {
+  return (await readJson<{ bots: PanelBot[] }>(await fetch(BASE + '/api/bots', { signal }), '读取 Bot')).bots
 }
 
 /** One config row as `GET /api/settings` reports it. */

@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { StandaloneWorkerAgent } from '@super110/core'
+import { presentFileTool } from './present.ts'
 import { NearBotBridge } from './source.ts'
 import { NearBotWorker } from './worker.ts'
 
@@ -15,6 +16,10 @@ export function apply(ctx: Context): void {
   if (!url || !token || !sessionId || !home) throw new Error('NearBot Worker runtime environment is incomplete')
   delete process.env.NEARBOT_WORKER_TOKEN
   const agent = new StandaloneWorkerAgent(ctx, sessionId, join(home, 'worker-workspace'), (scope) => {
+    scope.tools.register(presentFileTool(async ({ path }, agentId, signal) => {
+      if (agentId !== sessionId || path === undefined) throw new Error('A file path from this Worker Session is required')
+      return worker.presentFile(path, home, signal)
+    }, true))
     scope.tools.register(defineTool({
       name: 'super110_nearbot_artifact',
       description: 'Publish a UTF-8 text artifact to the Worker Session. Use a descriptive filename, e.g. findings.md.',
@@ -37,8 +42,8 @@ export function apply(ctx: Context): void {
     }))
   })
   const warn = (message: string) => console.warn('[super110/nearbot/worker]', message)
-  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal) =>
-    agent.run(body, publish, signal), warn)
+  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal, step) =>
+    agent.run(body + '\n\n要交付给用户的文件，请在汇报前用 super110_nearbot_present_file 上传到当前 Session，不要只贴沙盒路径。', publish, signal, step), warn)
   ctx.effect(() => {
     void worker.start()
     return async () => {

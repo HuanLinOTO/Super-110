@@ -1,8 +1,11 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
 import { NearBotControl } from './control.ts'
+import { presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
 
 export const name = 'super110-nearbot'
@@ -40,6 +43,11 @@ export function apply(ctx: Context, config: Config): void {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
+  ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
+    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND)
+    if (!(source instanceof NearBotSource)) throw new Error('No unambiguous NearBot connection for this session')
+    return source.presentFile(input, process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), signal)
+  })))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'super110_nearbot_request_approval',
     description: '在当前 Bot 的 NearBot Inbox 创建一项人工审批提议。不执行提议的操作。',

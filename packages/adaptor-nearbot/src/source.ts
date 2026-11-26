@@ -28,8 +28,22 @@ export interface WorkerResultCommand {
   requestId: string
   status: 'completed' | 'failed' | 'blocked'
   body: string
+  /** Why a blocked Worker stopped: it lacks something, or waits for a decision. */
+  milestone?: 'blocked' | 'decision'
   artifacts?: WorkerArtifact[]
   files?: FileReference[]
+}
+
+/** A milestone a Worker reported while it keeps working. */
+export interface WorkerMilestoneCommand {
+  type: 'worker.milestone'
+  id: string
+  leaseId: string
+  botId: string
+  sessionId: string
+  requestId: string
+  milestone: 'progress' | 'pr_opened'
+  body: string
 }
 
 export interface PeerMessageCommand {
@@ -44,7 +58,7 @@ export interface PeerMessageCommand {
   replyToId?: string
 }
 
-export type BridgeCommand = MessageCommand | WorkerResultCommand | PeerMessageCommand |
+export type BridgeCommand = MessageCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
@@ -83,11 +97,17 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
+      typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
+      (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
+    return { type, id, leaseId, botId, sessionId, requestId, milestone, body }
+  }
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
     const envelope: WorkerResultCommand = { type, id, leaseId, botId, sessionId, requestId, status, body }
+    if (status === 'blocked' && (milestone === 'blocked' || milestone === 'decision')) envelope.milestone = milestone
     if (files === undefined || (Array.isArray(files) && files.every(isFileReference))) {
       if (files !== undefined) envelope.files = files
       if (artifacts === undefined) return envelope

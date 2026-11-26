@@ -684,6 +684,13 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     type: 'command.ack', commandId: 'late-first-result', leaseId: failedAttempt.leaseId, ok: true,
   }))
   expect(resumedBot.getTicket(retried)?.stage).not.toBe('person/review')
+  f.queue.push({ type: 'worker.milestone', id: 'second-pr', leaseId: 'pr-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'pr_opened', body: 'Opened https://github.com/o/r/pull/9' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'second-pr', leaseId: 'pr-lease', ok: true }))
+  expect(resumedBot.listTicketReports(retried).at(-1)).toMatchObject({
+    kind: 'progress', milestone: 'pr_opened', text: 'Opened https://github.com/o/r/pull/9',
+  })
+  expect(resumedBot.getTicket(retried)?.status).toBe('open')
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))

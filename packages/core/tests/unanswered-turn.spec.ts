@@ -266,7 +266,7 @@ describe('a turn that ends without using the tool', () => {
     const dispatch = h.definitions.get('super110_dispatch')!
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'ask' }))
     const { ticket_id } = await dispatch.execute({ goal: '查请求' })
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     initial.resolve({ stopReason: 'completed', output: [] })
     expect(await h.reply.execute({ text: '要哪种格式？', ticket_id })).toMatchObject({ ok: true })
     h.goIdle()

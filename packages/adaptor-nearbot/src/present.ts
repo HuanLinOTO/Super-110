@@ -74,7 +74,7 @@ export function presentFileTool(present: (input: { path?: string; fileId?: strin
     name: 'super110_nearbot_present_file',
     description: worker
       ? '将 Worker 工作目录中的交付文件上传到 NearBot Session，并把文件 ID 交给 Bot。应先用此工具上传，再汇报结果；不要只贴沙盒路径。'
-      : '将用户要拿到的文件以卡片呈现在当前 NearBot 聊天，不要只贴沙盒路径。使用 Worker 报告中的 file_id 或 Bot 输出文件的 path；呈现后再用 super110_reply 回复。',
+      : '将用户要拿到的文件以卡片呈现在当前 NearBot 聊天，文件卡显示在本轮答复下方。先用 super110_reply 发出答复，再调用本工具；使用 Worker 报告中的 file_id 或 Bot 输出文件的 path，不要只贴沙盒路径。',
     parameters: {
       path: { type: 'string', ...(worker ? { required: true as const } : {}), description: worker
         ? 'Worker 工作目录中的文件路径，可以是相对路径或绝对路径。'

@@ -330,7 +330,7 @@ export class NearBotBridge {
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
   readonly replyByteLimit = NEARBOT_TEXT_LIMIT
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。Worker 报的进展和开了的 PR 会自己显示在聊天里，不必转述；Worker 卡住或等拍板时，仍要用 super110_reply 带 ticket_id 把问题发给用户。承诺之后回报结果时，用 super110_nearbot_promise 记录结果和截止时间；有关联的 Worker 时附上其 session ID。用户要求定期执行任务时，用 super110_nearbot_create_schedule。'
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_reply 发出完整答复，再用 super110_nearbot_present_file 呈现文件卡（可用 Worker 报告中的 file_id）；文件卡显示在答复下方，不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。Worker 报的进展和开了的 PR 会自己显示在聊天里，不必转述；Worker 卡住或等拍板时，仍要用 super110_reply 带 ticket_id 把问题发给用户。承诺之后回报结果时，用 super110_nearbot_promise 记录结果和截止时间；有关联的 Worker 时附上其 session ID。用户要求定期执行任务时，用 super110_nearbot_create_schedule。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
@@ -629,4 +629,13 @@ export function sessionSource(
 ): NearBotSource | undefined {
   const source = service.sourceForSession(sessionId, NEARBOT_KIND, options)
   return source instanceof NearBotSource ? source : undefined
+}
+
+/**
+ * The NearBot chat a resident session may present files to: the one its
+ * current turn answers. A file card belongs below the answer it accompanies,
+ * so the turn stays open for presentation after its conclusion went out.
+ */
+export function presentationSource(service: Super110, sessionId: string): NearBotSource | undefined {
+  return sessionSource(service, sessionId, { requireCurrentTurn: true, channel: 'session', allowRepliedTurn: true })
 }

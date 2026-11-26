@@ -60,6 +60,7 @@ export interface PeerMessageCommand {
 
 export type BridgeCommand = MessageCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
+  { type: 'bot.update'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string }; clearModel?: true } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
 interface BindingCredentials extends Credentials {
@@ -97,7 +98,7 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -126,8 +127,10 @@ function readCommand(raw: unknown): BridgeCommand {
       return { ...envelope, type, fromBotId, fromBotName, threadId, body, ...(replyToId === undefined ? {} : { replyToId }) }
     }
     if (type === 'bot.delete') return { ...envelope, type }
-    if (type === 'bot.create' && typeof name === 'string' && typeof persona === 'string') {
+    if ((type === 'bot.create' || type === 'bot.update') && typeof name === 'string' && typeof persona === 'string') {
       const peer = typeof peerToken === 'string' ? { peerToken } : {}
+      if (type === 'bot.update' && clearModel === true && model === undefined) return { ...envelope, type, name, persona, ...peer, clearModel }
+      if (clearModel !== undefined) throw new Error('invalid NearBot model update')
       if (model === undefined) return { ...envelope, type, name, persona, ...peer }
       if (model && typeof model === 'object' && 'provider' in model && typeof model.provider === 'string' &&
           model.provider && 'model' in model && typeof model.model === 'string' && model.model) {
@@ -166,7 +169,7 @@ export class NearBotBridge {
   link: SourceStatus['link'] = 'down'
   detail: string | undefined
 
-  constructor(private readonly config: Credentials) {
+  constructor(private readonly config: Credentials, private readonly canClearModel = false) {
     let url: URL
     try {
       url = new URL(config.url)
@@ -251,6 +254,7 @@ export class NearBotBridge {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
+          ...(this.canClearModel && path === 'commands' ? { 'NearBot-Model-Clear': '1' } : {}),
           ...(peerToken === undefined ? {} : { 'X-NearBot-Peer-Token': peerToken }),
           ...(body === undefined || contentType === undefined ? {} : { 'Content-Type': contentType }),
         },

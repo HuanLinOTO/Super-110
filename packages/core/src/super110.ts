@@ -72,6 +72,7 @@ export class Super110 extends Service {
   readonly bots = {
     list: (): readonly string[] => [...this.entries.keys()],
     get: (id: string): Orchestrator | undefined => this.entries.get(id)?.core,
+    name: (id: string): string | undefined => this.entries.get(id)?.config.name,
     create: (input: BotConfig, workerSpawner?: WorkerSpawner): Promise<Orchestrator> => this.mutate(async () => {
       const config = BotConfig(input)
       if (this.entries.has(config.id)) throw new Error('super110: duplicate Bot id: ' + config.id)
@@ -95,9 +96,9 @@ export class Super110 extends Service {
       await entry.core.session.updateProfile({
         botName: config.name,
         persona: config.persona ?? this.options.config.persona,
-        model: config.model ?? entry.config.model,
+        model: config.model,
       })
-      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model ?? entry.config.model })
+      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model })
       return entry.core
     }),
     remove: (id: string, preserveRemoteWorkers = false): Promise<boolean> => this.mutate(async () => {

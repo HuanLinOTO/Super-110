@@ -180,9 +180,15 @@ export class Orchestrator {
    * asked nothing and the group that did is left reading silence.
    */
   private turnThreads: readonly ThreadRef[] = []
+  private turnReplied = false
 
   private get turnThread(): ThreadRef | undefined {
-    return this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+    return !this.turnReplied && this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+  }
+
+  private startTurn(threads: readonly ThreadRef[]): void {
+    this.turnThreads = threads
+    this.turnReplied = false
   }
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
@@ -475,8 +481,9 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string, allowRepliedTurn = false): Source | undefined {
     if (requireCurrentTurn) {
+      if (this.turnReplied && !allowRepliedTurn) return undefined
       const first = this.turnThreads[0]
       if (first === undefined || !this.turnThreads.every((thread) =>
         thread.source === kind && thread.instance === first.instance && (channel === undefined || thread.channel === channel))) {
@@ -1017,7 +1024,7 @@ export class Orchestrator {
     if (this.spawner.remote && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
-    this.turnThreads = [trigger.thread]
+    this.startTurn([trigger.thread])
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
@@ -1232,7 +1239,7 @@ export class Orchestrator {
     }
     const agent = this.superSession.peek()
     if (agent === undefined) return
-    this.turnThreads = threads
+    this.startTurn(threads)
     // A notice starts a turn too, so the watchdog's clock for "how long has
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
@@ -1319,7 +1326,7 @@ export class Orchestrator {
     this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
-    this.turnThreads = []
+    this.startTurn([])
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -1632,7 +1639,7 @@ export class Orchestrator {
     this.awaitingReply.delete(address)
     this.dispatchRequests.delete(address)
     if (this.turnThreads.every((target) => replyAddress(target) === address || this.settledReplies.has(replyAddress(target)))) {
-      this.turnThreads = []
+      this.turnReplied = true
     }
     this.closeDelivered(thread)
   }

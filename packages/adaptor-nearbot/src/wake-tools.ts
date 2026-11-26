@@ -68,7 +68,9 @@ export function registerWakeTools(ctx: Context): void {
         render: (_args, output) => [{ type: 'text', text: JSON.stringify(output) }],
       },
       async execute(args, exec) {
-        const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
+        const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND, {
+          requireCurrentTurn: true, channel: 'session', allowRepliedTurn: action === 'promise.update',
+        })
         if (!(source instanceof NearBotSource)) return { ok: false, message: 'A current NearBot user chat is required.' }
         try {
           return { ok: true, result: await source.manageWake(action, { ...args, ...data }, exec?.signal) }

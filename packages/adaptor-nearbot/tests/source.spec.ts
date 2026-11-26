@@ -12,6 +12,7 @@ import { maxPresentedBytes, type FileReference } from '../src/present.ts'
 import { NearBotBridge, NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
 import { NearBotWorker } from '../src/worker.ts'
 import { NearBotWorkerSpawner } from '../src/worker-spawner.ts'
+import { registerWakeTools } from '../src/wake-tools.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -98,6 +99,8 @@ async function wire() {
     events.push(event)
     if (event.type === 'bot.wake.promise.create') {
       res.writeHead(201).end(JSON.stringify({ id: 'promise-1', ...event.wake }))
+    } else if (event.type === 'bot.wake.promise.update') {
+      res.writeHead(200).end(JSON.stringify(event.wake))
     } else if (event.type === 'bot.message.send') {
       res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
     } else if (event.type === 'worker.task.update') {
@@ -340,6 +343,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
   const statuses = new Map<string, (args: { ticket_id: string; artifact_name?: string }) => Promise<unknown>>()
+  type WakeTool = (args: Record<string, string>, exec: { agent: { id: string } }) => Promise<unknown>
+  const wakeTools = new Map<string, WakeTool>()
   type StorageTable = {
     size: number
     entries: () => IterableIterator<[string, unknown]>
@@ -423,6 +428,13 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       ...(configuredBotId === undefined ? {} : { bots: [{ id: configuredBotId, name: 'Static configuration' }] }),
     }) })
     core.registerSource(nearBotFactory())
+    registerWakeTools({
+      super110: core,
+      effect: (register: () => unknown) => register(),
+      tools: { register: (tool: { name: string; execute: WakeTool }) => {
+        wakeTools.set(tool.name, tool.execute)
+      } },
+    } as unknown as Context)
     await core.start()
     const control = new NearBotControl(core, f.credentials, (message) => f.logs.push(message))
     void control.start()
@@ -867,6 +879,18 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     body: 'The report is complete.\n\nNot fully verified: The Worker did not supply evidence.',
   })
   expect(resetBot.getTicket(promisedTicket)?.status).toBe('ended')
+  const exec = { agent: { id: resetSession } }
+  const revised = '2026-11-27T12:00:00Z'
+  expect(await wakeTools.get('super110_nearbot_redate_promise')!({ id: 'promise-1', dueAt: revised }, exec))
+    .toMatchObject({ ok: true })
+  expect(await wakeTools.get('super110_nearbot_close_promise')!({ id: 'promise-1' }, exec))
+    .toMatchObject({ ok: true })
+  expect(f.events.slice(-2)).toEqual([
+    { type: 'bot.wake.promise.update', botId: resetBotId, wake: { id: 'promise-1', dueAt: revised } },
+    { type: 'bot.wake.promise.update', botId: resetBotId, wake: { id: 'promise-1', closed: true } },
+  ])
+  expect(await wakeTools.get('super110_nearbot_create_schedule')!({ kind: 'interval', expression: '1m', prompt: 'Check the report' }, exec))
+    .toMatchObject({ ok: false })
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,

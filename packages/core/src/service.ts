@@ -367,7 +367,11 @@ export class Orchestrator {
       permissionPreset: config.permissionPreset,
       agentPreset: config.superAgentPreset,
       situationalContext: () => this.situationalContext(),
-      channelStyle: () => renderChannelStyle(this.lastThread?.source),
+      channelStyle: () => {
+        const thread = this.lastThread
+        const source = thread === undefined ? undefined : this.sources.get(thread.source, thread.instance)
+        return source?.channelStyle ?? renderChannelStyle(thread?.source)
+      },
       selfIdentity: () => this.selfIdentities(),
       installTools: (agentCtx) => {
         this.applySupervisorBoundary(agentCtx)
@@ -1039,7 +1043,7 @@ export class Orchestrator {
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
     this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
-    if (this.spawner.remote && trigger.thread.source === 'nearbot') {
+    if (this.spawner.remote) {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
     this.turnThread = trigger.thread
@@ -1559,7 +1563,7 @@ export class Orchestrator {
   }
 
   private workerContinuation(ticket: Ticket | undefined, thread: ThreadRef): DispatchRequest['continuation'] {
-    if (thread.source !== 'nearbot' || ticket?.status !== 'ended' || ticket.ended?.by !== 'super' ||
+    if (ticket?.status !== 'ended' || ticket.ended?.by !== 'super' ||
       ticket.workerSessionId === undefined ||
       !ticket.threads.some((entry) => !entry.contextOnly && entry.key === threadKey(thread))) return undefined
     const report = ticket.reports.at(-1)
@@ -1577,7 +1581,7 @@ export class Orchestrator {
   }
 
   private continuations(thread: ThreadRef | undefined): string[] {
-    if (!this.spawner.remote || thread?.source !== 'nearbot') return []
+    if (!this.spawner.remote || thread === undefined) return []
     const completed = this.board.list({ status: 'ended', thread })
       .filter((ticket) => this.workerContinuation(ticket, thread) !== undefined)
       .sort((a, b) => b.updatedAt - a.updatedAt)

@@ -44,7 +44,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
-    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true })
+    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
     if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')
     return source.presentFile(input, process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), signal)
   })))

@@ -17,7 +17,7 @@ import type { ReplyInput, ReplyKind, ReplyResult } from '../outbound/reply.ts'
 
 export interface ReplyToolOptions {
   readonly orchestrator: {
-    send(input: ReplyInput, ticketId?: string): Promise<ReplyResult | { readonly ok: false; readonly reason: string; readonly message: string }>
+    send(input: ReplyInput, tickets?: string | readonly string[]): Promise<ReplyResult | { readonly ok: false; readonly reason: string; readonly message: string }>
   }
   /**
    * The conversation the current turn was woken for — where a reply goes when
@@ -67,6 +67,11 @@ export function replyTool(options: ReplyToolOptions) {
       ticket_id: {
         type: 'string',
         description: '结论或澄清问题出自哪张票。发送 Worker 结果或澄清问题时，请明确指定票据号。',
+      },
+      ticket_ids: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '同一条用户答复澄清了多张票时，等这些票都有结果后，用一条结论合并交付；这里填写全部票号，不要同时使用 ticket_id。',
       },
       verification_verdict: {
         type: 'string',
@@ -154,6 +159,9 @@ export function replyTool(options: ReplyToolOptions) {
         }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind
+      if (args.ticket_ids !== undefined && (args.ticket_id !== undefined || kind !== 'conclusion')) {
+        return { ok: false, reason: 'invalid-ticket-selection', message: 'ticket_ids 只用于合并结论，不可与 ticket_id 同用。' }
+      }
       const verdict = args.verification_verdict
       const result = await options.orchestrator.send({
         thread,
@@ -167,7 +175,7 @@ export function replyTool(options: ReplyToolOptions) {
             ...(args.verified_evidence === undefined ? {} : { evidence: args.verified_evidence }),
           },
         }),
-      }, args.ticket_id?.trim())
+      }, args.ticket_ids?.map((id) => id.trim()) ?? args.ticket_id?.trim())
       if (!result.ok) return { ok: false, reason: result.reason, message: result.message }
       // A conclusion closes the conversation's debt; a progress line does not —
       // a person who got "还在查" has not been answered yet.

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
-import type { ThreadRef } from '../src/domain/model.ts'
+import { replyAddress, threadKey, type ThreadRef } from '../src/domain/model.ts'
 import { renderInbound } from '../src/prompt/persona.ts'
 import type { InboundEvent, OutboundMessage, SourceFactory, SourceHost } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
@@ -398,6 +398,38 @@ describe('reply routing when several conversations wait', () => {
       ticket_id: questionId, message: '用纯文本', reply_to: 'mem:default:group:100#reply=answer',
     })).toMatchObject(isQuestion ? { ok: true } : { ok: false, reason: 'not-awaiting-answer' })
     questionTurn.resolve({ stopReason: 'completed', output: [] })
+  })
+
+  it('delivers both Worker results in the one conclusion for a shared clarification answer', async () => {
+    const h = await readyWith({ listenMode: 'denylist', listen: [] }, undefined, 'nearbot')
+    const answer: ThreadRef = { source: 'nearbot', instance: 'default', channel: 'session', channelId: 'chat', replyToMessageId: 'answer' }
+    await h.service.ingest('nearbot', 'default', event(answer, { eventId: 'answer' }))
+    const board = h.service['board']
+    const question = { kind: 'blocked', text: 'Which version?', at: Date.now() } as const
+    const ids = ['tk-1', 'tk-2']
+    for (const id of ids) {
+      const request = { ...answer, replyToMessageId: id }
+      board.create({
+        id, goal: id, status: 'open', priority: 'normal', budget: { maxTurns: 30, wallMs: 600_000 },
+        threads: [{ key: threadKey(request), thread: request, awaitingFollowup: question }],
+        originTriggerId: id, workerResultId: id, workerQuestionResultId: id,
+        clarificationDelivery: { thread: answer, planOffset: 0 },
+      })
+      board.acceptFollowup(id)
+      board.update(id, (ticket) => ({ ...ticket, workerQuestionResultId: undefined }))
+    }
+    board.report(ids[0]!, { kind: 'ready', text: 'Published the release.', at: Date.now() })
+    const reply = { to: replyAddress(answer), verification_verdict: 'unverified', verification_notes: 'No independent evidence.' }
+    expect(await h.reply.execute({ ...reply, text: 'Published the release.', ticket_id: ids[0] }))
+      .toMatchObject({ ok: false, reason: 'shared-answer-in-progress' })
+    board.report(ids[1]!, { kind: 'ready', text: 'Updated the changelog.', at: Date.now() })
+    expect(await h.reply.execute({ ...reply, text: 'Published the release.', ticket_id: ids[0] }))
+      .toMatchObject({ ok: false, reason: 'shared-answer-needs-all-tickets' })
+    expect(h.delivered).toHaveLength(0)
+    expect(await h.reply.execute({ ...reply, text: 'Published the release and updated the changelog.', ticket_ids: ids }))
+      .toMatchObject({ ok: true })
+    expect(h.delivered.map(({ thread }) => thread.replyToMessageId)).toEqual(['answer'])
+    expect(ids.map((id) => board.get(id)?.status)).toEqual(['ended', 'ended'])
   })
 
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {

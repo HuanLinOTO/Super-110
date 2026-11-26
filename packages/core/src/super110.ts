@@ -205,7 +205,7 @@ export class Super110 extends Service {
     if (requireCurrentTurn) return undefined
     const id = brandString<SessionId>(sessionId)
     for (const { core } of this.entries.values()) {
-      const source = core.sourceForDetached(id, kind)
+      const source = core.sourceForOwnedChild(id, kind)
       if (source !== undefined) return source
     }
     return undefined

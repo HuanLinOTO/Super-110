@@ -311,6 +311,52 @@ describe('Bot registry', () => {
     }
   })
 
+  it('routes a ticketed Worker to the right connection before dispatch links its session', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
+    let dispatch: ToolExecute | undefined
+    const { ctx } = makeService({ captureTools: (name, execute) => {
+      if (name === 'super110_dispatch') dispatch = execute
+    } })
+    const thread: ThreadRef = {
+      source: 'nearbot', instance: 'right', channel: 'session', channelId: 'chat', replyToMessageId: 'request',
+    }
+    const service = new Super110(ctx, { stateDir, config: config({
+      bots: [{ id: 'alpha' }], listen: ['nearbot:right:session:chat'],
+    }) })
+    let child: { id: string; owner: Agent } | undefined
+    Object.assign(ctx.agents, { isOwnedBy: (id: string, owner: Agent) => child?.id === id && child.owner === owner })
+    const beforeLink = Promise.withResolvers<{ linked: boolean; source?: string }>()
+    Object.assign(ctx, {
+      subagents: {
+        startActivation: async ({ childId = 'spawned-worker', request }: { childId?: string; request: { parent: Agent } }) => {
+          child = { id: childId, owner: request.parent }
+          beforeLink.resolve({
+            linked: service.botOfWorker(childId) !== undefined,
+            source: service.sourceForSession(childId, 'nearbot')?.instance,
+          })
+          return {
+            childId,
+            result: Promise.resolve({ stopReason: 'completed', output: [] }),
+            dispose: async () => { child = undefined },
+          }
+        },
+        interrupt() {},
+      },
+    })
+    try {
+      service.registerSource({ kind: 'nearbot', create: (instance) => ({ ...sourceOf(() => {})(instance), kind: 'nearbot' }) })
+      await service.start()
+      await service.startSource('nearbot', 'left', {}, 'alpha')
+      await service.startSource('nearbot', 'right', {}, 'alpha')
+      expect(await service.ingest('nearbot', 'right', event({ thread }))).toBe('woken')
+      await dispatch!({ goal: 'Prepare release notes' })
+      expect(await beforeLink.promise).toEqual({ linked: false, source: 'right' })
+    } finally {
+      await service.dispose()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it('routes a ticketless activation through its live owner without borrowing the resident turn', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     const { ctx } = makeService()

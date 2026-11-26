@@ -165,6 +165,11 @@ export function decideIngest(input: IngestGateInput): IngestDecision {
 
   if (trigger.origin === 'bot') return { action: 'drop', reason: 'self' }
   if (seen.has(trigger.id)) return { action: 'drop', reason: 'duplicate' }
+  if (trigger.origin === 'wake') {
+    return trigger.thread.source === 'nearbot' && trigger.thread.channel === 'session'
+      ? { action: 'wake' }
+      : { action: 'drop', reason: 'not-authorized' }
+  }
   if (!isListenedThread(trigger.thread, policy)) return { action: 'drop', reason: 'not-listening' }
   if (!maySpeak(trigger, policy)) return { action: 'drop', reason: 'not-authorized' }
 

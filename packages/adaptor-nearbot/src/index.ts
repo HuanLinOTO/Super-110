@@ -7,6 +7,7 @@ import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
 import { NearBotControl } from './control.ts'
 import { presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
+import { registerWakeTools } from './wake-tools.ts'
 
 export const name = 'super110-nearbot'
 export const inject = ['super110', 'tools']
@@ -43,6 +44,7 @@ export function apply(ctx: Context, config: Config): void {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
+  registerWakeTools(ctx)
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
     const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
     if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')

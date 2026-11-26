@@ -96,7 +96,9 @@ async function wire() {
       return
     }
     events.push(event)
-    if (event.type === 'bot.message.send') {
+    if (event.type === 'bot.wake.promise.create') {
+      res.writeHead(201).end(JSON.stringify({ id: 'promise-1', ...event.wake }))
+    } else if (event.type === 'bot.message.send') {
       res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
     } else if (event.type === 'worker.task.update') {
       const tickets = taskBoards.get(event.botId) ?? new Set<string>()
@@ -229,6 +231,29 @@ it('uploads Bot-local bytes without ending the chat turn and rejects unsafe path
   expect(f.events).toEqual([])
   await f.source.deliver(f.inbound[0]!.thread, { text: 'Attached.' })
   expect(f.events).toEqual([{ type: 'session.reply', commandId: 'file-turn', leaseId: 'file-lease', body: 'Attached.' }])
+})
+
+it('ingests Control wakes in their owed chat and replies through the leased command', async () => {
+  const f = await wire()
+  const wake = {
+    type: 'bot.wake',
+    id: 'timer-turn', leaseId: 'lease-1', botId: 'remote-bot', sessionId: 'owed-chat',
+    wake: { reason: 'schedule', scheduleId: 'schedule-1', scheduledAt: '2026-11-26T10:00:00Z', prompt: 'Summarize activity.' },
+  } as const
+  f.queue.push(wake, { ...wake, leaseId: 'lease-2' })
+  await f.source.start()
+  await vi.waitFor(() => expect(f.requests.filter((r) => r === 'POST /api/bridge/commands').length).toBeGreaterThan(2))
+  expect(f.inbound).toEqual([expect.objectContaining({
+    eventId: 'timer-turn', origin: 'wake',
+    sender: { id: 'nearbot-control', name: 'NearBot scheduler' },
+    text: expect.stringContaining('Summarize activity.'),
+    thread: { source: 'nearbot', instance: 'inbox', channel: 'session', channelId: 'owed-chat', replyToMessageId: 'timer-turn' },
+  })])
+  await f.source.deliver(f.inbound[0]!.thread, { text: 'Activity summarized.' })
+  expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'timer-turn', leaseId: 'lease-2', body: 'Activity summarized.' })
+  const promise = { outcome: 'Check again', dueAt: '2026-11-26T12:00:00Z' }
+  await expect(f.source.manageWake('promise.create', promise)).resolves.toMatchObject({ id: 'promise-1', ...promise })
+  expect(f.events).toContainEqual({ type: 'bot.wake.promise.create', botId: 'remote-bot', wake: promise })
 })
 
 it('receives a peer request distinctly from self traffic and sends a reply in the same thread', async () => {

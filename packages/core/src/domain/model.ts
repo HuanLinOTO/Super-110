@@ -139,9 +139,9 @@ export const triggerSchema = z.object({
    */
   replyTo: z.string().min(1).optional(),
   /**
-   * `bot` is self-traffic; `peer` is an authenticated message from a different Bot.
+   * `bot` is self-traffic; `peer` is an authenticated message from a different Bot; `wake` is a NearBot Control wake.
    */
-  origin: z.enum(['person', 'bot', 'peer']),
+  origin: z.enum(['person', 'bot', 'peer', 'wake']),
 })
 
 export type Trigger = z.infer<typeof triggerSchema>

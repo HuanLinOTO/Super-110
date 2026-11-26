@@ -1,22 +1,92 @@
 /**
- * The X11 desktop the computer-use model operates: xdotool for input, scrot
- * for screenshots, Chromium as the browser.
+ * The X11 desktop the computer-use model operates: xdotool for input, the
+ * Xvfb framebuffer for screenshots, Chromium as the browser.
+ *
+ * Xvfb started with `-fbdir` keeps its screen memory-mapped in a file in XWD
+ * format. Reading that file and encoding it as PNG here avoids a screenshot
+ * tool and the image-library dependency chain it would pull into the image.
  *
  * @module @super110/computer-use/desktop
  */
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { crc32, deflate } from 'node:zlib'
 import { planAction, type Screen } from './actions.ts'
 
 const run = promisify(execFile)
+const compress = promisify(deflate)
 const COMMAND_TIMEOUT_MS = 15_000
 const BROWSER_SETTLE_MS = 1500
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const XWD_HEADER_BYTES = 100
+const XWD_COLOR_BYTES = 12
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(data.length, 0)
+  head.write(type, 4, 'latin1')
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(data, crc32(head.subarray(4))), 0)
+  return Buffer.concat([head, data, crc])
+}
+
+function maskShift(mask: number): number {
+  let shift = 0
+  while (shift < 32 && ((mask >>> shift) & 1) === 0) shift++
+  return shift
+}
+
+/**
+ * Encode a 24- or 32-bit TrueColor ZPixmap XWD image (what Xvfb's `-fbdir`
+ * writes) as an RGB PNG.
+ *
+ * @param xwd - the XWD file contents.
+ * @returns the PNG bytes.
+ */
+export async function xwdToPng(xwd: Buffer): Promise<Buffer> {
+  if (xwd.length < XWD_HEADER_BYTES) throw new Error('The framebuffer is not a valid XWD image')
+  const field = (index: number) => xwd.readUInt32BE(index * 4)
+  const headerSize = field(0)
+  const width = field(4)
+  const height = field(5)
+  const littleEndian = field(7) === 0
+  const bitsPerPixel = field(11)
+  const bytesPerLine = field(12)
+  const masks = [field(14), field(15), field(16)]
+  const offset = headerSize + field(19) * XWD_COLOR_BYTES
+  if (field(1) !== 7 || field(2) !== 2 || bitsPerPixel !== 32 || width === 0 || height === 0 ||
+      masks.some((mask) => mask === 0) || offset + bytesPerLine * height > xwd.length) {
+    throw new Error('The framebuffer is not a 32-bit TrueColor XWD image')
+  }
+  const shifts = masks.map(maskShift)
+  const rowBytes = 1 + width * 3
+  const raw = Buffer.alloc(rowBytes * height)
+  for (let y = 0; y < height; y++) {
+    const source = offset + y * bytesPerLine
+    let target = y * rowBytes + 1
+    for (let x = 0; x < width; x++) {
+      const pixel = littleEndian ? xwd.readUInt32LE(source + x * 4) : xwd.readUInt32BE(source + x * 4)
+      raw[target++] = (pixel & masks[0]!) >>> shifts[0]!
+      raw[target++] = (pixel & masks[1]!) >>> shifts[1]!
+      raw[target++] = (pixel & masks[2]!) >>> shifts[2]!
+    }
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8 // bit depth
+  header[9] = 2 // truecolour
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', await compress(raw, { level: 6 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
 
 /** What the task loop needs from a desktop. */
 export interface Desktop {
@@ -32,6 +102,8 @@ export interface Desktop {
 export interface X11DesktopOptions {
   readonly display: string
   readonly screen: Screen
+  /** The XWD file Xvfb maps its screen to (`-fbdir`). */
+  readonly framebuffer: string
   /** Browser executable; it is started once and reused. */
   readonly browser: string
 }
@@ -59,13 +131,14 @@ export class X11Desktop implements Desktop {
   }
 
   async screenshot(signal: AbortSignal): Promise<Buffer> {
-    const path = join(tmpdir(), `super110-screen-${randomUUID()}.png`)
+    let xwd: Buffer
     try {
-      await this.exec('scrot', ['--overwrite', '--silent', path], signal)
-      return await readFile(path)
-    } finally {
-      await rm(path, { force: true })
+      xwd = await readFile(this.options.framebuffer, { signal })
+    } catch (error) {
+      signal.throwIfAborted()
+      throw new Error('The desktop is not running', { cause: error })
     }
+    return xwdToPng(xwd)
   }
 
   async perform(action: unknown, signal: AbortSignal): Promise<void> {

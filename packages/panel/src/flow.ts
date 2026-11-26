@@ -24,7 +24,7 @@ import type {
 } from './contract.ts'
 
 /** Verdicts that mean the gate woke something up. Everything else `dropped-*` is lead-up. */
-const TRIGGERS: ReadonlySet<string> = new Set(['woken', 'fanned-out'])
+const TRIGGERS: ReadonlySet<string> = new Set(['woken', 'fanned-out', 'command'])
 
 /** How many earlier messages one card may carry. */
 export const CONTEXT_LIMIT = 8

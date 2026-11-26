@@ -406,9 +406,21 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const html = '<h1>About Shiling</h1>'
   mkdirSync(join(workerHome, 'worker-workspace'), { recursive: true })
   writeFileSync(join(workerHome, 'worker-workspace', 'about-shiling.html'), html)
+  const cards = join(workerHome, 'super110', 'cards')
+  mkdirSync(cards, { recursive: true })
+  const cardPath = join(cards, 'card-test.png')
+  const cardBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/9sAAAAASUVORK5CYII=', 'base64')
+  writeFileSync(cardPath, cardBytes)
+  const privatePath = join(workerHome, 'private.yml')
+  writeFileSync(privatePath, 'private data')
+  const escapedCard = join(cards, 'symlink.png')
+  symlinkSync(privatePath, escapedCard)
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish, _signal, step) => {
     if (body.includes('Clarification — Q:')) {
       await worker.presentFile('about-shiling.html', workerHome)
+      await expect(worker.presentFile(privatePath, workerHome)).rejects.toThrow('presentable output directory')
+      await expect(worker.presentFile(escapedCard, workerHome)).rejects.toThrow('symbolic link')
+      await worker.presentFile(cardPath, workerHome)
       return { status: 'completed', body: 'The report is ready.' }
     }
     expect(body).toContain('Keep working on this ticket')
@@ -440,6 +452,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
   const upload = f.uploads[0]!
   expect(upload).toMatchObject({ path: '/api/bridge/files/worker.session.file', target: sessionId, body: Buffer.from(html) })
+  expect(f.uploads).toHaveLength(2)
+  expect(f.uploads[1]).toMatchObject({
+    path: '/api/bridge/files/worker.session.file', target: sessionId, body: cardBytes, file: { name: 'card-test.png' },
+  })
   const fileId = upload.file.id
   const modelId = resumedBot.session.sessionId!
   const nearBot = restarted.core.sourceForSession(modelId, 'nearbot') as NearBotSource

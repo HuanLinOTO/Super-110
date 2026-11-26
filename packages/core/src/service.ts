@@ -30,8 +30,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
-import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
-import { parseListSpec } from './domain/list-spec.ts'
+import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
@@ -56,6 +55,7 @@ import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
 import { WorkerSessionReader } from './agent/worker-session-reader.ts'
 import { SourceReader } from './source/reader.ts'
+import { ThreadDirectory } from './outbound/thread-directory.ts'
 import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView, WorkerPeekView } from './views.ts'
 
 
@@ -144,8 +144,7 @@ export class Orchestrator {
   private readonly superSession: SuperSession
   private readonly workerSessions: WorkerSessionReader
   private readonly reader: SourceReader
-  /** Threads this session has been spoken to in, keyed by thread key. */
-  private readonly threads = new Map<string, ThreadRef>()
+  private readonly directory: ThreadDirectory
   /** Route disposers, so stopping an instance also stops it receiving replies. */
   private readonly unbinds = new Map<string, () => void>()
   /** What each instance was started with, so {@link reconnectSource} can replay it. */
@@ -235,6 +234,12 @@ export class Orchestrator {
     this.pool = new WorkerPool(config.maxWorkers)
     this.replies = new ReplyOrchestrator(this.router)
 
+    this.directory = new ThreadDirectory({
+      ...(options.bot === undefined ? {} : { botId: this.botId }),
+      config: () => options.config,
+      boundSources: () => options.bot === undefined ? undefined : this.sourceConfigs,
+      awaitingReply: () => this.awaitingReply.values(),
+    })
     this.reader = new SourceReader({
       sources: this.sources,
       stateDir: options.stateDir,
@@ -324,9 +329,9 @@ export class Orchestrator {
           replyTool({
             orchestrator: { send: (reply, ticketId) => this.sendReply(reply, ticketId) },
             currentThread: () => this.turnThread,
-            resolveThread: (hint) => this.findReplyTarget(hint),
+            resolveThread: (hint) => this.directory.findReplyTarget(hint),
             awaiting: () => [...this.awaitingReply.values()],
-            addressable: () => this.replyTargets(),
+            addressable: () => this.directory.replyTargets(),
             onReplied: (thread, kind) => this.onReplied(thread, kind),
           }),
         )
@@ -370,14 +375,14 @@ export class Orchestrator {
         agentCtx.tools.register(historyTool({
           read: (thread, count) => this.reader.readHistory(thread, count),
           currentThread: () => this.lastThread,
-          resolveThread: (hint) => this.findThread(hint),
+          resolveThread: (hint) => this.directory.find(hint),
           defaultCount: 20,
           maxCount: 50,
         }))
         agentCtx.tools.register(forwardTool({
           read: (thread, forwardId) => this.reader.readForward(thread, forwardId),
           currentThread: () => this.lastThread,
-          resolveThread: (hint) => this.findThread(hint),
+          resolveThread: (hint) => this.directory.find(hint),
         }))
       },
     })
@@ -503,7 +508,7 @@ export class Orchestrator {
     // Conversations first: they are what every reply needs, and they are worth
     // restoring even when the board is empty.
     const remembered = this.persistence.loadThreads()
-    for (const record of remembered) this.threads.set(record.key, record.thread)
+    for (const record of remembered) this.directory.threads.set(record.key, record.thread)
     if (remembered.length > 0) {
       this.hostLog('info', `remembered ${remembered.length} conversation(s) from the last run`)
       this.lastThread = remembered[remembered.length - 1]?.thread
@@ -525,7 +530,7 @@ export class Orchestrator {
       const address = replyAddress(thread)
       if (this.settledReplies.has(address)) continue
       const key = threadKey(thread)
-      if (!this.threads.has(key)) this.threads.set(key, thread)
+      if (!this.directory.threads.has(key)) this.directory.threads.set(key, thread)
       this.awaitingReply.set(address, thread)
     }
     let restarted = 0
@@ -1646,7 +1651,7 @@ export class Orchestrator {
 
   private remember(thread: ThreadRef): void {
     this.lastThread = thread
-    this.threads.set(threadKey(thread), thread)
+    this.directory.threads.set(threadKey(thread), thread)
     // Written down as well as remembered: a conversation is the only address a
     // reply can go to, and losing every one of them on restart is how the bot
     // ends up telling a person "I cannot see that conversation" about a room it
@@ -1670,93 +1675,5 @@ export class Orchestrator {
   }> {
     if (this.spawner.remote) return Promise.resolve({ ok: false, output: '', reason: 'remote workers require a ticket' })
     return this.localSpawner.spawnDetached(job)
-  }
-
-  /**
-   * Every conversation this deployment may address.
-   *
-   * Two sources and no third: the threads this process has actually heard from,
-   * and the listening list in the config. The listening list is the deployment's
-   * own statement of where the bot belongs, so a conversation on it is
-   * addressable before anyone has spoken there — without that fallback "tell the
-   * owner" is impossible on a fresh boot, because nobody has messaged this
-   * process yet, and a model told "unknown target" has no way to fix it.
-   *
-   * A bare id in the list contributes nothing here: it does not say which
-   * instance or which kind of conversation, and the guess that used to fill those
-   * in ("whatever spoke last") is how a QQ group number became a Telegram chat.
-   * A conversation someone has written in is already in the map above; one that
-   * nobody has written in has to be named in full to be addressable.
-   *
-   * One list feeds both the resolver and the refusal message, so the model is
-   * never told "not allowed" and "available" about the same id.
-   *
-   * @returns the addressable threads, seen ones first.
-   */
-  private addressable(): ThreadRef[] {
-    const out = new Map<string, ThreadRef>()
-    const bound = this.options.bot === undefined ? undefined : this.sourceConfigs
-    for (const thread of this.threads.values()) {
-      if (bound === undefined || bound.has(threadOwner(thread))) out.set(threadKey(thread), thread)
-    }
-    // A denylist names conversations the bot must stay out of, so folding it into
-    // the addressable set would hand the model a target it may not speak in.
-    if ((this.options.config.listenMode ?? 'allowlist') === 'denylist') return [...out.values()]
-    for (const raw of this.options.config.listen ?? []) {
-      const parsed = parseListSpec(raw)
-      if (parsed?.source === undefined || parsed.instance === undefined || parsed.channel === undefined) continue
-      const thread: ThreadRef = {
-        ...(this.options.bot === undefined ? {} : { botId: this.botId }),
-        source: parsed.source,
-        instance: parsed.instance,
-        channel: parsed.channel,
-        channelId: parsed.channelId,
-      }
-      if (bound !== undefined && !bound.has(threadOwner(thread))) continue
-      const key = threadKey(thread)
-      if (!out.has(key)) out.set(key, thread)
-    }
-    return [...out.values()]
-  }
-
-  /**
-   * Resolve a model-supplied hint: the full address, or a short one it copied
-   * from somewhere older.
-   *
-   * The short forms (`group:100`, a bare `100`) are only an address when they
-   * point at exactly one conversation. A channel id is unique within a platform
-   * and nowhere else — a QQ group number is a number a Telegram private chat
-   * can also be — so two matches mean the hint names no room at all, and the
-   * honest answer is "unknown target, here is the list" rather than the room
-   * that happened to be remembered first.
-   */
-  private findThread(hint: string): ThreadRef | undefined {
-    const trimmed = hint.trim()
-    if (trimmed === '') return undefined
-    const short: ThreadRef[] = []
-    for (const thread of this.addressable()) {
-      if (threadLabel(thread) === trimmed || threadKey(thread) === trimmed) return thread
-      if (`${thread.channel}:${thread.channelId}` === trimmed || thread.channelId === trimmed) short.push(thread)
-    }
-    return short.length === 1 ? short[0] : undefined
-  }
-
-  private replyTargets(): ThreadRef[] {
-    const addressable = this.addressable()
-    const bound = new Set(addressable.map(threadKey))
-    return [
-      ...addressable.filter((thread) => thread.replyToMessageId === undefined),
-      ...[...this.awaitingReply.values()].filter((thread) => thread.replyToMessageId !== undefined && bound.has(threadKey(thread))),
-    ]
-  }
-
-  private findReplyTarget(hint: string): ThreadRef | undefined {
-    const targets = this.replyTargets()
-    const exact = targets.find((thread) => replyAddress(thread) === hint.trim())
-    if (exact !== undefined) return exact
-    const thread = this.findThread(hint)
-    if (thread?.replyToMessageId === undefined) return thread
-    const pending = targets.filter((target) => threadKey(target) === threadKey(thread))
-    return pending.length === 1 ? pending[0] : undefined
   }
 }

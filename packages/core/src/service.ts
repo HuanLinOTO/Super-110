@@ -978,7 +978,7 @@ export class Orchestrator {
 
     const peer = trigger.origin === 'peer'
     const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
-    const notice = scheduled ? '<notice>Authenticated NearBot wake; not a new message from the user.</notice>\n'
+    const notice = scheduled ? '<notice>Authenticated scheduled wake from the source; not a new message from the user.</notice>\n'
       : !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
       : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`

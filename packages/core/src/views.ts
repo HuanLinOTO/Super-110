@@ -35,9 +35,9 @@ export interface WorkerPeekView {
   readonly ticketId: string
   readonly goal: string
   readonly stage: string
-  /** Whether the ticket's assignment is running right now. */
+  /** Whether the remote Session or local assignment is running. */
   readonly running: boolean
-  /** Milliseconds since the ticket last heard anything from the worker. */
+  /** Milliseconds since the last known Worker activity. */
   readonly quietMs: number
   readonly latestReport?: { readonly kind: string; readonly text: string; readonly at: number }
   /** Recent session events, oldest first, each already trimmed. Empty when unreadable. */

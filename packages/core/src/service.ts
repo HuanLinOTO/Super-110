@@ -475,7 +475,10 @@ export class Orchestrator {
 
   sourceForWorker(sessionId: string, kind: string): Source | undefined {
     const ticket = this.board.ofWorker(sessionId)
-    if (ticket === undefined) return undefined
+    return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+  }
+
+  private sourceForTicket(ticket: Ticket, kind: string): Source | undefined {
     const instances = new Set(ticket.threads.map(({ thread }) => thread).filter((thread) => thread.source === kind).map((thread) => thread.instance))
     const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
     return candidates.length === 1 ? candidates[0] : undefined
@@ -496,9 +499,14 @@ export class Orchestrator {
     return this.onlySourceOfKind(kind)
   }
 
-  sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
+  sourceForOwnedChild(sessionId: SessionId, kind: string): Source | undefined {
     const parent = this.session.peek()
     if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    const ticketId = this.localSpawner.ticketForWorker(sessionId)
+    if (ticketId !== undefined) {
+      const ticket = this.board.get(ticketId)
+      return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+    }
     return this.onlySourceOfKind(kind)
   }
 
@@ -1149,12 +1157,23 @@ export class Orchestrator {
   }): Promise<boolean> {
     const ticket = this.dispatcher.remoteTicket(input.requestId, input.sessionId)
     if (ticket === undefined) return false
-    if (ticket !== 'stale' && ticket.status === 'open' && ticket.assignment?.status === 'running') {
-      const now = Date.now()
+    if (ticket === 'stale') return true
+    const now = Date.now()
+    if (ticket.status === 'open' && ticket.assignment?.status === 'running') {
       this.board.report(ticket.id, { kind: 'progress', text: input.body, at: now, milestone: input.milestone }, now)
       this.notifyWorkerReport(ticket, input.body, input.milestone)
-      await this.persistence.flush()
+    } else {
+      // The attempt's result overtook this milestone. File it into history
+      // ahead of that result, which stays the latest report and so keeps the
+      // stage and the reply; the result already woke Super.
+      this.board.update(ticket.id, (current) => {
+        const result = current.reports.at(-1)
+        const at = Math.min(now, result?.at ?? now)
+        const milestone = { kind: 'progress' as const, text: input.body, at, milestone: input.milestone }
+        return { ...current, reports: [...current.reports.slice(0, -1), milestone, ...current.reports.slice(-1)] }
+      }, undefined, now)
     }
+    await this.persistence.flush()
     return true
   }
 
@@ -1169,7 +1188,7 @@ export class Orchestrator {
         '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
         '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
       : milestone === 'pr_opened'
-        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他，本轮还要发结论就写进结论里。'
+        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他；当前信道不让推送进度就跳过。'
         : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
     const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)

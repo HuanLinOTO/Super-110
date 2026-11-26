@@ -29,7 +29,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
-import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
+import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact, WorkerFile } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
@@ -172,7 +172,11 @@ export class Orchestrator {
    * back from another, where "the only conversation waiting" is a room that
    * asked nothing and the group that did is left reading silence.
    */
-  private turnThread: ThreadRef | undefined
+  private turnThreads: readonly ThreadRef[] = []
+
+  private get turnThread(): ThreadRef | undefined {
+    return this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+  }
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -210,7 +214,11 @@ export class Orchestrator {
   private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
+  private readonly outgoingReplies = new Map<string, {
+    id: string
+    report: Report
+    review?: { text: string; workerVerification: 'verified' | 'unverified' }
+  } | null>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -363,7 +371,13 @@ export class Orchestrator {
         }
         agentCtx.tools.register(dispatchTool(shared))
         agentCtx.tools.register(statusTool(shared))
-        agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
+        agentCtx.tools.register(peekTool({ peek: (id, signal) => {
+          const thread = this.turnThread
+          if (this.spawner.remote && (thread === undefined || !this.board.get(id)?.threads.some(
+            (entry) => !entry.contextOnly && entry.key === threadKey(thread),
+          ))) return Promise.resolve(undefined)
+          return this.peekWorker(id, 10, signal)
+        } }))
         agentCtx.tools.register(cancelTool(shared))
         agentCtx.tools.register(tellTool({
           dispatcher: {
@@ -461,10 +475,18 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string, requireCurrentTurn = false): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string): Source | undefined {
+    if (requireCurrentTurn) {
+      const first = this.turnThreads[0]
+      if (first === undefined || !this.turnThreads.every((thread) =>
+        thread.source === kind && thread.instance === first.instance && (channel === undefined || thread.channel === channel))) {
+        return undefined
+      }
+      return this.sources.get(kind, first.instance)
+    }
     const source = this.turnThread
     if (source?.source === kind) return this.sources.get(kind, source.instance)
-    return requireCurrentTurn ? undefined : this.onlySourceOfKind(kind)
+    return this.onlySourceOfKind(kind)
   }
 
   sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
@@ -557,11 +579,13 @@ export class Orchestrator {
     status: 'completed' | 'failed' | 'blocked'
     body: string
     artifacts?: WorkerArtifact[]
+    files?: WorkerFile[]
   }): Promise<boolean> {
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
       (ticket) => this.notifyWorkerReport(ticket, input.body, true),
       input.artifacts,
+      input.files,
     )
     if (accepted) await this.persistence.flush()
     return accepted
@@ -952,9 +976,10 @@ export class Orchestrator {
     }
 
     const peer = trigger.origin === 'peer'
-    const peerNotice = !peer ? '' : trigger.thread.replyToMessageId === undefined
+    const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
+    const peerNotice = !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
-      : `<notice>Peer Bot request. To reply in this thread, give super110_nearbot_send_peer replyToId=${JSON.stringify(trigger.thread.replyToMessageId)}.</notice>\n`
+      : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
     const wake = createUserMessage(
       {
         content: [
@@ -1001,11 +1026,11 @@ export class Orchestrator {
     // derived from it: what is owed and what this turn is about are two facts,
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
-    if (!peer) this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
+    if (!peer || peerRequest) this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
     if (this.spawner.remote && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
-    this.turnThread = trigger.thread
+    this.turnThreads = [trigger.thread]
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
@@ -1055,7 +1080,7 @@ export class Orchestrator {
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
     const lines = tickets.map((ticket) => {
-      const targets = ticket.threads.filter(({ thread }) => thread.replyToMessageId !== undefined)
+      const targets = ticket.threads.filter(({ thread, contextOnly }) => !contextOnly && thread.replyToMessageId !== undefined)
         .map(({ thread }) => replyAddress(thread))
       return ticket.id + '（' + ticket.goal + '）' + (targets.length === 0 ? '' : ' reply_to: ' + targets.join('、'))
     }).join('、')
@@ -1065,14 +1090,15 @@ export class Orchestrator {
     // one of them to speak in.
     const threads = new Map<string, ThreadRef>()
     for (const ticket of tickets) {
-      for (const { thread } of ticket.threads) threads.set(replyAddress(thread), thread)
+      for (const { thread, contextOnly } of ticket.threads) {
+        if (!contextOnly) threads.set(replyAddress(thread), thread)
+      }
     }
-    const only = threads.size === 1 ? [...threads.values()][0] : undefined
-    this.notify(
+    this.notifyForThreads(
       '<notice>下属已经结束，结果还没交给人：' + lines +
-        '。用 super110_status 看它的报告，用 super110_reply 指定 ticket_id 把结果回给问你的人；已经回过的跳过。</notice>',
+        '。用 super110_status 指定 ticket_id 查看报告与证据，核对后再用 super110_reply 指定 ticket_id 和查验结论；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
-      only,
+      [...threads.values()],
     )
   }
 
@@ -1173,18 +1199,33 @@ export class Orchestrator {
    * @param limit - how many recent session events to describe.
    * @returns the view, or undefined when there is no such ticket.
    */
-  async peekWorker(id: string, limit = 10): Promise<WorkerPeekView | undefined> {
+  async peekWorker(id: string, limit = 10, signal?: AbortSignal): Promise<WorkerPeekView | undefined> {
     const ticket = this.board.get(id)
     if (ticket === undefined) return undefined
     const latest = ticket.reports.at(-1)
+    let running = ticket.assignment?.status === 'running'
+    let lastActivity = ticket.heartbeatAt
+    let recent: readonly string[] = []
+    if (!this.spawner.remote) {
+      recent = await this.workerSessions.lastEvents(ticket.workerSessionId, limit)
+    } else if (ticket.workerSessionId !== undefined && this.spawner.peek !== undefined) {
+      try {
+        const activity = await this.spawner.peek(ticket.workerSessionId, Math.max(1, Math.min(limit, 10)), signal)
+        running = activity.running
+        lastActivity = Math.max(lastActivity, ...activity.steps.map(({ recordedAt }) => recordedAt))
+        recent = activity.steps.map(({ title, status }) => status + ': ' + title.replace(/\s+/gu, ' ').trim())
+      } catch (error) {
+        if (!signal?.aborted) this.hostLog('warn', 'could not read remote Worker activity: ' + errorMessage(error))
+      }
+    }
     return {
       ticketId: ticket.id,
       goal: ticket.goal,
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
-      running: ticket.assignment?.status === 'running',
-      quietMs: Math.max(0, Date.now() - ticket.heartbeatAt),
+      running,
+      quietMs: Math.max(0, Date.now() - lastActivity),
       ...(latest === undefined ? {} : { latestReport: { kind: latest.kind, text: latest.text, at: latest.at } }),
-      recent: await this.workerSessions.lastEvents(ticket.workerSessionId, limit),
+      recent,
     }
   }
 
@@ -1202,12 +1243,16 @@ export class Orchestrator {
    * the default empty, which is the only honest answer for "say it somewhere".
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
-    if (thread?.botId !== undefined && thread.botId !== this.botId) {
+    this.notifyForThreads(text, summary, thread === undefined ? [] : [thread])
+  }
+
+  private notifyForThreads(text: string, summary: string | undefined, threads: readonly ThreadRef[]): void {
+    if (threads.some((thread) => thread.botId !== undefined && thread.botId !== this.botId)) {
       throw new Error('super110: notice belongs to another Bot')
     }
     const agent = this.superSession.peek()
     if (agent === undefined) return
-    this.turnThread = thread
+    this.turnThreads = threads
     // A notice starts a turn too, so the watchdog's clock for "how long has
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
@@ -1294,7 +1339,7 @@ export class Orchestrator {
     this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
-    this.turnThread = undefined
+    this.turnThreads = []
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -1524,6 +1569,7 @@ export class Orchestrator {
     if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
+    if (pending?.review !== undefined) reply = { ...reply, ...pending.review }
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
       const terminal = (entry: Ticket) => {
@@ -1546,7 +1592,34 @@ export class Orchestrator {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }
       const report = ticket?.reports.at(-1)
-      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
+      let reviewed: { text: string; workerVerification: NonNullable<ReplyInput['workerVerification']> } | undefined
+      if (report?.kind === 'ready' && ticket !== undefined) {
+        const review = reply.verification
+        if (!review?.notes || review.notes.length > 500) {
+          return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
+        }
+        const available = new Set([
+          ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+          ...(ticket.workerFiles ?? []).map(({ id }) => id),
+        ])
+        const cited = review.evidence ?? []
+        if (cited.some((item) => !available.has(item)) ||
+            (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
+          return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
+        }
+        const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
+        const label = zh
+          ? review.verdict === 'verified' ? '已核验' : '未完全核验'
+          : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
+        reviewed = {
+          text: [reply.text?.trim(), label + (zh ? '：' : ': ') + review.notes].filter(Boolean).join('\n\n'),
+          workerVerification: review.verdict,
+        }
+        reply = { ...reply, ...reviewed }
+      }
+      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined
+        ? { id: ticket.id, report, ...(reviewed === undefined ? {} : { review: reviewed }) }
+        : null)
     }
     try {
       const result = await this.replies.send(reply)
@@ -1569,8 +1642,8 @@ export class Orchestrator {
     if (kind !== 'conclusion') return
     this.awaitingReply.delete(address)
     this.dispatchRequests.delete(address)
-    if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
-      this.turnThread = undefined
+    if (this.turnThreads.every((target) => replyAddress(target) === address || this.settledReplies.has(replyAddress(target)))) {
+      this.turnThreads = []
     }
     this.closeDelivered(thread)
   }

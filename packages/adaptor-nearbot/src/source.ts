@@ -57,7 +57,7 @@ interface BindingCredentials extends Credentials {
 interface Pending {
   readonly sessionId: string
   leaseId: string
-  reply?: { readonly body: string; readonly thread: ThreadRef }
+  reply?: { readonly body: string; readonly thread: ThreadRef; readonly workerVerification?: OutboundMessage['workerVerification'] }
   sending?: Promise<void>
   delivered?: boolean
 }
@@ -255,7 +255,7 @@ export class NearBotBridge {
 
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本结论；不要用它发进度或附件。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
@@ -322,7 +322,7 @@ export class NearBotSource implements Source {
       const reply = known.reply
       if (reply !== undefined && !known.delivered) {
         await known.sending?.catch(() => {})
-        if (await this.sendReply(command.id, known, reply.body)) this.host.onReplyDelivered?.(reply.thread)
+        if (await this.sendReply(command.id, known, reply)) this.host.onReplyDelivered?.(reply.thread)
       }
       return
     }
@@ -434,15 +434,16 @@ export class NearBotSource implements Source {
       throw new Error('NearBot accepts one plain-text conclusion per command, without progress or attachments')
     }
     const body = validateText(message.text ?? '', 'reply')
-    if (command.reply !== undefined && command.reply.body !== body) {
+    const workerVerification = message.workerVerification
+    if (command.reply !== undefined && (command.reply.body !== body || command.reply.workerVerification !== workerVerification)) {
       throw new Error('a different NearBot reply is already pending for this command')
     }
-    command.reply = { body, thread }
-    await this.sendReply(id, command, body)
+    command.reply = { body, thread, ...(workerVerification === undefined ? {} : { workerVerification }) }
+    await this.sendReply(id, command, command.reply)
     return { thread }
   }
 
-  private async sendReply(id: string, command: Pending, body: string): Promise<boolean> {
+  private async sendReply(id: string, command: Pending, { body, workerVerification }: NonNullable<Pending['reply']>): Promise<boolean> {
     if (command.delivered) return false
     if (command.sending !== undefined) {
       await command.sending
@@ -450,9 +451,16 @@ export class NearBotSource implements Source {
     }
     const signal = this.activeSignal()
     const sending = (async () => {
-      const res = await this.bridge.post('events', signal, 10_000, {
+      const event = {
         type: 'session.reply', commandId: id, leaseId: command.leaseId, body,
-      })
+      }
+      let res = await this.bridge.post('events', signal, 10_000,
+        workerVerification === undefined ? event : { ...event, workerVerification })
+      if (workerVerification !== undefined && res.status === 400) {
+        const problem = await res.json().catch(() => undefined) as { error?: string } | undefined
+        if (problem?.error !== 'invalid JSON body') throw new Error('NearBot reply returned HTTP 400')
+        res = await this.bridge.post('events', signal, 10_000, event)
+      }
       if (res.status !== 204) await this.bridge.fail(res, 'reply')
       command.delivered = true
       delete command.reply

@@ -36,6 +36,8 @@ import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
 import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/reply.ts'
 import { ReplyDrafts } from './outbound/reply-draft.ts'
+import { SlashCommands, type SlashAction, type SlashCatalog } from './inbound/slash.ts'
+import type { CommandResult } from '@deepseek-ai/dsh-commands'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
@@ -148,6 +150,7 @@ export class Orchestrator {
   private readonly router: SourceRouter
   private readonly seen = new SeenTriggers()
   private readonly replies: ReplyOrchestrator
+  private readonly slash: SlashCommands
   private readonly drafts = new ReplyDrafts({
     target: (to) => this.draftTarget(to),
     draft: (thread, text) => this.sources.get(thread.source, thread.instance)?.draft?.(thread, text),
@@ -238,6 +241,7 @@ export class Orchestrator {
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
     this.router = new SourceRouter(bot?.id)
+    this.slash = new SlashCommands(ctx)
 
     // Persistence first: the board's mutation hook is wired at construction, so
     // a ticket created in the first second of uptime is already durable.
@@ -975,6 +979,18 @@ export class Orchestrator {
     // and asking them for a path instead would be a bot pretending not to see.
     this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
 
+    // `/name` from an operator's own chat is DSH's gesture, not prose: a command
+    // runs against the resident session without waking the model, and a skill
+    // rides along with the message below.
+    const slash = trigger.origin === 'person' && trigger.text.trimStart().startsWith('/') &&
+      this.sources.get(kind, instance)?.runsCommands === true
+      ? await this.resolveSlash(trigger.text)
+      : undefined
+    if (slash?.kind === 'command') {
+      void this.runCommand(trigger.thread, slash.name, slash.run)
+      return this.finish(trigger, 'command')
+    }
+
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
     // conversation from re-litigating the request on every follow-up.
@@ -1087,8 +1103,45 @@ export class Orchestrator {
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
+    if (slash?.kind === 'skill') agent.followup(slash.message)
     if (called && !peer) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
     return this.finish(trigger, 'woken')
+  }
+
+  /** Resolve a slash line; a registry that cannot answer leaves it ordinary text. */
+  private async resolveSlash(text: string): Promise<SlashAction | undefined> {
+    try {
+      return await this.slash.resolve((await this.superSession.ensure()).agent, text)
+    } catch (error: unknown) {
+      this.hostLog('warn', 'slash command lookup failed; delivering the message as text: ' + errorMessage(error))
+      return undefined
+    }
+  }
+
+  /**
+   * Run one slash command and answer its message with the outcome, the way
+   * DSH's composer shows it. The model never sees the command.
+   */
+  private async runCommand(thread: ThreadRef, name: string, run: (signal: AbortSignal) => Promise<CommandResult>): Promise<void> {
+    let text: string
+    try {
+      const result = await run(AbortSignal.timeout(this.options.config.superTurnTimeoutMs))
+      text = result.text?.trim() || (result.kind === 'success' ? `Command /${name} completed.` : `Command /${name} failed.`)
+    } catch (error: unknown) {
+      this.hostLog('warn', `command /${name} failed: ${errorMessage(error)}`)
+      text = `Command /${name} could not be completed.`
+    }
+    try {
+      await this.router.deliver(thread, { text })
+    } catch (error: unknown) {
+      this.hostLog('warn', `command /${name} result was not delivered: ${errorMessage(error)}`)
+    }
+  }
+
+  /** Every slash command and user-invocable skill the resident session offers. */
+  async slashCatalog(): Promise<SlashCatalog> {
+    const agent = this.superSession.peek()
+    return agent === undefined ? { commands: [], skills: [] } : this.slash.catalog(agent)
   }
 
   private async remindUnansweredTurn(agent: Agent, thread: ThreadRef, wake: UserMessage['id']): Promise<void> {

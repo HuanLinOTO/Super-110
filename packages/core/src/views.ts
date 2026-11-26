@@ -64,4 +64,4 @@ export interface SourceHealthView {
 }
 
 /** What happened to one inbound event. */
-export type IngestOutcome = 'woken' | 'fanned-out' | `dropped-${DropReason}`
+export type IngestOutcome = 'woken' | 'fanned-out' | 'command' | `dropped-${DropReason}`

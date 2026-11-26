@@ -66,7 +66,7 @@ export function replyTool(options: ReplyToolOptions) {
       },
       ticket_id: {
         type: 'string',
-        description: '结论或澄清问题出自哪张票。发送澄清问题或多张票共享同一条用户消息时，必须用票据号明确指定。',
+        description: '结论或澄清问题出自哪张票。发送 Worker 结果或澄清问题时，请明确指定票据号。',
       },
       verification_verdict: {
         type: 'string',

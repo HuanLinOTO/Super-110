@@ -407,6 +407,12 @@ export interface WebServerService {
 export interface PanelBotRegistry {
   list(): readonly string[]
   get(id: string): PanelService | undefined
+  name(id: string): string | undefined
+}
+
+export interface PanelBot {
+  readonly id: string
+  readonly name: string
 }
 
 export interface PanelConnection {

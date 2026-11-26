@@ -12,6 +12,7 @@ import { maxPresentedBytes, type FileReference } from '../src/present.ts'
 import { NearBotBridge, NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
 import { NearBotWorker } from '../src/worker.ts'
 import { NearBotWorkerSpawner } from '../src/worker-spawner.ts'
+import { registerWakeTools } from '../src/wake-tools.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -38,6 +39,7 @@ async function wire() {
   const requests: string[] = []
   const auth: (string | undefined)[] = []
   const peerAuth: (string | undefined)[] = []
+  const modelClearCapabilities: (string | string[] | undefined)[] = []
   const logs: string[] = []
   let replyStatus = 204
   let legacyReplies = false
@@ -57,6 +59,7 @@ async function wire() {
       return
     }
     if (req.url === '/api/bridge/commands') {
+      modelClearCapabilities.push(req.headers['nearbot-model-clear'])
       const current = req.headers.authorization === 'Bearer ' + workerToken ? workerCommands.shift() : queue.shift()
       if (current === undefined) {
         hold = res
@@ -96,7 +99,11 @@ async function wire() {
       return
     }
     events.push(event)
-    if (event.type === 'bot.message.send') {
+    if (event.type === 'bot.wake.promise.create') {
+      res.writeHead(201).end(JSON.stringify({ id: 'promise-1', ...event.wake }))
+    } else if (event.type === 'bot.wake.promise.update') {
+      res.writeHead(200).end(JSON.stringify(event.wake))
+    } else if (event.type === 'bot.message.send') {
       res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
     } else if (event.type === 'worker.task.update') {
       const tickets = taskBoards.get(event.botId) ?? new Set<string>()
@@ -180,7 +187,7 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, token, logs, acknowledged, credentials,
+  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, modelClearCapabilities, token, logs, acknowledged, credentials,
     sessions, taskBoards, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
@@ -231,6 +238,29 @@ it('uploads Bot-local bytes without ending the chat turn and rejects unsafe path
   expect(f.events).toEqual([])
   await f.source.deliver(f.inbound[0]!.thread, { text: 'Attached.' })
   expect(f.events).toEqual([{ type: 'session.reply', commandId: 'file-turn', leaseId: 'file-lease', body: 'Attached.' }])
+})
+
+it('ingests Control wakes in their owed chat and replies through the leased command', async () => {
+  const f = await wire()
+  const wake = {
+    type: 'bot.wake',
+    id: 'timer-turn', leaseId: 'lease-1', botId: 'remote-bot', sessionId: 'owed-chat',
+    wake: { reason: 'schedule', scheduleId: 'schedule-1', scheduledAt: '2026-11-26T10:00:00Z', prompt: 'Summarize activity.' },
+  } as const
+  f.queue.push(wake, { ...wake, leaseId: 'lease-2' })
+  await f.source.start()
+  await vi.waitFor(() => expect(f.requests.filter((r) => r === 'POST /api/bridge/commands').length).toBeGreaterThan(2))
+  expect(f.inbound).toEqual([expect.objectContaining({
+    eventId: 'timer-turn', origin: 'wake',
+    sender: { id: 'nearbot-control', name: 'NearBot scheduler' },
+    text: expect.stringContaining('Summarize activity.'),
+    thread: { source: 'nearbot', instance: 'inbox', channel: 'session', channelId: 'owed-chat', replyToMessageId: 'timer-turn' },
+  })])
+  await f.source.deliver(f.inbound[0]!.thread, { text: 'Activity summarized.' })
+  expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'timer-turn', leaseId: 'lease-2', body: 'Activity summarized.' })
+  const promise = { outcome: 'Check again', dueAt: '2026-11-26T12:00:00Z' }
+  await expect(f.source.manageWake('promise.create', promise)).resolves.toMatchObject({ id: 'promise-1', ...promise })
+  expect(f.events).toContainEqual({ type: 'bot.wake.promise.create', botId: 'remote-bot', wake: promise })
 })
 
 it('receives a peer request distinctly from self traffic and sends a reply in the same thread', async () => {
@@ -318,6 +348,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
   const asks = new Map<string, (args: { ticket_id: string; question: string }) => Promise<unknown>>()
   const statuses = new Map<string, (args: { ticket_id: string; artifact_name?: string }) => Promise<unknown>>()
+  type WakeTool = (args: Record<string, string>, exec: { agent: { id: string } }) => Promise<unknown>
+  const wakeTools = new Map<string, WakeTool>()
   type StorageTable = {
     size: number
     entries: () => IterableIterator<[string, unknown]>
@@ -395,13 +427,20 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
           }), close: async () => {} })
         }
         return domains.get(name)
-      } } : undefined,
+      } } : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'default-provider', model: 'default-model' }) } : undefined,
     } as unknown as Context
     const core = new Super110(ctx, { stateDir, config: Config({
       listenMode: 'denylist', listen: [], watchdogIntervalMs: 500, maxWorkers: 2,
       ...(configuredBotId === undefined ? {} : { bots: [{ id: configuredBotId, name: 'Static configuration' }] }),
     }) })
     core.registerSource(nearBotFactory())
+    registerWakeTools({
+      super110: core,
+      effect: (register: () => unknown) => register(),
+      tools: { register: (tool: { name: string; execute: WakeTool }) => {
+        wakeTools.set(tool.name, tool.execute)
+      } },
+    } as unknown as Context)
     await core.start()
     const control = new NearBotControl(core, f.credentials, (message) => f.logs.push(message))
     void control.start()
@@ -424,6 +463,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const h = await mount()
   f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
+  expect(f.modelClearCapabilities[0]).toBe('1')
   expect(dispatchRequired.get(firstSession)).toContain('title')
   expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
   expect(f.events).toEqual([
@@ -606,6 +646,11 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     body: 'The report is ready.\n\nVerified: I checked the item in 明细.md against the request.',
   })
   await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('ended')), { timeout: 2400 })
+  f.queue.push({ type: 'bot.update', id: 'clear-model', leaseId: 'clear-lease', botId: create.botId, name: 'Updated', persona: 'Careful', clearModel: true })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'clear-model', leaseId: 'clear-lease', ok: true }))
+  expect(routes.get(firstSession)).toEqual({ provider: 'default-provider', model: 'default-model' })
+  expect(restarted.core.bots.get(create.botId)).toBe(resumedBot)
+  expect(JSON.parse(readFileSync(manifest, 'utf8')).bots.find((bot: { id: string }) => bot.id === create.botId)).not.toHaveProperty('model')
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id
@@ -703,9 +748,27 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     kind: 'progress', milestone: 'pr_opened', text: 'Opened https://github.com/o/r/pull/9',
   })
   expect(resumedBot.getTicket(retried)?.status).toBe('open')
+  const reportsAfterPr = resumedBot.listTicketReports(retried).length
+  f.queue.push({ type: 'worker.milestone', id: 'early-pr', leaseId: 'early-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: 'session-not-saved-yet', milestone: 'progress', body: 'Started' })
+  f.queue.push({ type: 'worker.milestone', id: 'second-pr', leaseId: 'pr-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'pr_opened', body: 'Opened https://github.com/o/r/pull/9' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'second-pr', leaseId: 'pr-relet', ok: true }))
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'command.ack', commandId: 'early-pr' }))
+  expect(resumedBot.listTicketReports(retried)).toHaveLength(reportsAfterPr)
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-lease', ok: true }))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-relet', ok: true }))
+  const settledReports = resumedBot.listTicketReports(retried)
+  expect(settledReports.filter((report) => report.text === 'Checks running')).toHaveLength(1)
+  expect(settledReports.at(-1)).toMatchObject({ kind: 'ready', text: 'Second attempt finished' })
+  expect(resumedBot.getTicket(retried)?.stage).toBe('person/review')
   f.workerAnnouncementWith(503)
   const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement', title: 'Cancel rejected Worker' })
   expect(resumedBot.getTicket(cancelledBeforeCreate)?.stage).toBe('person/failed')
@@ -852,6 +915,56 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       })
     }
   }
+  const runCount = calls.length
+  f.queue.push({ ...command('promised-request', 'main-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls).toHaveLength(runCount + 1))
+  const { ticket_id: promisedTicket } = await dispatches.get(resetSession)!({ goal: 'Check the report', title: 'Check report' })
+  const promisedRequest = promisedTicket + ':1'
+  const promisedWorker = f.sessions.get(promisedRequest)!.id
+  f.queue.push({ ...failedAttempt, botId: resetBotId, id: 'promised-result', status: 'completed',
+    body: 'The report is complete.', requestId: promisedRequest, sessionId: promisedWorker })
+  await vi.waitFor(() => expect(resetBot.getTicket(promisedTicket)?.stage).toBe('person/review'))
+  const wake = {
+    type: 'bot.wake', id: 'promise-finished', leaseId: 'promise-lease', botId: resetBotId, sessionId: 'session-1',
+    wake: { reason: 'promise.worker_finished', promiseId: 'promise-1', outcome: 'Check the report',
+      dueAt: '2026-11-26T12:00:00Z', workerSessionId: promisedWorker, workerStatus: 'completed' },
+  } as const
+  f.queue.push({ ...wake, id: 'unrelated-wake', wake: { ...wake.wake, workerSessionId: 'different-worker' } }, wake)
+  await vi.waitFor(() => expect(calls.at(-1)?.message).toMatchObject({
+    content: [expect.objectContaining({ text: expect.stringContaining('Worker session: ' + promisedWorker) })],
+  }))
+  const conclusion = {
+    text: 'The report is complete.', ticket_id: promisedTicket, verification_verdict: 'unverified',
+    verification_notes: 'The Worker did not supply evidence.',
+  } as const
+  const wakeTarget = 'nearbot:control-' + resetBotId + ':session:session-1#reply='
+  expect(await replies.get(resetSession)!({ ...conclusion, to: wakeTarget + 'unrelated-wake' }))
+    .toMatchObject({ ok: false, reason: 'unknown-ticket' })
+  expect(await replies.get(resetSession)!({ ...conclusion, to: wakeTarget + wake.id })).toMatchObject({ ok: true })
+  expect(f.events).toContainEqual({
+    type: 'session.reply', commandId: wake.id, leaseId: wake.leaseId, workerVerification: 'unverified',
+    body: 'The report is complete.\n\nNot fully verified: The Worker did not supply evidence.',
+  })
+  expect(resetBot.getTicket(promisedTicket)?.status).toBe('ended')
+  const exec = { agent: { id: resetSession } }
+  const revised = '2026-11-27T12:00:00Z'
+  expect(await wakeTools.get('super110_nearbot_redate_promise')!({ id: 'promise-1', dueAt: revised }, exec))
+    .toMatchObject({ ok: true })
+  expect(await wakeTools.get('super110_nearbot_close_promise')!({ id: 'promise-1' }, exec))
+    .toMatchObject({ ok: true })
+  expect(f.events.slice(-2)).toEqual([
+    { type: 'bot.wake.promise.update', botId: resetBotId, wake: { id: 'promise-1', dueAt: revised } },
+    { type: 'bot.wake.promise.update', botId: resetBotId, wake: { id: 'promise-1', closed: true } },
+  ])
+  expect(await wakeTools.get('super110_nearbot_create_schedule')!({ kind: 'interval', expression: '1m', prompt: 'Check the report' }, exec))
+    .toMatchObject({ ok: false })
+  const nextTurn = calls.length
+  f.queue.push({ ...command('after-promise', 'after-promise-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls).toHaveLength(nextTurn + 1))
+  expect(await replies.get(resetSession)!({ text: 'Another answer' })).not.toMatchObject({
+    reason: 'ambiguous-target',
+    candidates: expect.arrayContaining([{ reply_to: wakeTarget + 'promised-request' }]),
+  })
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,
@@ -869,7 +982,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...create, id: 'create-after-conflict', leaseId: 'r2' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'create-after-conflict', leaseId: 'r2', ok: true,
-  }))
+  }), { timeout: 5_000 })
   expect(f.logs).toContain('Skipping saved NearBot Bot ' + second.botId + ': ID is configured outside NearBot control')
   expect(shadowed.core.bots.get(second.botId)?.sourceForResident('nearbot')).toBeUndefined()
   expect(names.get(secondSession)).toBe('Static configuration')
@@ -877,7 +990,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toContainEqual({
     id: second.botId, name: second.name, persona: second.persona,
   })
-}, 10_000)
+}, 20_000)
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {
   const host = { ingest: async () => {}, log: () => {} }

@@ -8,7 +8,7 @@ import { NEARBOT_KIND, NearBotBridge, NearBotSource, truncateUtf8, type BridgeCo
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
 type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string; peerToken?: string }
-type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.delete' }>
+type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.update' | 'bot.delete' }>
 
 export class NearBotControl {
   private readonly bridge: NearBotBridge
@@ -25,7 +25,7 @@ export class NearBotControl {
     private readonly credentials: Credentials,
     private readonly warn: (message: string) => void,
   ) {
-    this.bridge = new NearBotBridge(credentials)
+    this.bridge = new NearBotBridge(credentials, true)
     this.statePath = join(service.stateDir, 'nearbot-bots.json')
   }
 
@@ -199,15 +199,19 @@ export class NearBotControl {
       return
     }
     if (command.type === 'worker.milestone') {
-      const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
-      if (bot === undefined || !await bot.acceptWorkerMilestone(command)) {
-        this.warn('NearBot Worker milestone has no active ticket; dropping it')
+      if (!this.applied.has(command.id)) {
+        const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
+        if (!await bot?.acceptWorkerMilestone(command)) {
+          this.warn('NearBot Worker milestone has no active ticket; leaving the command to re-lease')
+          return
+        }
+        await this.persist(command.id)
       }
       await this.ack(command)
       return
     }
     const { botId } = command
-    if (command.type === 'session.message' || command.type === 'bot.message') {
+    if (command.type === 'session.message' || command.type === 'bot.message' || command.type === 'bot.wake') {
       const bot = this.managed.has(botId) ? this.service.bots.get(botId) : undefined
       const source = bot?.sourceForResident(NEARBOT_KIND)
       if (!(source instanceof NearBotSource)) {
@@ -221,10 +225,12 @@ export class NearBotControl {
         }
         await this.ack(command)
       } else {
-        const { question } = command
+        const question = command.type === 'session.message' && command.question !== undefined
+          ? { ...command.question, answer: command.body }
+          : undefined
         await source.accept(command, (thread) => question === undefined
           ? bot?.recoverWorkerReply(thread) ?? false
-          : bot?.answerWorkerQuestion(question.workerSessionId, question.resultId, command.body, thread) ?? false)
+          : bot?.answerWorkerQuestion(question.workerSessionId, question.resultId, question.answer, thread) ?? false)
       }
       return
     }
@@ -241,8 +247,8 @@ export class NearBotControl {
         error = 'Bot ID is already configured outside NearBot control'
       } else {
         try {
-          if (command.type === 'bot.create') {
-            const model = command.model ?? this.managed.get(botId)?.model
+          if (command.type === 'bot.create' || command.type === 'bot.update') {
+            const model = command.type === 'bot.update' && command.clearModel ? undefined : command.model ?? this.managed.get(botId)?.model
             const peerToken = command.peerToken ?? this.managed.get(botId)?.peerToken
             await this.upsert({ id: botId, name: command.name, persona: command.persona, model, ...(peerToken === undefined ? {} : { peerToken }) })
           } else if (this.managed.has(botId)) {

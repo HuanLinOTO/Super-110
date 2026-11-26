@@ -77,6 +77,13 @@ import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView, Work
  * Naming a tool that is not registered is harmless — it simply never matches.
  */
 export const SUPERVISOR_ALLOW: readonly string[] = [
+  'super110_nearbot_promise',
+  'super110_nearbot_close_promise',
+  'super110_nearbot_redate_promise',
+  'super110_nearbot_list_promises',
+  'super110_nearbot_create_schedule',
+  'super110_nearbot_list_schedules',
+  'super110_nearbot_delete_schedule',
   'super110_nearbot_list_peers',
   'super110_nearbot_send_peer',
   // GitHub is the one platform whose conversations *are* the work items, so
@@ -174,9 +181,15 @@ export class Orchestrator {
    * asked nothing and the group that did is left reading silence.
    */
   private turnThreads: readonly ThreadRef[] = []
+  private turnReplied = false
 
   private get turnThread(): ThreadRef | undefined {
-    return this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+    return !this.turnReplied && this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+  }
+
+  private startTurn(threads: readonly ThreadRef[]): void {
+    this.turnThreads = threads
+    this.turnReplied = false
   }
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
@@ -466,14 +479,18 @@ export class Orchestrator {
 
   sourceForWorker(sessionId: string, kind: string): Source | undefined {
     const ticket = this.board.ofWorker(sessionId)
-    if (ticket === undefined) return undefined
+    return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+  }
+
+  private sourceForTicket(ticket: Ticket, kind: string): Source | undefined {
     const instances = new Set(ticket.threads.map(({ thread }) => thread).filter((thread) => thread.source === kind).map((thread) => thread.instance))
     const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string, allowRepliedTurn = false): Source | undefined {
     if (requireCurrentTurn) {
+      if (this.turnReplied && !allowRepliedTurn) return undefined
       const first = this.turnThreads[0]
       if (first === undefined || !this.turnThreads.every((thread) =>
         thread.source === kind && thread.instance === first.instance && (channel === undefined || thread.channel === channel))) {
@@ -486,9 +503,14 @@ export class Orchestrator {
     return this.onlySourceOfKind(kind)
   }
 
-  sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
+  sourceForOwnedChild(sessionId: SessionId, kind: string): Source | undefined {
     const parent = this.session.peek()
     if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    const ticketId = this.localSpawner.ticketForWorker(sessionId)
+    if (ticketId !== undefined) {
+      const ticket = this.board.get(ticketId)
+      return ticket === undefined ? undefined : this.sourceForTicket(ticket, kind)
+    }
     return this.onlySourceOfKind(kind)
   }
 
@@ -876,6 +898,7 @@ export class Orchestrator {
     // wakes Super, and whether a fanned-out message also gets answered — and two
     // calls could disagree if a source's answer moved between them.
     const called = this.calledBySource(trigger)
+    const scheduled = trigger.origin === 'wake'
 
     const config = this.options.config
     const decision = decideIngest({
@@ -932,7 +955,7 @@ export class Orchestrator {
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
     // conversation from re-litigating the request on every follow-up.
-    const followers = this.board.followers(trigger.thread).filter((id) => {
+    const followers = (scheduled ? [] : this.board.followers(trigger.thread)).filter((id) => {
       const ticket = this.board.get(id)
       return ticket?.workerSessionId !== undefined &&
         !this.board.awaitsFollowup(id) && ticket.reports.at(-1)?.kind !== 'blocked'
@@ -983,7 +1006,8 @@ export class Orchestrator {
 
     const peer = trigger.origin === 'peer'
     const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
-    const peerNotice = !peer ? '' : !peerRequest
+    const notice = scheduled ? '<notice>Authenticated NearBot wake; not a new message from the user.</notice>\n'
+      : !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
       : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
     const wake = createUserMessage(
@@ -991,7 +1015,7 @@ export class Orchestrator {
         content: [
           {
             type: 'text',
-            text: peerNotice + renderInbound({ ...inbound, addressed: trigger.addressed }),
+            text: notice + renderInbound({ ...inbound, addressed: trigger.addressed }),
           },
         ],
         // The whole address, not just the summary line: the panel draws this
@@ -1036,7 +1060,7 @@ export class Orchestrator {
     if (this.spawner.remote && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
-    this.turnThreads = [trigger.thread]
+    this.startTurn([trigger.thread])
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
@@ -1054,7 +1078,7 @@ export class Orchestrator {
       this.unhandledWakes.delete(address)
       this.hostLog('warn', 'super ended a turn without replying; reminding it (' + address + ')')
       this.notify(
-        '<notice>这条用户消息还没有处理。请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。</notice>',
+        '<notice>这一轮还没有处理。请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。</notice>',
         '这一轮没有回话',
         thread,
       )
@@ -1161,12 +1185,23 @@ export class Orchestrator {
   }): Promise<boolean> {
     const ticket = this.dispatcher.remoteTicket(input.requestId, input.sessionId)
     if (ticket === undefined) return false
-    if (ticket !== 'stale' && ticket.status === 'open' && ticket.assignment?.status === 'running') {
-      const now = Date.now()
+    if (ticket === 'stale') return true
+    const now = Date.now()
+    if (ticket.status === 'open' && ticket.assignment?.status === 'running') {
       this.board.report(ticket.id, { kind: 'progress', text: input.body, at: now, milestone: input.milestone }, now)
       this.notifyWorkerReport(ticket, input.body, input.milestone)
-      await this.persistence.flush()
+    } else {
+      // The attempt's result overtook this milestone. File it into history
+      // ahead of that result, which stays the latest report and so keeps the
+      // stage and the reply; the result already woke Super.
+      this.board.update(ticket.id, (current) => {
+        const result = current.reports.at(-1)
+        const at = Math.min(now, result?.at ?? now)
+        const milestone = { kind: 'progress' as const, text: input.body, at, milestone: input.milestone }
+        return { ...current, reports: [...current.reports.slice(0, -1), milestone, ...current.reports.slice(-1)] }
+      }, undefined, now)
     }
+    await this.persistence.flush()
     return true
   }
 
@@ -1184,7 +1219,7 @@ export class Orchestrator {
         '。能代答就用 super110_tell；' + askPerson +
         '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
       : milestone === 'pr_opened'
-        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他，本轮还要发结论就写进结论里。'
+        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他；当前信道不让推送进度就跳过。'
         : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
     const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
@@ -1280,7 +1315,7 @@ export class Orchestrator {
     }
     const agent = this.superSession.peek()
     if (agent === undefined) return
-    this.turnThreads = threads
+    this.startTurn(threads)
     // A notice starts a turn too, so the watchdog's clock for "how long has
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
@@ -1367,7 +1402,7 @@ export class Orchestrator {
     this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
-    this.turnThreads = []
+    this.startTurn([])
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -1607,7 +1642,9 @@ export class Orchestrator {
     let deliveries = pending ?? []
     const ticketId = typeof selection === 'string' ? selection : undefined
     if (pending === undefined) {
-      const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
+      const source = this.sources.get(reply.thread.source, reply.thread.instance)
+      const linkedWorker = ticketId === undefined ? undefined : source?.linkedWakeWorker?.(reply.thread)
+      const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote, linkedWorker)
       const commandId = reply.thread.replyToMessageId
       const shared = commandId === undefined ? [] : this.board.list({ status: 'open' }).filter((ticket) =>
         (ticket.workerQuestionAnswerCommandId === commandId && ticket.reports.at(-1)?.kind !== 'dropped' &&
@@ -1702,12 +1739,17 @@ export class Orchestrator {
     this.unhandledWakes.delete(address)
     this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
     if (kind !== 'conclusion') return
+    this.clearReplyDebt(address)
+    this.closeDelivered(thread)
+  }
+
+  private clearReplyDebt(address: string): void {
+    this.unhandledWakes.delete(address)
     this.awaitingReply.delete(address)
     this.dispatchRequests.delete(address)
     if (this.turnThreads.every((target) => replyAddress(target) === address || this.settledReplies.has(replyAddress(target)))) {
-      this.turnThreads = []
+      this.turnReplied = true
     }
-    this.closeDelivered(thread)
   }
 
   /**
@@ -1726,6 +1768,8 @@ export class Orchestrator {
     const address = replyAddress(thread)
     const delivered = this.outgoingReplies.get(address)
     this.outgoingReplies.delete(address)
+    const source = this.sources.get(thread.source, thread.instance)
+    const key = threadKey(thread)
     for (const { id, report } of delivered ?? []) {
       const ticket = this.board.get(id)
       if (ticket?.status !== 'open' || ticket.reports.at(-1) !== report) continue
@@ -1734,6 +1778,16 @@ export class Orchestrator {
           this.board.expectFollowup(thread, { id, question: report })
         }
       } else {
+        if (ticket.workerSessionId !== undefined && source?.linkedWakeWorker?.(thread) === ticket.workerSessionId) {
+          for (const entry of ticket.threads) {
+            const original = replyAddress(entry.thread)
+            if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
+                original !== address && this.awaitingReply.has(original)) {
+              this.settledReplies.add(original)
+              this.clearReplyDebt(original)
+            }
+          }
+        }
         this.board.end(id, 'super', '结论已发出', Date.now())
         this.hostLog('info', `closed ${id}: its result went out to ${threadLabel(thread)}`)
       }

@@ -109,15 +109,17 @@ export class TicketBoard {
     return this.replyCandidates(thread).find((ticket) => ticket.reports.at(-1)?.kind === 'ready')
   }
 
-  replyCandidates(thread: ThreadRef, includeFailed = false): Ticket[] {
+  replyCandidates(thread: ThreadRef, includeFailed = false, linkedWorker?: string): Ticket[] {
     const key = threadKey(thread)
     return [...this.tickets.values()]
-      .filter((ticket) => ticket.status === 'open' && ticket.threads.some((entry) =>
-        !entry.contextOnly && entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId))
       .filter((ticket) => {
-        if (ticket.clarificationDelivery !== undefined) return false
+        if (ticket.status !== 'open' || ticket.clarificationDelivery !== undefined) return false
         const kind = ticket.reports.at(-1)?.kind
-        return kind === 'ready' || kind === 'blocked' || (includeFailed && kind === 'failed')
+        const terminal = kind === 'ready' || (includeFailed && kind === 'failed')
+        if (!terminal && kind !== 'blocked') return false
+        const linked = terminal && linkedWorker !== undefined && linkedWorker === ticket.workerSessionId
+        return ticket.threads.some((entry) => !entry.contextOnly && entry.key === key &&
+          (linked || entry.thread.replyToMessageId === thread.replyToMessageId))
       })
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }

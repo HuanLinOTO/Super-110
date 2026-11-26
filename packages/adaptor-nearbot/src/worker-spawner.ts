@@ -1,4 +1,4 @@
-import { errorMessage, WorkerCreateSkippedError, type ThreadRef, type WorkerHandle, type WorkerJob, type WorkerQuestionAnswer, type WorkerSpawner } from '@super110/core'
+import { errorMessage, WorkerCreateSkippedError, type ThreadRef, type WorkerActivity, type WorkerHandle, type WorkerJob, type WorkerQuestionAnswer, type WorkerSpawner } from '@super110/core'
 import { NEARBOT_KIND, NEARBOT_TEXT_LIMIT, truncateUtf8, validateText, type NearBotBridge } from './source.ts'
 
 function workerTitle(job: WorkerJob): string {
@@ -82,6 +82,27 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     })
     if (!response.ok) await this.bridge.fail(response, 'Worker question')
     await response.body?.cancel()
+  }
+
+  async peek(sessionId: string, limit: number, signal?: AbortSignal): Promise<WorkerActivity> {
+    const response = await this.bridge.post('events', signal, 5_000, {
+      type: 'worker.session.peek', botId: this.botId, sessionId, limit,
+    })
+    if (response.status !== 200) await this.bridge.fail(response, 'Worker Session peek')
+    const snapshot = await response.json() as { status?: unknown; steps?: unknown } | null
+    if (snapshot === null || (snapshot.status !== 'running' && snapshot.status !== 'completed' && snapshot.status !== 'failed') ||
+        !Array.isArray(snapshot.steps) || snapshot.steps.length > limit) {
+      throw new Error('Invalid NearBot Worker activity')
+    }
+    const steps = snapshot.steps.map((step: { title?: unknown; status?: unknown; recordedAt?: unknown } | null): WorkerActivity['steps'][number] => {
+      const recordedAt = typeof step?.recordedAt === 'string' ? Date.parse(step.recordedAt) : NaN
+      if (step === null || typeof step.title !== 'string' || step.title.length > 200 ||
+          (step.status !== 'completed' && step.status !== 'failed') || !Number.isFinite(recordedAt)) {
+        throw new Error('Invalid NearBot Worker step')
+      }
+      return { title: step.title, status: step.status, recordedAt }
+    })
+    return { running: snapshot.status === 'running', steps }
   }
 
   async interrupt(sessionId: string): Promise<void> {

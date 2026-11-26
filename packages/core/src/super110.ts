@@ -196,9 +196,9 @@ export class Super110 extends Service {
     return undefined
   }
 
-  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false } = {}): Source | undefined {
+  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false, channel }: { requireCurrentTurn?: boolean; channel?: string } = {}): Source | undefined {
     for (const { core } of this.entries.values()) {
-      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn)
+      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn, channel)
       if (!requireCurrentTurn && core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
     }
     if (requireCurrentTurn) return undefined

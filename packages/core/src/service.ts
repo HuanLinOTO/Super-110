@@ -1133,12 +1133,23 @@ export class Orchestrator {
   }): Promise<boolean> {
     const ticket = this.dispatcher.remoteTicket(input.requestId, input.sessionId)
     if (ticket === undefined) return false
-    if (ticket !== 'stale' && ticket.status === 'open' && ticket.assignment?.status === 'running') {
-      const now = Date.now()
+    if (ticket === 'stale') return true
+    const now = Date.now()
+    if (ticket.status === 'open' && ticket.assignment?.status === 'running') {
       this.board.report(ticket.id, { kind: 'progress', text: input.body, at: now, milestone: input.milestone }, now)
       this.notifyWorkerReport(ticket, input.body, input.milestone)
-      await this.persistence.flush()
+    } else {
+      // The attempt's result overtook this milestone. File it into history
+      // ahead of that result, which stays the latest report and so keeps the
+      // stage and the reply; the result already woke Super.
+      this.board.update(ticket.id, (current) => {
+        const result = current.reports.at(-1)
+        const at = Math.min(now, result?.at ?? now)
+        const milestone = { kind: 'progress' as const, text: input.body, at, milestone: input.milestone }
+        return { ...current, reports: [...current.reports.slice(0, -1), milestone, ...current.reports.slice(-1)] }
+      }, undefined, now)
     }
+    await this.persistence.flush()
     return true
   }
 

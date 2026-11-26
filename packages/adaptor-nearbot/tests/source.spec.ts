@@ -667,6 +667,37 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const { ticket_id: afterReset } = await dispatches.get(resetSession)!({ goal: 'A slot after failed cancellation', title: 'Open slot' })
   expect(f.sessions.has(afterReset + ':1')).toBe(true)
   expect(resetBot.getTicket(afterReset)?.stage).toBe('working')
+  for (const status of ['completed', 'blocked'] as const) {
+    const peerId = 'delegated-peer-' + status
+    const replyTo = 'nearbot:control-' + resetBotId + ':peer:' + peerId + '#reply=' + peerId
+    f.queue.push({
+      type: 'bot.message', id: peerId, leaseId: 'peer-lease', botId: resetBotId, threadId: peerId,
+      fromBotId: 'review-bot', fromBotName: 'Review Bot', body: 'Please run a check',
+    })
+    await vi.waitFor(() => expect(f.events).toContainEqual({
+      type: 'command.ack', commandId: peerId, leaseId: 'peer-lease', ok: true,
+    }))
+    expect(calls.at(-1)?.message).toMatchObject({
+      content: [expect.objectContaining({ text: expect.stringContaining('super110_reply to="' + replyTo + '"') })],
+    })
+    const { ticket_id: peerTicket } = await dispatches.get(resetSession)!({ goal: 'Run the peer check', title: 'Run check' })
+    const requestId = peerTicket + ':1'
+    const body = status === 'completed' ? 'Checks passed.' : 'Which version?'
+    f.queue.push({ ...failedAttempt, botId: resetBotId, id: peerId + '-result', status, body, requestId, sessionId: f.sessions.get(requestId)!.id })
+    await vi.waitFor(() => expect(resetBot.getTicket(peerTicket)?.latestReport).toMatchObject({ text: body }))
+    expect(await replies.get(resetSession)!({ text: body, ticket_id: peerTicket, to: replyTo })).toMatchObject({ ok: true })
+    expect(f.events).toContainEqual({ type: 'bot.message.send', replyToId: peerId, body, requestId: 'peer-reply:' + peerId })
+    if (status === 'completed') {
+      expect(resetBot.getTicket(peerTicket)?.status).toBe('ended')
+    } else {
+      await vi.waitFor(() => {
+        const stored = [...domains.values()].flatMap((domain) => [...domain.table().entries()])
+        expect(stored).toContainEqual([peerTicket, expect.objectContaining({
+          status: 'open', threads: [expect.objectContaining({ awaitingFollowup: expect.objectContaining({ text: body }) })],
+        })])
+      })
+    }
+  }
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,

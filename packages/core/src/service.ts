@@ -148,6 +148,7 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // there. What keeps it honest is the adapter's `deniedActions` list, not this
   // line — that is where the actions with no way back are named.
   'super110_onebot',
+  'super110_nearbot_present_file',
   // The catalog of how to call it. A gateway without its reference is a tool
   // the router cannot use correctly, so the loader comes with it: tool-skill
   // publishes the catalog only to an agent that resolves its registration, so

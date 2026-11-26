@@ -44,12 +44,20 @@ export function apply(ctx: Context, config: Config): void {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
-  ctx.effect(() => ctx.super110.useBots((bot) => bot.useSuperAgent((scope) => {
-    installMemory(scope, () => {
-      const source = bot.sourceForResident(NEARBOT_KIND)
-      return source instanceof NearBotSource ? source.memoryAccess : undefined
+  ctx.effect(() => ctx.super110.useBots((bot) => {
+    let removeMemory: (() => void) | undefined
+    const stop = bot.useSuperAgent((scope) => {
+      removeMemory?.()
+      removeMemory = installMemory(scope, () => {
+        const source = bot.sourceForResident(NEARBOT_KIND)
+        return source instanceof NearBotSource ? source.memoryAccess : undefined
+      })
     })
-  })))
+    return () => {
+      stop()
+      removeMemory?.()
+    }
+  }))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
     const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
     if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')

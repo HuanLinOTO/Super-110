@@ -135,7 +135,7 @@ it('gives the Bot and its Worker the same current memory without leaking to anot
       describe: () => ({ schemas: [] }),
       async execute() { throw new Error('This test directly calls the memory tool definition') },
     })
-    installMemory(botScope.ctx, () => bot.memoryAccess)
+    const unloadMemory = installMemory(botScope.ctx, () => bot.memoryAccess)
     installMemory(workerScope.ctx, () => (operation, signal) => bridge.memory(operation, signal))
     const tool = 'super110_nearbot_memory'
     const botTool = ctx.tools.get(tool, botKey)
@@ -161,6 +161,13 @@ it('gives the Bot and its Worker the same current memory without leaking to anot
     await expect(botTool?.execute({ operation: 'write', name: 'MEMORY.md', body: 'Stale', revision: 1 }, exec))
       .resolves.toMatchObject({ ok: false, error: expect.stringContaining('latest revision') })
     expect(folder.get('MEMORY.md')).toEqual({ name: 'MEMORY.md', body: updated, revision: 2 })
+    unloadMemory()
+    expect(ctx.tools.get(tool, botKey)).toBeUndefined()
+    expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: botKey }))).not.toContain(updated)
+    installMemory(botScope.ctx, () => bot.memoryAccess)
+    expect(ctx.tools.get(tool, botKey)).toBeDefined()
+    const reloaded = renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: botKey }))
+    expect(reloaded.split(updated)).toHaveLength(2)
   } finally {
     await Promise.all([bot.stop(), botScope.dispose(), workerScope.dispose()])
     await runtime.dispose()

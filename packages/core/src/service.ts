@@ -29,7 +29,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
-import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
+import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact, WorkerFile } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
@@ -213,7 +213,11 @@ export class Orchestrator {
   private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
+  private readonly outgoingReplies = new Map<string, {
+    id: string
+    report: Report
+    review?: { text: string; workerVerification: 'verified' | 'unverified' }
+  } | null>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -571,11 +575,13 @@ export class Orchestrator {
     status: 'completed' | 'failed' | 'blocked'
     body: string
     artifacts?: WorkerArtifact[]
+    files?: WorkerFile[]
   }): Promise<boolean> {
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
       (ticket) => this.notifyWorkerReport(ticket, input.body, true),
       input.artifacts,
+      input.files,
     )
     if (accepted) await this.persistence.flush()
     return accepted
@@ -1068,7 +1074,7 @@ export class Orchestrator {
     }
     this.notifyForThreads(
       '<notice>下属已经结束，结果还没交给人：' + lines +
-        '。用 super110_status 看它的报告，用 super110_reply 指定 ticket_id 把结果回给问你的人；已经回过的跳过。</notice>',
+        '。用 super110_status 指定 ticket_id 查看报告与证据，核对后再用 super110_reply 指定 ticket_id 和查验结论；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
       [...threads.values()],
     )
@@ -1512,6 +1518,7 @@ export class Orchestrator {
     if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
+    if (pending?.review !== undefined) reply = { ...reply, ...pending.review }
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
       const terminal = (entry: Ticket) => {
@@ -1534,7 +1541,34 @@ export class Orchestrator {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }
       const report = ticket?.reports.at(-1)
-      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
+      let reviewed: { text: string; workerVerification: NonNullable<ReplyInput['workerVerification']> } | undefined
+      if (report?.kind === 'ready' && ticket !== undefined) {
+        const review = reply.verification
+        if (!review?.notes || review.notes.length > 500) {
+          return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
+        }
+        const available = new Set([
+          ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+          ...(ticket.workerFiles ?? []).map(({ id }) => id),
+        ])
+        const cited = review.evidence ?? []
+        if (cited.some((item) => !available.has(item)) ||
+            (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
+          return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
+        }
+        const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
+        const label = zh
+          ? review.verdict === 'verified' ? '已核验' : '未完全核验'
+          : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
+        reviewed = {
+          text: [reply.text?.trim(), label + (zh ? '：' : ': ') + review.notes].filter(Boolean).join('\n\n'),
+          workerVerification: review.verdict,
+        }
+        reply = { ...reply, ...reviewed }
+      }
+      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined
+        ? { id: ticket.id, report, ...(reviewed === undefined ? {} : { review: reviewed }) }
+        : null)
     }
     try {
       const result = await this.replies.send(reply)

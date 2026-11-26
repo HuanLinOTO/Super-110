@@ -702,6 +702,16 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-lease', ok: true }))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-relet', ok: true }))
+  const settledReports = resumedBot.listTicketReports(retried)
+  expect(settledReports.filter((report) => report.text === 'Checks running')).toHaveLength(1)
+  expect(settledReports.at(-1)).toMatchObject({ kind: 'ready', text: 'Second attempt finished' })
+  expect(resumedBot.getTicket(retried)?.stage).toBe('person/review')
   f.workerAnnouncementWith(503)
   const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement', title: 'Cancel rejected Worker' })
   expect(resumedBot.getTicket(cancelledBeforeCreate)?.stage).toBe('person/failed')

@@ -501,10 +501,10 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false): Source | undefined {
     const source = this.turnThread
     if (source?.source === kind) return this.sources.get(kind, source.instance)
-    return this.onlySourceOfKind(kind)
+    return requireCurrentTurn ? undefined : this.onlySourceOfKind(kind)
   }
 
   sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
@@ -2210,11 +2210,12 @@ export class Super110 extends Service {
     return undefined
   }
 
-  sourceForSession(sessionId: string, kind: string): Source | undefined {
+  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false } = {}): Source | undefined {
     for (const { core } of this.entries.values()) {
-      if (sessionId === core.session.sessionId) return core.sourceForResident(kind)
-      if (core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
+      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn)
+      if (!requireCurrentTurn && core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
     }
+    if (requireCurrentTurn) return undefined
     const id = brandString<SessionId>(sessionId)
     for (const { core } of this.entries.values()) {
       const source = core.sourceForDetached(id, kind)

@@ -60,9 +60,10 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   }
 
   async send(sessionId: string, body: string, signal: AbortSignal, answer?: WorkerQuestionAnswer): Promise<void> {
+    const text = validateText(body, 'Worker follow-up', answer === undefined ? NEARBOT_TEXT_LIMIT : 33_000)
     const response = await this.bridge.post('events', signal, 10_000, {
       type: 'worker.session.followup', sessionId,
-      body: validateText(body, 'Worker follow-up', answer === undefined ? NEARBOT_TEXT_LIMIT : 33_000),
+      body: answer === undefined ? text : body,
       ...answer,
     })
     if (answer !== undefined && response.status === 409) {

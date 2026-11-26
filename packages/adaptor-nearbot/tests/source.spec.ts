@@ -734,10 +734,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   }))
   board.update(needsYou, (ticket) => ({ ...ticket, createdAt }))
   f.queue.push({ ...command('needs-you-answer', 'answer-lease'), resultId: 'needs-you-blocked',
-    workerSessionId: needsYouSession, body: 'The public changelog.' })
+    workerSessionId: needsYouSession, body: '    The public changelog.\n' })
   await vi.waitFor(() => expect(f.events).toContainEqual({
     type: 'worker.session.followup', sessionId: needsYouSession, resultId: 'needs-you-blocked',
-    commandId: 'needs-you-answer', body: expect.stringContaining('Clarification — Q: Where should it go?\nA: The public changelog.'),
+    commandId: 'needs-you-answer', body: '上级让它接着干：Clarification — Q: Where should it go?\nA:     The public changelog.\n',
   }))
   const resetBotId = 'reset-bot'
   const resetBotSession = 'super110-bot-' + resetBotId

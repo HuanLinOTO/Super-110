@@ -31,10 +31,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
-import type { AttachmentRef, Report, ThreadRef, Trigger, WorkerArtifact } from './domain/model.ts'
+import type { AttachmentRef, Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
-import type { HistoryEntry } from './source/contract.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
 import { landImages } from './inbound/land.ts'
 import { MessageLedger } from './journal/ledger.ts'
@@ -43,7 +42,7 @@ import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/r
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
-import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
+import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
 import { Dispatcher, firstClarificationOffset, type DispatchRequest } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
@@ -58,8 +57,14 @@ import { tellTool } from './tools/tell.ts'
 import { peekTool } from './tools/peek.ts'
 import { extractSessionEventText } from '@deepseek-ai/dsh-session-query'
 import { BoardPersistence } from './persistence/board-store.ts'
-import type { Ticket } from './domain/model.ts'
 import { errorMessage } from './error.ts'
+
+/** The slice of the optional `sessionQuery` service this file reads worker sessions through. */
+interface SessionQueryView {
+  observeSession?(id: string): Promise<{ readonly cursor: number } & Partial<Disposable>>
+  listEvents?(id: string): Promise<readonly { seq: number }[]>
+  readEvent?(request: { sessionId: string; seq: number; before?: number }): Promise<{ events: readonly unknown[] }>
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -815,19 +820,6 @@ export class Orchestrator {
   }
 
   /**
-   * Admit one inbound event.
-   *
-   * @param kind - source kind that reported it.
-   * @param instance - that kind's instance name.
-   * @param event - the normalized inbound event.
-   * @returns what happened to it.
-   */
-  async ingest(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
-    const outcome = await this.admit(kind, instance, event)
-    return outcome
-  }
-
-  /**
    * Watch every inbound event and what the gate decided about it.
    *
    * The seam a feature needs to look at traffic the bot itself ignores: an
@@ -850,11 +842,6 @@ export class Orchestrator {
 
   /** Hand one outcome to the observers before the caller sees it. */
   private finish(trigger: Trigger, outcome: IngestOutcome): IngestOutcome {
-    this.tellObservers(trigger, outcome)
-    return outcome
-  }
-
-  private tellObservers(trigger: Trigger, outcome: IngestOutcome): void {
     for (const handler of this.observers) {
       try {
         handler(trigger, outcome)
@@ -867,10 +854,18 @@ export class Orchestrator {
         )
       }
     }
+    return outcome
   }
 
-  /** The admission path proper; {@link ingest} wraps it with the observers. */
-  private async admit(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
+  /**
+   * Admit one inbound event.
+   *
+   * @param kind - source kind that reported it.
+   * @param instance - that kind's instance name.
+   * @param event - the normalized inbound event.
+   * @returns what happened to it.
+   */
+  async ingest(kind: string, instance: string, event: InboundEvent): Promise<IngestOutcome> {
     const trigger: Trigger = {
       ...event,
       thread: { ...event.thread, source: kind, instance, ...(this.options.bot === undefined ? {} : { botId: this.botId }) },
@@ -943,17 +938,17 @@ export class Orchestrator {
       return ticket?.workerSessionId !== undefined &&
         !this.board.awaitsFollowup(id) && ticket.reports.at(-1)?.kind !== 'blocked'
     })
+    const inbound = {
+      thread: trigger.thread,
+      sender: trigger.sender,
+      text: trigger.text,
+      at: trigger.receivedAt,
+      ...(quoted === undefined ? {} : { quoted }),
+      ...(context.length === 0 ? {} : { context }),
+      attachments,
+    }
     if (followers.length > 0) {
-      const text = renderInbound({
-        thread: trigger.thread,
-        sender: trigger.sender,
-        text: trigger.text,
-        addressed: called,
-        at: trigger.receivedAt,
-        ...(quoted === undefined ? {} : { quoted }),
-        ...(context.length === 0 ? {} : { context }),
-        attachments,
-      })
+      const text = renderInbound({ ...inbound, addressed: called })
       for (const id of followers) {
         const ticket = this.board.get(id)
         const sessionId = ticket?.workerSessionId
@@ -992,16 +987,7 @@ export class Orchestrator {
         content: [
           {
             type: 'text',
-            text: renderInbound({
-              thread: trigger.thread,
-              sender: trigger.sender,
-              text: trigger.text,
-              addressed: trigger.addressed,
-              at: trigger.receivedAt,
-              ...(quoted === undefined ? {} : { quoted }),
-              ...(context.length === 0 ? {} : { context }),
-              attachments,
-            }),
+            text: renderInbound({ ...inbound, addressed: trigger.addressed }),
           },
         ],
         // The whole address, not just the summary line: the panel draws this
@@ -1095,12 +1081,12 @@ export class Orchestrator {
    * @param sessionId - the worker's session.
    * @returns the last event's sequence, or undefined when nobody can say.
    */
+  private get sessionQuery(): SessionQueryView | undefined {
+    return this.options.ctx.get?.('sessionQuery') as SessionQueryView | undefined
+  }
+
   private async workerProgress(sessionId: string): Promise<number | undefined> {
-    const query = this.options.ctx.get?.('sessionQuery') as
-      | {
-          observeSession?: (id: string) => Promise<{ readonly cursor: number } & Partial<Disposable>>
-        }
-      | undefined
+    const query = this.sessionQuery
     if (typeof query?.observeSession !== 'function') return undefined
     try {
       const observation = await query.observeSession(sessionId)
@@ -1207,11 +1193,6 @@ export class Orchestrator {
     )
   }
 
-  /** Steer one running worker. */
-  tellWorker(id: string, message: string): ReturnType<Dispatcher['tell']> {
-    return this.dispatcher.tell(id, message)
-  }
-
   /**
    * What a ticket's worker has been doing, as evidence for Super to summarise.
    *
@@ -1247,16 +1228,7 @@ export class Orchestrator {
    */
   private async workerLastEvents(sessionId: string | undefined, limit: number): Promise<readonly string[]> {
     if (sessionId === undefined) return []
-    const query = this.options.ctx.get?.('sessionQuery') as
-      | {
-          listEvents?: (id: string) => Promise<readonly { seq: number }[]>
-          readEvent?: (request: {
-            sessionId: string
-            seq: number
-            before?: number
-          }) => Promise<{ events: readonly unknown[] }>
-        }
-      | undefined
+    const query = this.sessionQuery
     if (typeof query?.listEvents !== 'function' || typeof query.readEvent !== 'function') return []
     try {
       const events = await query.listEvents(sessionId)
@@ -1464,14 +1436,7 @@ export class Orchestrator {
    * @returns messages oldest first, or `'unreadable'`.
    */
   private async readHistory(thread: ThreadRef, count: number): Promise<readonly HistoryEntry[] | 'unreadable'> {
-    const source = this.sources.get(thread.source, thread.instance)
-    if (source?.history === undefined) return 'unreadable'
-    try {
-      return await source.history(thread, count)
-    } catch (error: unknown) {
-      this.hostLog('warn', 'history read failed on ' + thread.source + '/' + thread.instance + ': ' + errorMessage(error))
-      return 'unreadable'
-    }
+    return this.readSource(thread, 'history', (source) => source.history?.(thread, count))
   }
 
   /**
@@ -1482,12 +1447,22 @@ export class Orchestrator {
    * @returns the contained messages, or `'unreadable'`.
    */
   private async readForward(thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[] | 'unreadable'> {
+    return this.readSource(thread, 'forward', (source) => source.forward?.(thread, forwardId))
+  }
+
+  /** One optional read through the source that owns a thread; a missing method or a throw is `'unreadable'`. */
+  private async readSource(
+    thread: ThreadRef,
+    what: string,
+    read: (source: Source) => Promise<readonly HistoryEntry[]> | undefined,
+  ): Promise<readonly HistoryEntry[] | 'unreadable'> {
     const source = this.sources.get(thread.source, thread.instance)
-    if (source?.forward === undefined) return 'unreadable'
+    const pending = source === undefined ? undefined : read(source)
+    if (pending === undefined) return 'unreadable'
     try {
-      return await source.forward(thread, forwardId)
+      return await pending
     } catch (error: unknown) {
-      this.hostLog('warn', 'forward read failed on ' + thread.source + '/' + thread.instance + ': ' + errorMessage(error))
+      this.hostLog('warn', what + ' read failed on ' + threadLabel(thread) + ': ' + errorMessage(error))
       return 'unreadable'
     }
   }
@@ -1523,15 +1498,6 @@ export class Orchestrator {
     return { sessionId, tickets: dropped.length }
   }
 
-  /**
-   * What the system is doing right now, rendered into the prompt each request.
-   *
-   * Deliberately terse: a report line, a stage, and one instruction. A summary
-   * that grows with the work is the same failure the process card had — noise a
-   * person scrolls past, then noise the model scrolls past.
-   *
-   * @returns the section text, or an empty string when nothing is running.
-   */
   /**
    * The conversation last spoken on.
    *
@@ -1594,6 +1560,15 @@ export class Orchestrator {
     ]
   }
 
+  /**
+   * What the system is doing right now, rendered into the prompt each request.
+   *
+   * Deliberately terse: a report line, a stage, and one instruction. A summary
+   * that grows with the work is the same failure the process card had — noise a
+   * person scrolls past, then noise the model scrolls past.
+   *
+   * @returns the section text, or an empty string when nothing is running.
+   */
   situationalContext(): string {
     // What the workers have and the router does not — first, because it is true
     // whether or not anything is running, and because a router reasoning from

@@ -722,8 +722,16 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     const body = status === 'completed' ? 'Checks passed.' : 'Which version?'
     f.queue.push({ ...failedAttempt, botId: resetBotId, id: peerId + '-result', status, body, requestId, sessionId: f.sessions.get(requestId)!.id })
     await vi.waitFor(() => expect(resetBot.getTicket(peerTicket)?.latestReport).toMatchObject({ text: body }))
-    expect(await replies.get(resetSession)!({ text: body, ticket_id: peerTicket, to: replyTo })).toMatchObject({ ok: true })
-    expect(f.events).toContainEqual({ type: 'bot.message.send', replyToId: peerId, body, requestId: 'peer-reply:' + peerId })
+    const notes = 'The Worker reported passing checks but did not attach evidence.'
+    expect(await replies.get(resetSession)!({
+      text: body, ticket_id: peerTicket, to: replyTo,
+      ...(status === 'completed' ? { verification_verdict: 'unverified', verification_notes: notes } : {}),
+    })).toMatchObject({ ok: true })
+    expect(f.events).toContainEqual({
+      type: 'bot.message.send', replyToId: peerId,
+      body: status === 'completed' ? body + '\n\nNot fully verified: ' + notes : body,
+      requestId: 'peer-reply:' + peerId,
+    })
     if (status === 'completed') {
       expect(resetBot.getTicket(peerTicket)?.status).toBe('ended')
     } else {

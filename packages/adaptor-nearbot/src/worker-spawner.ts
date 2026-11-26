@@ -1,14 +1,6 @@
 import { WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner } from '@super110/core'
 import { validateText, type NearBotBridge } from './source.ts'
-
-function titleOf(goal: string): string {
-  let title = ''
-  for (const char of goal) {
-    if (Buffer.byteLength(title + char, 'utf8') > 200) break
-    title += char
-  }
-  return title
-}
+import { truncateUtf8 } from './worker.ts'
 
 export class NearBotWorkerSpawner implements WorkerSpawner {
   readonly remote = true
@@ -26,7 +18,8 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
 
   private async create(job: WorkerJob, announce: boolean): Promise<WorkerHandle> {
     const signal = new AbortController().signal
-    const title = titleOf(job.goal)
+    const title = truncateUtf8((job.title?.trim() || job.goal.trim()).replace(/\s+/g, ' '), 200)
+    const taskDescription = truncateUtf8(job.goal.trim(), this.taskByteLimit)
     const task = validateText(job.task, 'Worker task', this.taskByteLimit)
     const requestId = job.requestId ?? job.ticketId
     if (announce) {
@@ -45,7 +38,8 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
       }
     }
     const response = await this.bridge.post('events', signal, 10_000, {
-      type: 'worker.session.create', botId: this.botId, title, task, requestId,
+      type: 'worker.session.create', botId: this.botId, title, task, taskDescription, requestId,
+      ...(job.commandId === undefined ? {} : { commandId: job.commandId }),
     })
     if (response.status !== 201) await this.bridge.fail(response, 'Worker Session create')
     const { id } = await response.json() as { id?: unknown }

@@ -55,6 +55,10 @@ export function dispatchTool(options: DispatchToolOptions) {
           type: 'string' as const,
           description: '在派出 Worker 之前给当前聊天用户看的简短通知。用用户的语言说明将交给 Worker 做什么，不要写内部指令，也不要另外调用 super110_reply 发这条通知。',
         },
+        title: {
+          type: 'string' as const,
+          description: 'Worker Session 卡片的简短任务名称，例如「检查发行说明」。使用用户的语言；不要把目标、步骤或内部指令写进标题。',
+        },
       }),
       priority: {
         type: 'string',
@@ -76,6 +80,7 @@ export function dispatchTool(options: DispatchToolOptions) {
       const context = args.context?.trim() ?? ''
       const priorId = args.continue_ticket_id?.trim()
       const announcement = thread.source === 'nearbot' ? args.announcement?.trim() : undefined
+      const title = thread.source === 'nearbot' ? args.title?.trim() : undefined
       const continuation = priorId ? options.continuation?.(thread, priorId) : undefined
       if (priorId && continuation === undefined) {
         return { ok: false, reason: 'invalid-continuation', message: '指定的已完成 Worker 票据不在当前聊天中。' }
@@ -88,6 +93,7 @@ export function dispatchTool(options: DispatchToolOptions) {
         ...(args.priority === undefined ? {} : { priority: args.priority }),
         ...(continuation === undefined ? {} : { continuation }),
         ...(announcement ? { announcement } : {}),
+        ...(title ? { title } : {}),
         trigger: { text: context === '' ? goal : context, sender: '用户' },
       })
       return {

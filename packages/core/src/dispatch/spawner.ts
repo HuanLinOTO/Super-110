@@ -25,6 +25,8 @@ export interface WorkerJob {
   /** The terminal state the work should reach. */
   readonly goal: string
   readonly announcement?: string
+  readonly title?: string
+  readonly commandId?: string
   readonly originalRequest?: string
   /** Self-contained task text: goal, conversation context, expected report. */
   readonly task: string

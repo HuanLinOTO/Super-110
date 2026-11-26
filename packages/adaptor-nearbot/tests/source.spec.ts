@@ -156,6 +156,7 @@ it('awaits the Worker announcement and does not create a Session when it fails',
   await started
   expect(f.events).toEqual([notice, {
     type: 'worker.session.create', botId: 'remote-bot', requestId: job.requestId, title: job.goal, task: job.task,
+    taskDescription: job.goal,
   }])
   f.workerAnnouncementWith(503)
   await expect(spawner.spawn({ ...job, requestId: 'ticket:2' })).rejects.toThrow('Worker Session announcement returned HTTP 503')
@@ -171,7 +172,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const disposed: string[] = []
   const routes = new Map<string, unknown>()
   const personas = new Map<string, () => string>()
-  type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string }
+  type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string; title?: string }
   const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
   const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
@@ -277,10 +278,15 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...command('worker-request', 'w1'), body: originalRequest })
   await vi.waitFor(() => expect(calls).toHaveLength(3))
   const announcement = 'I’ll have a Worker finish the table.'
-  const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket', announcement })
+  const { ticket_id: ticketId } = await dispatches.get(firstSession)!({
+    goal: 'Keep working on this ticket', title: 'Finish the table', announcement,
+  })
   expect(f.events.slice(-2)).toEqual([
     { type: 'worker.session.announce', botId: create.botId, body: announcement, requestId: ticketId + ':1' },
-    expect.objectContaining({ type: 'worker.session.create', requestId: ticketId + ':1' }),
+    expect.objectContaining({
+      type: 'worker.session.create', requestId: ticketId + ':1', commandId: 'worker-request',
+      title: 'Finish the table', taskDescription: 'Keep working on this ticket', task: expect.stringContaining(originalRequest),
+    }),
   ])
   expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
   expect(personas.get(firstSession)?.()).toBe('Helpful')

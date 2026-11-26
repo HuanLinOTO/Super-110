@@ -16,6 +16,15 @@ if [ "${1:-}" = "--worker" ]; then
   : "${NEARBOT_SESSION_ID:?NEARBOT_SESSION_ID is required}"
   PROFILE="${SUPER110_PROFILE:-worker}"
   WORKER_PATCH="/opt/profile-seed/nearbot-worker.patch.yml"
+  # computer_use 操作、会话页观看的那块屏。起不来也不拦 Worker：没有桌面只是
+  # computer_use 报错、观看端显示桌面未运行，其余工作照常。
+  if [ "${SUPER110_DESKTOP:-1}" = "1" ]; then
+    if /usr/local/bin/super110-desktop; then
+      export DISPLAY="${SUPER110_DISPLAY:-:99}"
+    else
+      echo "[super110] desktop unavailable; continuing without it" >&2
+    fi
+  fi
 fi
 TARGET="$DSH_HOME/profiles/$PROFILE"
 

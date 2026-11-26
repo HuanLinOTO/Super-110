@@ -611,6 +611,8 @@ export class Orchestrator {
     const ticket = this.board.list({ status: 'open' }).find((entry) =>
       entry.workerSessionId === sessionId && entry.workerQuestionResultId === resultId && entry.workerResultId === resultId)
     if (ticket === undefined) return false
+    const now = Date.now()
+    if (now - ticket.createdAt > ticket.budget.wallMs || (ticket.deadline !== undefined && now > ticket.deadline)) return false
     this.remember(thread)
     const address = replyAddress(thread)
     this.awaitingReply.set(address, thread)

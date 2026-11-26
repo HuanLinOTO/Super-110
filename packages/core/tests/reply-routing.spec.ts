@@ -289,6 +289,25 @@ describe('reply routing when several conversations wait', () => {
     expect(h.service.getTicket(id)?.status).toBe('ended')
   })
 
+  it('relays a reviewed unquoted OneBot reply for the single ready ticket without a ticket ID', async () => {
+    const worker = Promise.withResolvers<WorkerResult>()
+    const thread = { ...groupA, source: 'onebot' }
+    const address = 'onebot:default:group:100'
+    const h = await readyWith({ listen: [address] }, worker.promise, 'onebot')
+    await h.service.ingest('onebot', 'default', event(thread))
+    const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '检查结果' }))['ticket_id'])
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '检查完毕' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))
+
+    expect(await h.reply.execute({
+      to: address, text: '检查完毕', verification_verdict: 'unverified', verification_notes: '无法独立核对。',
+    })).toMatchObject({ ok: true })
+    expect(h.delivered).toEqual([{ thread, message: {
+      text: '检查完毕\n\n未完全核验：无法独立核对。', workerVerification: 'unverified',
+    } }])
+    expect(h.service.getTicket(id)?.status).toBe('ended')
+  })
+
   it('does not forward an unrelated command to a worker awaiting clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

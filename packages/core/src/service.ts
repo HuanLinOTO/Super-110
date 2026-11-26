@@ -1521,9 +1521,9 @@ export class Orchestrator {
         const kind = entry.reports.at(-1)?.kind
         return kind === 'ready' || (this.spawner.remote && kind === 'failed')
       }
-      const implicit = reply.thread.replyToMessageId === undefined
-        ? []
-        : candidates
+      const implicit = reply.thread.replyToMessageId !== undefined
+        ? candidates
+        : reply.verification === undefined ? [] : candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
       if (ticketId === undefined && implicit.length > 1) {
         return {
           ok: false, reason: 'ambiguous-ticket',

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { memoryResult, type MemoryAccess, type MemoryOperation, type MemoryResult } from './memory.ts'
 import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
 export const NEARBOT_KIND = 'nearbot'
@@ -192,6 +193,18 @@ export class NearBotBridge {
 
   async post(path: 'commands' | 'events', signal: AbortSignal | undefined, timeout: number, event?: object, peerToken?: string): Promise<Response> {
     return this.request(path, 'POST', signal, timeout, event === undefined ? undefined : JSON.stringify(event), 'application/json', peerToken)
+  }
+
+  async memory(operation: MemoryOperation, signal?: AbortSignal, botId?: string): Promise<MemoryResult> {
+    const response = await this.request('memory', 'POST', signal, 3_000, JSON.stringify({ ...operation, botId }), 'application/json')
+    if (!response.ok) {
+      if (![400, 404, 409].includes(response.status)) await this.fail(response, 'memory')
+      await response.body?.cancel()
+      if (response.status === 409) throw new Error('Memory changed. Read the latest revision and reconcile before writing again.')
+      if (response.status === 404) throw new Error('NearBot memory file or Bot not found')
+      throw new Error('Invalid memory request. Use MEMORY.md (up to 4 KiB) or a lowercase topic filename ending in .md (up to 8 KiB).')
+    }
+    return memoryResult(operation, await response.json().catch(() => undefined))
   }
 
   async peers(signal: AbortSignal, peerToken?: string): Promise<Response> {
@@ -469,6 +482,13 @@ export class NearBotSource implements Source {
     const data = await res.json().catch(() => undefined) as { id?: unknown } | undefined
     if (typeof data?.id !== 'string') throw new Error('invalid NearBot approval response')
     return data.id
+  }
+
+  get memoryAccess(): MemoryAccess | undefined {
+    const botId = this.config.managedBotId ?? this.state.remoteBot
+    const active = this.abort?.signal
+    if (botId === undefined || active === undefined || active.aborted) return undefined
+    return (operation, signal) => this.bridge.memory(operation, signal === undefined ? active : AbortSignal.any([active, signal]), botId)
   }
 
   async presentFile({ path, fileId }: { path?: string; fileId?: string }, home: string, callSignal?: AbortSignal): Promise<FileReference> {

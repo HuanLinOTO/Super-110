@@ -29,8 +29,22 @@ export interface WorkerResultCommand {
   requestId: string
   status: 'completed' | 'failed' | 'blocked'
   body: string
+  /** Why a blocked Worker stopped: it lacks something, or waits for a decision. */
+  milestone?: 'blocked' | 'decision'
   artifacts?: WorkerArtifact[]
   files?: FileReference[]
+}
+
+/** A milestone a Worker reported while it keeps working. */
+export interface WorkerMilestoneCommand {
+  type: 'worker.milestone'
+  id: string
+  leaseId: string
+  botId: string
+  sessionId: string
+  requestId: string
+  milestone: 'progress' | 'pr_opened'
+  body: string
 }
 
 export interface PeerMessageCommand {
@@ -45,7 +59,7 @@ export interface PeerMessageCommand {
   replyToId?: string
 }
 
-export type BridgeCommand = MessageCommand | WorkerResultCommand | PeerMessageCommand |
+export type BridgeCommand = MessageCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
@@ -84,11 +98,17 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
+      typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
+      (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
+    return { type, id, leaseId, botId, sessionId, requestId, milestone, body }
+  }
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
     const envelope: WorkerResultCommand = { type, id, leaseId, botId, sessionId, requestId, status, body }
+    if (status === 'blocked' && (milestone === 'blocked' || milestone === 'decision')) envelope.milestone = milestone
     if (files === undefined || (Array.isArray(files) && files.every(isFileReference))) {
       if (files !== undefined) envelope.files = files
       if (artifacts === undefined) return envelope
@@ -263,7 +283,8 @@ export class NearBotBridge {
 
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本结论；不要用它发进度或附件。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
+  readonly replyByteLimit = NEARBOT_TEXT_LIMIT
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()

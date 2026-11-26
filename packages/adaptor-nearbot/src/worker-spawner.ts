@@ -1,5 +1,5 @@
-import { errorMessage, WorkerCreateSkippedError, type WorkerActivity, type WorkerHandle, type WorkerJob, type WorkerSpawner } from '@super110/core'
-import { NEARBOT_TEXT_LIMIT, truncateUtf8, validateText, type NearBotBridge } from './source.ts'
+import { errorMessage, WorkerCreateSkippedError, type ThreadRef, type WorkerActivity, type WorkerHandle, type WorkerJob, type WorkerQuestionAnswer, type WorkerSpawner } from '@super110/core'
+import { NEARBOT_KIND, NEARBOT_TEXT_LIMIT, truncateUtf8, validateText, type NearBotBridge } from './source.ts'
 
 function workerTitle(job: WorkerJob): string {
   const fallback = job.originalRequest?.trim() || job.goal.trim()
@@ -59,11 +59,29 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     return id
   }
 
-  async send(sessionId: string, body: string, signal: AbortSignal): Promise<void> {
+  async send(sessionId: string, body: string, signal: AbortSignal, answer?: WorkerQuestionAnswer): Promise<void> {
+    const text = validateText(body, 'Worker follow-up', answer === undefined ? NEARBOT_TEXT_LIMIT : 33_000)
     const response = await this.bridge.post('events', signal, 10_000, {
-      type: 'worker.session.followup', sessionId, body: validateText(body, 'Worker follow-up'),
+      type: 'worker.session.followup', sessionId,
+      body: answer === undefined ? text : body,
+      ...answer,
     })
+    if (answer !== undefined && response.status === 409) {
+      await response.body?.cancel()
+      throw Object.assign(new Error('Worker question is no longer pending'), { code: 'WORKER_QUESTION_UNAVAILABLE' })
+    }
     if (!response.ok) await this.bridge.fail(response, 'Worker Session follow-up')
+    await response.body?.cancel()
+  }
+
+  async askPerson(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<void> {
+    if (thread.source !== NEARBOT_KIND || thread.channel !== 'session' || thread.botId !== this.botId) {
+      throw new Error('A NearBot owner conversation is required for Needs you')
+    }
+    const response = await this.bridge.post('events', undefined, 10_000, {
+      type: 'worker.session.question', sessionId, resultId, body: validateText(body, 'Worker question'),
+    })
+    if (!response.ok) await this.bridge.fail(response, 'Worker question')
     await response.body?.cancel()
   }
 

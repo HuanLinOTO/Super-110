@@ -76,6 +76,13 @@ import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView, Work
  * Naming a tool that is not registered is harmless — it simply never matches.
  */
 export const SUPERVISOR_ALLOW: readonly string[] = [
+  'super110_nearbot_promise',
+  'super110_nearbot_close_promise',
+  'super110_nearbot_redate_promise',
+  'super110_nearbot_list_promises',
+  'super110_nearbot_create_schedule',
+  'super110_nearbot_list_schedules',
+  'super110_nearbot_delete_schedule',
   'super110_nearbot_list_peers',
   'super110_nearbot_send_peer',
   // GitHub is the one platform whose conversations *are* the work items, so
@@ -848,6 +855,7 @@ export class Orchestrator {
     // wakes Super, and whether a fanned-out message also gets answered — and two
     // calls could disagree if a source's answer moved between them.
     const called = this.calledBySource(trigger)
+    const scheduled = trigger.origin === 'wake'
 
     const config = this.options.config
     const decision = decideIngest({
@@ -904,7 +912,7 @@ export class Orchestrator {
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
     // conversation from re-litigating the request on every follow-up.
-    const followers = this.board.followers(trigger.thread).filter((id) => {
+    const followers = (scheduled ? [] : this.board.followers(trigger.thread)).filter((id) => {
       const ticket = this.board.get(id)
       return ticket?.workerSessionId !== undefined &&
         !this.board.awaitsFollowup(id) && ticket.reports.at(-1)?.kind !== 'blocked'
@@ -955,7 +963,8 @@ export class Orchestrator {
 
     const peer = trigger.origin === 'peer'
     const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
-    const peerNotice = !peer ? '' : !peerRequest
+    const notice = scheduled ? '<notice>Authenticated NearBot wake; not a new message from the user.</notice>\n'
+      : !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
       : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
     const wake = createUserMessage(
@@ -963,7 +972,7 @@ export class Orchestrator {
         content: [
           {
             type: 'text',
-            text: peerNotice + renderInbound({ ...inbound, addressed: trigger.addressed }),
+            text: notice + renderInbound({ ...inbound, addressed: trigger.addressed }),
           },
         ],
         // The whole address, not just the summary line: the panel draws this
@@ -1026,7 +1035,7 @@ export class Orchestrator {
       this.unhandledWakes.delete(address)
       this.hostLog('warn', 'super ended a turn without replying; reminding it (' + address + ')')
       this.notify(
-        '<notice>这条用户消息还没有处理。请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。</notice>',
+        '<notice>这一轮还没有处理。请用 super110_reply 回复 ' + address + '（to 直接抄这个地址）。</notice>',
         '这一轮没有回话',
         thread,
       )

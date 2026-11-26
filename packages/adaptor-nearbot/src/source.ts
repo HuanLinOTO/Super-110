@@ -19,6 +19,14 @@ export interface MessageCommand {
   body: string
 }
 
+type WakePayload =
+  | { reason: 'schedule'; scheduleId: string; prompt: string; scheduledAt: string }
+  | { reason: 'promise.due' | 'promise.worker_finished'; promiseId: string; outcome: string; dueAt: string; workerSessionId?: string; workerStatus?: string }
+
+export type WakeCommand = Omit<MessageCommand, 'type' | 'body'> & { type: 'bot.wake'; wake: WakePayload }
+export type WakeAction = 'promise.create' | 'promise.update' | 'promise.list' | 'schedule.create' | 'schedule.list' | 'schedule.delete'
+type WakeResult = Record<string, string> | Record<string, string>[] | null
+
 export interface WorkerResultCommand {
   type: 'worker.result'
   id: string
@@ -58,7 +66,7 @@ export interface PeerMessageCommand {
   replyToId?: string
 }
 
-export type BridgeCommand = MessageCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
+export type BridgeCommand = MessageCommand | WakeCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
@@ -96,8 +104,31 @@ export function nearBotFactory(): SourceFactory {
   }
 }
 
+function readWake(raw: unknown): WakePayload | undefined {
+  const { reason, scheduleId, prompt, scheduledAt, promiseId, outcome, dueAt, workerSessionId, workerStatus } = (raw ?? {}) as Record<string, unknown>
+  if (reason === 'schedule' && typeof scheduleId === 'string' && typeof prompt === 'string' && typeof scheduledAt === 'string') {
+    return { reason, scheduleId, prompt, scheduledAt }
+  }
+  if ((reason === 'promise.due' || reason === 'promise.worker_finished') && typeof promiseId === 'string' &&
+      typeof outcome === 'string' && typeof dueAt === 'string' &&
+      (workerSessionId === undefined || typeof workerSessionId === 'string') &&
+      (workerStatus === undefined || typeof workerStatus === 'string')) {
+    return { reason, promiseId, outcome, dueAt, ...(workerSessionId === undefined ? {} : { workerSessionId }),
+      ...(workerStatus === undefined ? {} : { workerStatus }) }
+  }
+}
+
+function wakeText(wake: WakePayload): string {
+  if (wake.reason === 'schedule') {
+    return `Scheduled run ${wake.scheduleId}, due ${wake.scheduledAt}. Run this task and report the outcome in this chat.\n\n${wake.prompt}`
+  }
+  const reason = wake.reason === 'promise.due' ? 'A recorded promise is due.' : 'The Worker linked to a recorded promise finished.'
+  const worker = wake.workerSessionId === undefined ? '' : ` Worker session: ${wake.workerSessionId} (${wake.workerStatus ?? 'status unknown'}).`
+  return `${reason} Promise ID: ${wake.promiseId}. Due: ${wake.dueAt}.${worker} Report back in this chat. Close the promise only if fulfilled; otherwise update the user and set a new deadline as appropriate.\n\nPromised outcome: ${wake.outcome}`
+}
+
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -119,6 +150,10 @@ function readCommand(raw: unknown): BridgeCommand {
     const envelope = { id, leaseId, botId }
     if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
       return { ...envelope, type, sessionId, body }
+    }
+    if (type === 'bot.wake' && typeof sessionId === 'string' && sessionId) {
+      const payload = readWake(wake)
+      if (payload !== undefined) return { ...envelope, type, sessionId, wake: payload }
     }
     if (type === 'bot.message' && typeof fromBotId === 'string' && fromBotId && fromBotId !== botId &&
         typeof fromBotName === 'string' && typeof threadId === 'string' && threadId && typeof body === 'string' &&
@@ -251,6 +286,7 @@ export class NearBotBridge {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
+          ...(path === 'commands' ? { 'X-NearBot-Bot-Wakes': '1' } : {}),
           ...(peerToken === undefined ? {} : { 'X-NearBot-Peer-Token': peerToken }),
           ...(body === undefined || contentType === undefined ? {} : { 'Content-Type': contentType }),
         },
@@ -271,7 +307,7 @@ export class NearBotBridge {
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
   readonly replyByteLimit = NEARBOT_TEXT_LIMIT
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。承诺之后回报结果时，用 super110_nearbot_promise 记录结果和截止时间；有关联的 Worker 时附上其 session ID。用户要求定期执行任务时，用 super110_nearbot_create_schedule。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
@@ -310,7 +346,7 @@ export class NearBotSource implements Source {
           await this.ackPeer(command)
           return
         }
-        if (command.type !== 'session.message') throw new Error('NearBot lifecycle commands require a sandbox token')
+        if (command.type !== 'session.message' && command.type !== 'bot.wake') throw new Error('NearBot lifecycle commands require a sandbox token')
         await this.accept(command)
       }, (message) => this.host.log('warn', message))
     }
@@ -324,7 +360,7 @@ export class NearBotSource implements Source {
     this.bridge.link = 'down'
   }
 
-  async accept(command: MessageCommand, recover?: (thread: ThreadRef) => boolean): Promise<void> {
+  async accept(command: MessageCommand | WakeCommand, recover?: (thread: ThreadRef) => boolean): Promise<void> {
     this.activeSignal()
     const remoteBot = this.config.managedBotId ?? this.state.remoteBot
     if (remoteBot !== undefined && remoteBot !== command.botId) {
@@ -349,15 +385,20 @@ export class NearBotSource implements Source {
       source: this.kind, instance: this.instance, channel: 'session', channelId: command.sessionId, replyToMessageId: command.id,
     }
     if (recover?.(thread)) return
-    await this.host.ingest({
-      eventId: command.id,
-      thread,
-      sender: { id: command.sessionId, name: 'NearBot user' },
-      text: command.body,
-      attachments: [],
-      addressed: true,
-      origin: 'person',
-    })
+    try {
+      await this.host.ingest({
+        eventId: command.id,
+        thread,
+        sender: command.type === 'bot.wake' ? { id: 'nearbot-control', name: 'NearBot scheduler' } : { id: command.sessionId, name: 'NearBot user' },
+        text: command.type === 'bot.wake' ? wakeText(command.wake) : command.body,
+        attachments: [],
+        addressed: true,
+        origin: command.type === 'bot.wake' ? 'wake' : 'person',
+      })
+    } catch (error) {
+      this.state.commands.delete(command.id)
+      throw error
+    }
   }
 
   async acceptPeer(command: PeerMessageCommand): Promise<void> {
@@ -490,6 +531,24 @@ export class NearBotSource implements Source {
     const data = await res.json().catch(() => undefined) as { id?: unknown } | undefined
     if (typeof data?.id !== 'string') throw new Error('invalid NearBot approval response')
     return data.id
+  }
+
+  async manageWake(action: WakeAction, data: object, callSignal?: AbortSignal): Promise<WakeResult> {
+    const botId = this.config.managedBotId ?? this.state.remoteBot
+    if (botId === undefined) throw new Error('No NearBot chat is bound to this agent')
+    const active = this.activeSignal()
+    const signal = callSignal === undefined ? active : AbortSignal.any([active, callSignal])
+    const response = await this.bridge.post('events', signal, 10_000, { type: `bot.wake.${action}`, botId, wake: data })
+    if (response.status === 204) return null
+    if (!response.ok) {
+      const data: unknown = await response.json().catch(() => undefined)
+      if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
+        throw new Error(data.error)
+      }
+      if (response.status === 404 || response.status === 405) throw new Error('This NearBot Control does not support promises and schedules yet.')
+      throw new Error(`NearBot wake management failed (HTTP ${response.status})`)
+    }
+    return response.json()
   }
 
   async presentFile({ path, fileId }: { path?: string; fileId?: string }, home: string, callSignal?: AbortSignal): Promise<FileReference> {

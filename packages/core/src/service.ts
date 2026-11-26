@@ -213,11 +213,7 @@ export class Orchestrator {
   private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingReplies = new Map<string, {
-    id: string
-    report: Report
-    review?: { text: string; workerVerification: 'verified' | 'unverified' }
-  } | null>()
+  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -1518,7 +1514,7 @@ export class Orchestrator {
     if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
-    if (pending?.review !== undefined) reply = { ...reply, ...pending.review }
+    let ticket = pending == null ? undefined : this.board.get(pending.id)
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
       const terminal = (entry: Ticket) => {
@@ -1526,7 +1522,7 @@ export class Orchestrator {
         return kind === 'ready' || (this.spawner.remote && kind === 'failed')
       }
       const implicit = reply.thread.replyToMessageId === undefined
-        ? candidates.filter(terminal)
+        ? []
         : candidates
       if (ticketId === undefined && implicit.length > 1) {
         return {
@@ -1534,41 +1530,43 @@ export class Orchestrator {
           message: '多张票正在回复这条消息，请指定 ticket_id：' + implicit.map(({ id }) => id).join('、'),
         } as const
       }
-      const ticket = ticketId === undefined
+      ticket = ticketId === undefined
         ? implicit.find(terminal)
         : candidates.find(({ id }) => id === ticketId)
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }
-      const report = ticket?.reports.at(-1)
-      let reviewed: { text: string; workerVerification: NonNullable<ReplyInput['workerVerification']> } | undefined
-      if (report?.kind === 'ready' && ticket !== undefined) {
-        const review = reply.verification
-        if (!review?.notes || review.notes.length > 500) {
-          return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
-        }
-        const available = new Set([
-          ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
-          ...(ticket.workerFiles ?? []).map(({ id }) => id),
-        ])
-        const cited = review.evidence ?? []
-        if (cited.some((item) => !available.has(item)) ||
-            (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
-          return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
-        }
-        const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
-        const label = zh
-          ? review.verdict === 'verified' ? '已核验' : '未完全核验'
-          : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
-        reviewed = {
-          text: [reply.text?.trim(), label + (zh ? '：' : ': ') + review.notes].filter(Boolean).join('\n\n'),
-          workerVerification: review.verdict,
-        }
-        reply = { ...reply, ...reviewed }
+    }
+    const report = pending === undefined ? ticket?.reports.at(-1) : pending?.report
+    if (report?.kind === 'ready' && ticket !== undefined) {
+      const review = reply.verification
+      if (!review?.notes || review.notes.length > 500) {
+        return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
       }
-      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined
-        ? { id: ticket.id, report, ...(reviewed === undefined ? {} : { review: reviewed }) }
-        : null)
+      const available = new Set([
+        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+        ...(ticket.workerFiles ?? []).map(({ id }) => id),
+      ])
+      const cited = review.evidence ?? []
+      if (cited.some((item) => !available.has(item)) ||
+          (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
+        return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
+      }
+      const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
+      const label = zh
+        ? review.verdict === 'verified' ? '已核验' : '未完全核验'
+        : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
+      const suffix = label + (zh ? '：' : ': ') + review.notes
+      const text = [reply.text?.trim(), suffix].filter(Boolean).join('\n\n')
+      const limit = this.sources.get(reply.thread.source, reply.thread.instance)?.replyByteLimit
+      if (limit !== undefined && Buffer.byteLength(text) > limit) {
+        const budget = limit - Buffer.byteLength(suffix) - 2
+        return { ok: false, reason: 'reply-too-long', message: '回复加上核验说明超过信道限制。请将 text 缩短至 ' + budget + ' UTF-8 字节以内，再重试。' } as const
+      }
+      reply = { ...reply, text, workerVerification: review.verdict }
+    }
+    if (pending === undefined) {
+      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
     }
     try {
       const result = await this.replies.send(reply)

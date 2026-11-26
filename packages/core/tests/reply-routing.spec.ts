@@ -269,6 +269,26 @@ describe('reply routing when several conversations wait', () => {
     worker.resolve({ stopReason: 'completed', output: [] })
   })
 
+  it('does not bind an unrelated unquoted OneBot reply to a ready ticket', async () => {
+    const worker = Promise.withResolvers<WorkerResult>()
+    const thread = { ...groupA, source: 'onebot' }
+    const h = await readyWith({ listen: ['onebot:default:group:100'] }, worker.promise, 'onebot')
+    await h.service.ingest('onebot', 'default', event(thread))
+    const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '检查结果' }))['ticket_id'])
+    worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '检查完毕' }] })
+    await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))
+    await h.service.ingest('onebot', 'default', event(thread, { eventId: 'unrelated', text: '今天星期几？' }))
+    expect(await h.reply.execute({ text: '今天是星期五' })).toMatchObject({ ok: true })
+    expect(h.delivered).toEqual([{ thread, message: { text: '今天是星期五' } }])
+    expect(h.service.getTicket(id)?.status).toBe('open')
+    const reply = { text: '检查完毕', ticket_id: id, to: 'onebot:default:group:100' }
+    expect(await h.reply.execute(reply)).toMatchObject({ ok: false, reason: 'verification-required' })
+    expect(await h.reply.execute({
+      ...reply, verification_verdict: 'unverified', verification_notes: '无法独立核对。',
+    })).toMatchObject({ ok: true })
+    expect(h.service.getTicket(id)?.status).toBe('ended')
+  })
+
   it('does not forward an unrelated command to a worker awaiting clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

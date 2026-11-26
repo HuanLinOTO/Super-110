@@ -545,11 +545,17 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(await replies.get(firstSession)!({
     ...resultReply, verification_verdict: 'verified', verification_notes: 'The table has five rows.', verified_evidence: ['missing.md'],
   })).toMatchObject({ ok: false, reason: 'verification-evidence' })
-  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'session.reply', commandId: 'clarification' }))
-  expect(await replies.get(firstSession)!({
-    ...resultReply, verification_verdict: 'verified', verification_notes: 'I checked the item in 明细.md against the request.',
+  const verification = {
+    verification_verdict: 'verified' as const,
+    verification_notes: 'I checked the item in 明细.md against the request.',
     verified_evidence: ['明细.md'],
-  })).toMatchObject({ ok: true })
+  }
+  expect(await replies.get(firstSession)!({
+    ...resultReply, ...verification, text: '梨'.repeat(5333),
+  })).toMatchObject({ ok: false, reason: 'reply-too-long' })
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'session.reply', commandId: 'clarification' }))
+  expect(resumedBot.getTicket(ticketId)?.status).toBe('open')
+  expect(await replies.get(firstSession)!({ ...resultReply, ...verification })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({
     type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', workerVerification: 'verified',
     body: 'The report is ready.\n\nVerified: I checked the item in 明细.md against the request.',

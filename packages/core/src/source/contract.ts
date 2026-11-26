@@ -136,6 +136,7 @@ export interface Source {
    * code-review default. For a platform whose replies have rules of their own.
    */
   readonly channelStyle?: string
+  readonly replyByteLimit?: number
   /** Begin listening. Rejecting here must leave no listener behind. */
   start(): Promise<void>
   /** Stop listening and release resources. Idempotent. */

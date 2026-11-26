@@ -5,12 +5,12 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
 import { NearBotControl } from './control.ts'
-import { installMemory } from './memory.ts'
+import { installMemory, installOwnedWorkerMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
 
 export const name = 'super110-nearbot'
-export const inject = ['super110', 'tools']
+export const inject = ['super110', 'tools', 'agents']
 
 export interface Config {
   instances: (Credentials & { id: string; botId: string })[]
@@ -53,9 +53,14 @@ export function apply(ctx: Context, config: Config): void {
         return source instanceof NearBotSource ? source.memoryAccess : undefined
       })
     })
+    const stopWorkers = installOwnedWorkerMemory(ctx, () => bot.session.peek(), (agent) => {
+      const source = ctx.super110.sourceForSession(agent.id, NEARBOT_KIND)
+      return source instanceof NearBotSource ? source.memoryAccess : undefined
+    })
     return () => {
       stop()
       removeMemory?.()
+      stopWorkers()
     }
   }))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {

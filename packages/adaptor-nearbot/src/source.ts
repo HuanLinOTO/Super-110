@@ -61,6 +61,7 @@ export interface PeerMessageCommand {
 
 export type BridgeCommand = MessageCommand | WorkerResultCommand | WorkerMilestoneCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
+  { type: 'bot.update'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string }; clearModel?: true } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
 interface BindingCredentials extends Credentials {
@@ -98,7 +99,7 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -127,8 +128,10 @@ function readCommand(raw: unknown): BridgeCommand {
       return { ...envelope, type, fromBotId, fromBotName, threadId, body, ...(replyToId === undefined ? {} : { replyToId }) }
     }
     if (type === 'bot.delete') return { ...envelope, type }
-    if (type === 'bot.create' && typeof name === 'string' && typeof persona === 'string') {
+    if ((type === 'bot.create' || type === 'bot.update') && typeof name === 'string' && typeof persona === 'string') {
       const peer = typeof peerToken === 'string' ? { peerToken } : {}
+      if (type === 'bot.update' && clearModel === true && model === undefined) return { ...envelope, type, name, persona, ...peer, clearModel }
+      if (clearModel !== undefined) throw new Error('invalid NearBot model update')
       if (model === undefined) return { ...envelope, type, name, persona, ...peer }
       if (model && typeof model === 'object' && 'provider' in model && typeof model.provider === 'string' &&
           model.provider && 'model' in model && typeof model.model === 'string' && model.model) {
@@ -167,7 +170,7 @@ export class NearBotBridge {
   link: SourceStatus['link'] = 'down'
   detail: string | undefined
 
-  constructor(private readonly config: Credentials) {
+  constructor(private readonly config: Credentials, private readonly canClearModel = false) {
     let url: URL
     try {
       url = new URL(config.url)
@@ -264,6 +267,7 @@ export class NearBotBridge {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
+          ...(this.canClearModel && path === 'commands' ? { 'NearBot-Model-Clear': '1' } : {}),
           ...(peerToken === undefined ? {} : { 'X-NearBot-Peer-Token': peerToken }),
           ...(body === undefined || contentType === undefined ? {} : { 'Content-Type': contentType }),
         },
@@ -284,7 +288,7 @@ export class NearBotBridge {
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
   readonly replyByteLimit = NEARBOT_TEXT_LIMIT
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。Worker 报的进展和开了的 PR 会自己显示在聊天里，不必转述；Worker 卡住或等拍板时，仍要用 super110_reply 带 ticket_id 把问题发给用户。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()

@@ -1693,8 +1693,10 @@ export class Orchestrator {
       if (!review?.notes || review.notes.length > 500) {
         return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
       }
+      // Artifact names are local to one result, so a combined reply cites them as ticket_id:name.
+      const scope = (ticket: Ticket, name: string) => ready.length > 1 ? ticket.id + ':' + name : name
       const evidenceByTicket = ready.map((ticket) => [
-        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => scope(ticket, name)),
         ...(ticket.workerFiles ?? []).map(({ id }) => id),
       ])
       const available = new Set(evidenceByTicket.flat())

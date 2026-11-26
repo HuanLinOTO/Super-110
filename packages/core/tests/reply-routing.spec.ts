@@ -432,6 +432,40 @@ describe('reply routing when several conversations wait', () => {
     expect(ids.map((id) => board.get(id)?.status)).toEqual(['ended', 'ended'])
   })
 
+  it('requires a ticket-scoped citation for each result in a verified shared conclusion', async () => {
+    const h = await readyWith({ listenMode: 'denylist', listen: [] }, undefined, 'nearbot')
+    const answer: ThreadRef = { source: 'nearbot', instance: 'default', channel: 'session', channelId: 'chat', replyToMessageId: 'answer' }
+    await h.service.ingest('nearbot', 'default', event(answer, { eventId: 'answer' }))
+    const board = h.service['board']
+    const question = { kind: 'blocked', text: 'Which version?', at: Date.now() } as const
+    const ids = ['tk-1', 'tk-2']
+    for (const id of ids) {
+      const request = { ...answer, replyToMessageId: id }
+      board.create({
+        id, goal: id, status: 'open', priority: 'normal', budget: { maxTurns: 30, wallMs: 600_000 },
+        threads: [{ key: threadKey(request), thread: request, awaitingFollowup: question }],
+        originTriggerId: id, workerResultId: id, workerQuestionResultId: id,
+        clarificationDelivery: { thread: answer, planOffset: 0 },
+        workerArtifacts: [{ name: 'findings.md', body: 'Findings for ' + id }],
+      })
+      board.acceptFollowup(id)
+      board.update(id, (ticket) => ({ ...ticket, workerQuestionResultId: undefined }))
+      board.report(id, { kind: 'ready', text: 'Done ' + id, at: Date.now() })
+    }
+    const reply = {
+      to: replyAddress(answer), text: 'Both are done.', ticket_ids: ids,
+      verification_verdict: 'verified', verification_notes: 'Read both findings files.',
+    }
+    expect(await h.reply.execute({ ...reply, verified_evidence: ['findings.md'] }))
+      .toMatchObject({ ok: false, reason: 'verification-evidence' })
+    expect(await h.reply.execute({ ...reply, verified_evidence: ['tk-1:findings.md'] }))
+      .toMatchObject({ ok: false, reason: 'verification-evidence' })
+    expect(h.delivered).toHaveLength(0)
+    expect(await h.reply.execute({ ...reply, verified_evidence: ['tk-1:findings.md', 'tk-2:findings.md'] }))
+      .toMatchObject({ ok: true })
+    expect(ids.map((id) => board.get(id)?.status)).toEqual(['ended', 'ended'])
+  })
+
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {
     const worker = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const h = await readyWith({}, worker.promise)

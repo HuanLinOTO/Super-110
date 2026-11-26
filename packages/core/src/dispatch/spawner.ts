@@ -23,6 +23,8 @@ export interface WorkerJob {
   readonly requestId?: string
   /** The terminal state the work should reach. */
   readonly goal: string
+  readonly announcement?: string
+  readonly originalRequest?: string
   /** Self-contained task text: goal, conversation context, expected report. */
   readonly task: string
   /** Cancellation owned by the ticket, not by the turn that created it. */

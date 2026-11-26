@@ -21,9 +21,27 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   ) {}
 
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
-    const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
-      type: 'worker.session.create', botId: this.botId, title: titleOf(job.goal),
-      task: validateText(job.task, 'Worker task', this.taskByteLimit), requestId: job.requestId ?? job.ticketId,
+    return this.create(job, true)
+  }
+
+  private async create(job: WorkerJob, announce: boolean): Promise<WorkerHandle> {
+    const signal = new AbortController().signal
+    const title = titleOf(job.goal)
+    const task = validateText(job.task, 'Worker task', this.taskByteLimit)
+    const requestId = job.requestId ?? job.ticketId
+    if (announce) {
+      const fallback = /\p{Script=Han}/u.test(job.originalRequest ?? title)
+        ? `我会请 Worker 处理这个任务：${title}`
+        : `I’ll start a Worker on this task: ${title}`
+      const text = job.announcement?.trim()
+      const body = text && Buffer.byteLength(text, 'utf8') <= 16_000 ? text : fallback
+      const notice = await this.bridge.post('events', signal, 10_000, {
+        type: 'worker.session.announce', botId: this.botId, body, requestId,
+      })
+      if (notice.status !== 204) await this.bridge.fail(notice, 'Worker Session announcement')
+    }
+    const response = await this.bridge.post('events', signal, 10_000, {
+      type: 'worker.session.create', botId: this.botId, title, task, requestId,
     })
     if (response.status !== 201) await this.bridge.fail(response, 'Worker Session create')
     const { id } = await response.json() as { id?: unknown }
@@ -32,7 +50,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   }
 
   async cancelAttempt(job: WorkerJob, sessionId?: string): Promise<string> {
-    const id = sessionId ?? (await this.spawn(job)).sessionId
+    const id = sessionId ?? (await this.create(job, false)).sessionId
     await this.cancelSession(id)
     return id
   }

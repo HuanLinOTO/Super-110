@@ -27,6 +27,7 @@ export interface DispatchRequest {
   /** The message that started it, for the worker's self-contained task text. */
   readonly trigger?: { text: string; sender: string }
   readonly originalRequest?: string
+  readonly announcement?: string
   readonly continuation?: WorkerTaskContinuation
 }
 
@@ -127,6 +128,7 @@ export class Dispatcher {
         threads: request.threads,
         originTriggerId: request.originTriggerId,
         ...(request.originalRequest === undefined ? {} : { originalRequest: request.originalRequest }),
+        ...(request.announcement === undefined ? {} : { announcement: request.announcement }),
         plan: task,
       },
       this.now,
@@ -506,6 +508,8 @@ export class Dispatcher {
         ticketId,
         ...(spawner.remote ? { requestId: remoteRequestId(running) } : {}),
         goal: ticket.goal,
+        ...(ticket.announcement === undefined ? {} : { announcement: ticket.announcement }),
+        ...(ticket.originalRequest === undefined ? {} : { originalRequest: ticket.originalRequest }),
         task: ticket.plan ?? buildWorkerTask(ticket),
         signal: controller.signal,
       })

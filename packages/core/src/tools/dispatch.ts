@@ -51,6 +51,10 @@ export function dispatchTool(options: DispatchToolOptions) {
           type: 'string' as const,
           description: '仅用于继续当前聊天中已完成的指定 Worker 票据。新 Worker 会收到旧请求和结果，但没有原沙箱的文件。无关的新任务不要填写。',
         },
+        announcement: {
+          type: 'string' as const,
+          description: '在派出 Worker 之前给当前聊天用户看的简短通知。用用户的语言说明将交给 Worker 做什么，不要写内部指令，也不要另外调用 super110_reply 发这条通知。',
+        },
       }),
       priority: {
         type: 'string',
@@ -71,6 +75,7 @@ export function dispatchTool(options: DispatchToolOptions) {
       if (goal === '') return { ok: false, reason: 'empty-goal', message: 'goal 不能为空。' }
       const context = args.context?.trim() ?? ''
       const priorId = args.continue_ticket_id?.trim()
+      const announcement = thread.source === 'nearbot' ? args.announcement?.trim() : undefined
       const continuation = priorId ? options.continuation?.(thread, priorId) : undefined
       if (priorId && continuation === undefined) {
         return { ok: false, reason: 'invalid-continuation', message: '指定的已完成 Worker 票据不在当前聊天中。' }
@@ -82,6 +87,7 @@ export function dispatchTool(options: DispatchToolOptions) {
         fromPerson: true,
         ...(args.priority === undefined ? {} : { priority: args.priority }),
         ...(continuation === undefined ? {} : { continuation }),
+        ...(announcement ? { announcement } : {}),
         trigger: { text: context === '' ? goal : context, sender: '用户' },
       })
       return {

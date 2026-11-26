@@ -121,7 +121,7 @@ export const CHAT_NEGATIVE_RULES = [
  * @returns one prompt block.
  */
 export function renderChannelStyle(source: string | undefined): string {
-  if (source === 'nearbot') return '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。'
+  if (source === 'nearbot') return '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。派 Worker 时用 super110_dispatch 的 announcement 参数，按用户的语言告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
   if (!isChatChannel(source)) {
     return [
       '【这个会话是代码协作】',

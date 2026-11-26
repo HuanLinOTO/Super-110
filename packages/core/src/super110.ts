@@ -401,6 +401,11 @@ export class Super110 extends Service {
     return this.core.listSources()
   }
 
+  /** Every source kind an installed adaptor has registered, configured or not. */
+  sourceKinds(): string[] {
+    return [...this.factories.keys()]
+  }
+
   startSource(kind: string, instance: string, config: unknown, botId = DEFAULT_BOT_ID): Promise<void> {
     return this.mutate(async () => {
       const key = kind + '/' + instance

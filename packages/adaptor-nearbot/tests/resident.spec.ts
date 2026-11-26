@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Config, Super110 } from '@super110/core'
+import { BUNDLED_ADAPTORS, NearBotControl } from '../src/control.ts'
 import { NearBotSource, nearBotFactory, presentationSource, sessionSource, type MessageCommand } from '../src/source.ts'
 
 const cleanup: (() => Promise<void> | void)[] = []
@@ -63,8 +64,8 @@ async function control() {
   return { credentials: { url: 'http://127.0.0.1:' + address.port, token: 'a'.repeat(64) }, queue, events, uploads, status, files }
 }
 
-/** One configured Bot whose resident session is a recording stand-in. */
-async function resident(credentials: { url: string; token: string }, services: Record<string, unknown> = {}) {
+/** A Super-110 runtime whose agents are recording stand-ins. */
+function runtime(services: Record<string, unknown>, bots: { id: string }[]) {
   const stateDir = mkdtempSync(join(tmpdir(), 'super110-nearbot-resident-'))
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }))
   const tools = new Map<string, ToolExecute>()
@@ -94,11 +95,17 @@ async function resident(credentials: { url: string; token: string }, services: R
     sessionTitle: { rename: () => {} },
     get: (name: string) => services[name],
   } as unknown as Context
-  const service = new Super110(ctx, { stateDir, config: Config({ listenMode: 'denylist', listen: [], bots: [{ id: 'alpha' }] }) })
+  const service = new Super110(ctx, { stateDir, config: Config({ listenMode: 'denylist', listen: [], ...(bots.length === 0 ? {} : { bots }) }) })
   service.registerSource(nearBotFactory())
+  cleanup.push(() => service.dispose())
+  return { service, agent, tools, followups, stateDir }
+}
+
+/** One configured Bot whose resident session is a recording stand-in. */
+async function resident(credentials: { url: string; token: string }, services: Record<string, unknown> = {}) {
+  const { service, agent, tools, followups, stateDir } = runtime(services, [{ id: 'alpha' }])
   await service.start()
   await service.startSource('nearbot', 'inbox', credentials, 'alpha')
-  cleanup.push(() => service.dispose())
   const source = service.bots.get('alpha')!.sourceForResident('nearbot')
   if (!(source instanceof NearBotSource)) throw new Error('NearBot source did not start')
   return { service, source, agent, tools, followups, sessionId: agent.session.id, stateDir }
@@ -278,4 +285,42 @@ it('loads a user-invocable skill beside the message and leaves other text to the
     commands: [{ name: 'compact', description: 'Compact the conversation context.' }],
     skills: [{ name: 'pdf-report', description: 'Produce a PDF report.' }],
   })
+})
+
+it('reports the runtime catalog once a managed Bot opens and again when it changes', async () => {
+  const nearbot = await control()
+  const { services } = registries()
+  const { service } = runtime(services, [])
+  service.registerSource({ kind: 'telegram', create: () => { throw new Error('not configured') } })
+  await service.start()
+  const debug: string[] = []
+  const controller = new NearBotControl(service, nearbot.credentials, () => {}, BUNDLED_ADAPTORS, (line) => debug.push(line))
+  cleanup.push(() => controller.stop())
+  const catalogs = () => nearbot.events.filter((event) => event.type === 'runtime.catalog')
+  void controller.start()
+  await vi.waitFor(() => expect(catalogs()).toHaveLength(1))
+  expect(catalogs()[0]).toMatchObject({ commands: [], skills: [] })
+  nearbot.queue.push({ type: 'bot.create', id: 'create-1', leaseId: 'lease-create', botId: 'remote-bot', name: 'Analyst', persona: 'Precise' })
+  await vi.waitFor(() => expect(catalogs()).toHaveLength(2))
+  expect(catalogs()[1]).toEqual({
+    type: 'runtime.catalog',
+    commands: [{ name: 'compact', description: 'Compact the conversation context.' }],
+    skills: [{ name: 'pdf-report', description: 'Produce a PDF report.' }],
+    adaptors: BUNDLED_ADAPTORS.map(({ id, name }) => ({ id, name, enabled: id === 'nearbot' || id === 'telegram' })),
+  })
+  expect(debug).toEqual([])
+})
+
+it('stops resending a catalog that an older Control refuses', async () => {
+  const nearbot = await control()
+  nearbot.status.set('runtime.catalog', 400)
+  const { service } = runtime({}, [])
+  await service.start()
+  const debug: string[] = []
+  const controller = new NearBotControl(service, nearbot.credentials, () => {}, BUNDLED_ADAPTORS, (line) => debug.push(line))
+  cleanup.push(() => controller.stop())
+  void controller.start()
+  await vi.waitFor(() => expect(debug).toEqual(['NearBot Control does not accept the runtime catalog']))
+  await delay(300)
+  expect(nearbot.events.filter((event) => event.type === 'runtime.catalog')).toHaveLength(1)
 })

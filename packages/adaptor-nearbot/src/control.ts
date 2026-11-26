@@ -2,13 +2,64 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { BOT_ID_PATTERN, BotConfig, errorMessage, type Super110 } from '@super110/core'
+import { BOT_ID_PATTERN, BotConfig, errorMessage, type SlashEntry, type Super110 } from '@super110/core'
 import { workerFileReport } from './present.ts'
 import { NEARBOT_KIND, NearBotBridge, NearBotSource, truncateUtf8, type BridgeCommand, type Credentials } from './source.ts'
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
 type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string; peerToken?: string }
 type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.update' | 'bot.delete' }>
+
+/** One adaptor package as the runtime catalog names it. */
+export interface CatalogAdaptor {
+  /** The source kind the adaptor registers. */
+  id: string
+  name: string
+}
+
+/** The chat adaptors the Super-110 bundle ships, by source kind. */
+export const BUNDLED_ADAPTORS: readonly CatalogAdaptor[] = [
+  { id: 'nearbot', name: 'NearBot' },
+  { id: 'onebot', name: 'OneBot' },
+  { id: 'telegram', name: 'Telegram' },
+  { id: 'matrix', name: 'Matrix' },
+  { id: 'slack', name: 'Slack' },
+  { id: 'discord', name: 'Discord' },
+  { id: 'feishu', name: 'Feishu' },
+  { id: 'dingtalk', name: 'DingTalk' },
+  { id: 'wecom', name: 'WeCom' },
+  { id: 'qqbot', name: 'QQ Bot' },
+  { id: 'github', name: 'GitHub' },
+]
+
+/** The `runtime.catalog` bridge event. */
+export interface RuntimeCatalog {
+  type: 'runtime.catalog'
+  commands: SlashEntry[]
+  skills: SlashEntry[]
+  adaptors: (CatalogAdaptor & { enabled: boolean })[]
+}
+
+/** How often the catalog is compared with the last one Control accepted. */
+const CATALOG_INTERVAL_MS = 5_000
+/** Control reads at most 64 KiB of one bridge event. */
+const CATALOG_MAX_BYTES = 60_000
+const CATALOG_DESCRIPTION_CHARS = 200
+
+function catalogEntry({ name, description }: SlashEntry): SlashEntry {
+  const flat = description.replaceAll(/\s+/g, ' ').trim()
+  return { name, description: flat.length <= CATALOG_DESCRIPTION_CHARS ? flat : flat.slice(0, CATALOG_DESCRIPTION_CHARS - 1) + '…' }
+}
+
+/** Drop trailing skills, then commands, until the event fits Control's request limit. */
+function fitCatalog(catalog: RuntimeCatalog): RuntimeCatalog {
+  while (Buffer.byteLength(JSON.stringify(catalog)) > CATALOG_MAX_BYTES) {
+    if (catalog.skills.length > 0) catalog.skills.pop()
+    else if (catalog.commands.length > 0) catalog.commands.pop()
+    else break
+  }
+  return catalog
+}
 
 export class NearBotControl {
   private readonly bridge: NearBotBridge
@@ -19,11 +70,15 @@ export class NearBotControl {
   private readonly applied = new Set<string>()
   private readonly publishedTasks = new Map<string, Map<string, number>>()
   private run: Promise<void> | undefined
+  /** Aborted to compare the catalog now rather than at the next interval. */
+  private catalogDue = new AbortController()
 
   constructor(
     private readonly service: Super110,
     private readonly credentials: Credentials,
     private readonly warn: (message: string) => void,
+    private readonly adaptors: readonly CatalogAdaptor[] = BUNDLED_ADAPTORS,
+    private readonly debug: (message: string) => void = (message) => console.debug('[super110/nearbot/control]', message),
   ) {
     this.bridge = new NearBotBridge(credentials, true)
     this.statePath = join(service.stateDir, 'nearbot-bots.json')
@@ -68,7 +123,60 @@ export class NearBotControl {
     await Promise.all([
       this.bridge.poll(this.abort.signal, (command) => this.accept(command), this.warn),
       this.publishTasks(),
+      this.publishCatalog(),
     ])
+  }
+
+  /**
+   * Report the runtime catalog once connected and again whenever it changes.
+   *
+   * A Control that predates the event answers HTTP 400; that catalog is then
+   * treated as delivered, so nothing is retried until the catalog changes.
+   */
+  private async publishCatalog(): Promise<void> {
+    const { signal } = this.abort
+    let delivered: string | undefined
+    let reported: string | undefined
+    while (!signal.aborted) {
+      const due = this.catalogDue.signal
+      let digest: string | undefined
+      try {
+        const catalog = await this.catalog()
+        digest = JSON.stringify(catalog)
+        if (digest !== delivered) {
+          const response = await this.bridge.post('events', signal, 10_000, catalog)
+          await response.body?.cancel()
+          if (response.status !== 204 && response.status !== 400) throw new Error(`NearBot runtime catalog returned HTTP ${response.status}`)
+          if (response.status === 400) this.debug('NearBot Control does not accept the runtime catalog')
+          delivered = digest
+        }
+      } catch (error) {
+        if (!signal.aborted && reported !== (digest ?? '')) {
+          reported = digest ?? ''
+          this.debug('runtime catalog not delivered: ' + errorMessage(error))
+        }
+      }
+      await delay(CATALOG_INTERVAL_MS, undefined, { signal: AbortSignal.any([signal, due]) }).catch(() => {})
+    }
+  }
+
+  private refreshCatalog(): void {
+    this.catalogDue.abort()
+    this.catalogDue = new AbortController()
+  }
+
+  /** Commands and skills of the first managed Bot with an open session, and every bundled adaptor. */
+  private async catalog(): Promise<RuntimeCatalog> {
+    const bot = [...this.managed.keys()].map((id) => this.service.bots.get(id))
+      .find((core) => core?.session.peek() !== undefined)
+    const { commands, skills } = bot === undefined ? { commands: [], skills: [] } : await bot.slashCatalog()
+    const registered = new Set(this.service.sourceKinds())
+    return fitCatalog({
+      type: 'runtime.catalog',
+      commands: commands.map(catalogEntry),
+      skills: skills.map(catalogEntry),
+      adaptors: this.adaptors.map(({ id, name }) => ({ id, name, enabled: registered.has(id) })),
+    })
   }
 
   private async publishTasks(): Promise<void> {
@@ -162,6 +270,7 @@ export class NearBotControl {
       }
     }
     this.managed.set(id, bot)
+    this.refreshCatalog()
   }
 
   private async remove(id: string, preserveRemoteWorkers = false): Promise<void> {
@@ -169,6 +278,7 @@ export class NearBotControl {
     await this.service.bots.remove(id, preserveRemoteWorkers)
     this.managed.delete(id)
     this.publishedTasks.delete(id)
+    this.refreshCatalog()
   }
 
   private async persist(commandId: string): Promise<void> {

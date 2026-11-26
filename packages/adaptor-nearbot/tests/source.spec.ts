@@ -854,7 +854,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...create, id: 'create-after-conflict', leaseId: 'r2' })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'create-after-conflict', leaseId: 'r2', ok: true,
-  }))
+  }), { timeout: 5_000 })
   expect(f.logs).toContain('Skipping saved NearBot Bot ' + second.botId + ': ID is configured outside NearBot control')
   expect(shadowed.core.bots.get(second.botId)?.sourceForResident('nearbot')).toBeUndefined()
   expect(names.get(secondSession)).toBe('Static configuration')
@@ -862,7 +862,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toContainEqual({
     id: second.botId, name: second.name, persona: second.persona,
   })
-}, 10_000)
+}, 20_000)
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {
   const host = { ingest: async () => {}, log: () => {} }

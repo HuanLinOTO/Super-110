@@ -175,6 +175,8 @@ export class TicketBoard {
     this.update(id, (current) => ({
       ...current,
       clarificationDelivery: undefined,
+      workerQuestionAnswerCommandId: current.workerQuestionResultId !== undefined &&
+        current.workerQuestionResultId === current.workerResultId ? thread.replyToMessageId : undefined,
       threads: current.threads.map((entry) =>
         entry.key === key && entry.awaitingFollowup ? { ...entry, thread, awaitingFollowup: undefined } : entry),
     }))

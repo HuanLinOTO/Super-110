@@ -142,7 +142,10 @@ export class NearBotControl {
         }
         await this.ack(command)
       } else {
-        await source.accept(command, (thread) => bot?.recoverWorkerReply(thread) ?? false)
+        const { question } = command
+        await source.accept(command, (thread) => question === undefined
+          ? bot?.recoverWorkerReply(thread) ?? false
+          : bot?.answerWorkerQuestion(question.workerSessionId, question.resultId, command.body, thread) ?? false)
       }
       return
     }

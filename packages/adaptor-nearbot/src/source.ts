@@ -149,7 +149,7 @@ export class NearBotBridge {
   link: SourceStatus['link'] = 'down'
   detail: string | undefined
 
-  constructor(private readonly config: Credentials) {
+  constructor(private readonly config: Credentials, private readonly canClearModel = false) {
     let url: URL
     try {
       url = new URL(config.url)
@@ -234,6 +234,7 @@ export class NearBotBridge {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
+          ...(this.canClearModel && path === 'commands' ? { 'NearBot-Model-Clear': '1' } : {}),
           ...(peerToken === undefined ? {} : { 'X-NearBot-Peer-Token': peerToken }),
           ...(body === undefined || contentType === undefined ? {} : { 'Content-Type': contentType }),
         },

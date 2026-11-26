@@ -37,6 +37,7 @@ async function wire() {
   const requests: string[] = []
   const auth: (string | undefined)[] = []
   const peerAuth: (string | undefined)[] = []
+  const modelClearCapabilities: (string | string[] | undefined)[] = []
   const logs: string[] = []
   let replyStatus = 204
   let hold: ServerResponse | undefined
@@ -55,6 +56,7 @@ async function wire() {
       return
     }
     if (req.url === '/api/bridge/commands') {
+      modelClearCapabilities.push(req.headers['nearbot-model-clear'])
       const current = req.headers.authorization === 'Bearer ' + workerToken ? workerCommands.shift() : queue.shift()
       if (current === undefined) {
         hold = res
@@ -153,7 +155,7 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, token, logs, acknowledged, credentials,
+  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, modelClearCapabilities, token, logs, acknowledged, credentials,
     sessions, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
@@ -375,6 +377,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const h = await mount()
   f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
+  expect(f.modelClearCapabilities[0]).toBe('1')
   expect(dispatchRequired.get(firstSession)).toContain('title')
   expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
   expect(f.events).toEqual([

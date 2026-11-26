@@ -22,7 +22,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -35,6 +35,7 @@ import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
 import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/reply.ts'
+import { ReplyDrafts } from './outbound/reply-draft.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
@@ -147,6 +148,10 @@ export class Orchestrator {
   private readonly router: SourceRouter
   private readonly seen = new SeenTriggers()
   private readonly replies: ReplyOrchestrator
+  private readonly drafts = new ReplyDrafts({
+    target: (to) => this.draftTarget(to),
+    draft: (thread, text) => this.sources.get(thread.source, thread.instance)?.draft?.(thread, text),
+  })
   private readonly board: TicketBoard
   private readonly pool: WorkerPool
   private readonly dispatcher: Dispatcher
@@ -516,6 +521,32 @@ export class Orchestrator {
   private onlySourceOfKind(kind: string, instances: ReadonlySet<string> = new Set()): Source | undefined {
     const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
     return candidates.length === 1 ? candidates[0] : undefined
+  }
+
+  /**
+   * Follow the resident session's assistant stream, previewing each
+   * conclusion in its conversation while the model is still writing it.
+   *
+   * @param frame - one frame the resident agent published.
+   */
+  observeAssistantStream(frame: AssistantStreamFrame): void {
+    this.drafts.observe(frame)
+  }
+
+  /**
+   * Where `super110_reply` would deliver a conclusion with this `to`, by the
+   * tool's own rule: the named conversation, or else this turn's conversation
+   * while it is the only one owed an answer.
+   */
+  private draftTarget(to: string | undefined): ThreadRef | undefined {
+    if (to !== undefined) return this.directory.findReplyTarget(to)
+    const turn = this.turnThread
+    if (turn === undefined) return undefined
+    const address = replyAddress(turn)
+    for (const waiting of this.awaitingReply.values()) {
+      if (replyAddress(waiting) !== address) return undefined
+    }
+    return turn
   }
 
   useSuperAgent(hook: (agentCtx: Context) => void): () => void {

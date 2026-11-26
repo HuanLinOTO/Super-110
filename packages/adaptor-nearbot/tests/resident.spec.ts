@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Config, Super110 } from '@super110/core'
 import { NearBotSource, nearBotFactory, presentationSource, sessionSource, type MessageCommand } from '../src/source.ts'
@@ -114,4 +115,60 @@ it('presents a file after the conclusion of the same turn and keeps it below the
   expect(source).toBe(bot.source)
   await source!.presentFile({ path: 'presented-files/report.pdf' }, bot.stateDir)
   expect(nearbot.events.map((event) => event.type)).toEqual(['session.reply', 'upload'])
+})
+
+function frames(service: Super110, agent: { session: { id: string } }) {
+  let index = 0
+  const observe = (frame: object) => service.observeAssistantStream(agent as unknown as Agent, frame as AssistantStreamFrame)
+  return {
+    start: () => observe({ type: 'start', attemptId: 'attempt-1', revision: 0, turn: 1, step: 1 }),
+    delta: (argumentsDelta: string, name?: string) => observe({
+      type: 'chunk', attemptId: 'attempt-1', revision: index, index: index++, time: 0,
+      chunk: { type: 'tool-call-delta', index: 0, id: 'call-1', ...(name === undefined ? {} : { name }), argumentsDelta },
+    }),
+  }
+}
+
+it('streams the conclusion being written as cumulative drafts and stops once it is delivered', async () => {
+  const nearbot = await control()
+  const bot = await resident(nearbot.credentials)
+  nearbot.queue.push(message('turn-1'))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(1))
+  const stream = frames(bot.service, bot.agent)
+  stream.start()
+  stream.delta('{"kind":"conclusion","text":"The report', 'super110_reply')
+  stream.delta(' is \\"ready\\"')
+  stream.delta(' — see below.')
+  const drafts = () => nearbot.events.filter((event) => event.type === 'session.reply.draft')
+  await vi.waitFor(() => expect(drafts().at(-1)?.body).toBe('The report is "ready" — see below.'))
+  expect(drafts()[0]).toEqual({ type: 'session.reply.draft', commandId: 'turn-1', leaseId: 'lease-turn-1', body: 'The report' })
+  expect(drafts().length).toBeLessThanOrEqual(2)
+  stream.delta(' Extra')
+  await bot.tools.get('super110_reply')!({ text: 'The report is "ready" — see below.' })
+  await delay(250)
+  expect(nearbot.events.at(-1)).toMatchObject({ type: 'session.reply', commandId: 'turn-1' })
+  expect(drafts().map((event) => event.body)).not.toContain('The report is "ready" — see below. Extra')
+})
+
+it('sends no drafts for progress replies or peer threads and stops after Control refuses them', async () => {
+  const nearbot = await control()
+  const bot = await resident(nearbot.credentials)
+  nearbot.queue.push(message('turn-1'))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(1))
+  const stream = frames(bot.service, bot.agent)
+  stream.start()
+  stream.delta('{"kind":"progress","text":"Still working', 'super110_reply')
+  bot.source.draft({ source: 'nearbot', instance: 'inbox', channel: 'peer', channelId: 'thread-1', replyToMessageId: 'turn-1' }, 'Peer text')
+  await delay(200)
+  expect(nearbot.events).toEqual([])
+
+  nearbot.status.set('session.reply.draft', 400)
+  const thread = { source: 'nearbot', instance: 'inbox', channel: 'session', channelId: 'chat-1', replyToMessageId: 'turn-1' }
+  bot.source.draft(thread, 'First')
+  await vi.waitFor(() => expect(nearbot.events).toHaveLength(1))
+  for (const text of ['First two', 'First two three']) {
+    bot.source.draft(thread, text)
+    await delay(200)
+  }
+  expect(nearbot.events).toEqual([{ type: 'session.reply.draft', commandId: 'turn-1', leaseId: 'lease-turn-1', body: 'First' }])
 })

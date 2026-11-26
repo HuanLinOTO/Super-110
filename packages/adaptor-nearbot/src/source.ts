@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { errorMessage, RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { DraftPacer } from './draft.ts'
 import { memoryResult, type MemoryAccess, type MemoryOperation, type MemoryResult } from './memory.ts'
 import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
@@ -85,11 +86,15 @@ interface Pending {
   reply?: { readonly body: string; readonly thread: ThreadRef; readonly workerVerification?: OutboundMessage['workerVerification'] }
   sending?: Promise<void>
   delivered?: boolean
+  draft?: DraftPacer
+  draftFailed?: boolean
 }
 
 interface BindingState {
   readonly commands: Map<string, Pending>
   remoteBot?: string
+  /** Control answered a preview with HTTP 400: it predates reply drafts. */
+  draftsRefused?: boolean
 }
 
 export function nearBotFactory(): SourceFactory {
@@ -376,6 +381,10 @@ export class NearBotSource implements Source {
   }
 
   async stop(): Promise<void> {
+    for (const command of this.state.commands.values()) {
+      command.draft?.close()
+      delete command.draft
+    }
     this.abort?.abort()
     await this.loop
     this.abort = undefined
@@ -529,8 +538,47 @@ export class NearBotSource implements Source {
       throw new Error('a different NearBot reply is already pending for this command')
     }
     command.reply = { body, thread, ...(workerVerification === undefined ? {} : { workerVerification }) }
+    command.draft?.close()
+    delete command.draft
     await this.sendReply(id, command, command.reply)
     return { thread }
+  }
+
+  /**
+   * Preview the reply being written for one chat command. Control shows it
+   * under the user's message until the final `session.reply` replaces it.
+   */
+  draft(thread: ThreadRef, text: string): void {
+    if (this.state.draftsRefused || thread.source !== this.kind || thread.instance !== this.instance ||
+        thread.channel !== 'session' || thread.replyToMessageId === undefined) return
+    const id = thread.replyToMessageId
+    const command = this.state.commands.get(id)
+    if (command?.sessionId !== thread.channelId || command.delivered || command.reply !== undefined) return
+    const body = truncateUtf8(text.trim())
+    if (body === '') return
+    command.draft ??= new DraftPacer((draft) => this.sendDraft(id, command, draft))
+    command.draft.push(body)
+  }
+
+  private async sendDraft(id: string, command: Pending, body: string): Promise<void> {
+    if (this.state.draftsRefused || command.delivered || command.reply !== undefined) return
+    try {
+      const response = await this.bridge.post('events', this.activeSignal(), 5_000, {
+        type: 'session.reply.draft', commandId: id, leaseId: command.leaseId, body,
+      })
+      await response.body?.cancel()
+      if (response.status === 204) return
+      if (response.status === 400) {
+        this.state.draftsRefused = true
+        this.host.log('debug', 'NearBot Control does not accept reply drafts; live reply previews are disabled')
+        return
+      }
+      throw new Error(`NearBot reply draft returned HTTP ${response.status}`)
+    } catch (error) {
+      if (command.draftFailed) return
+      command.draftFailed = true
+      this.host.log('debug', errorMessage(error))
+    }
   }
 
   private async sendReply(id: string, command: Pending, { body, workerVerification }: NonNullable<Pending['reply']>): Promise<boolean> {

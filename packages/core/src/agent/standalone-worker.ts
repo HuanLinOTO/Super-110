@@ -27,6 +27,8 @@ export class StandaloneWorkerAgent {
     private readonly ctx: Context,
     sessionId: string,
     private readonly cwd: string,
+    /** Who the commands come from, as the transcript attributes them. */
+    private readonly commandSource: { readonly sourceKind: string; readonly summary: string },
     private readonly setupTools?: (ctx: Context) => void,
   ) {
     this.sessionId = brandString<SessionId>(sessionId)
@@ -49,7 +51,7 @@ export class StandaloneWorkerAgent {
       signal.throwIfAborted()
       agent.followup(createUserMessage({
         content: [{ type: 'text', text: body }],
-        source: { kind: 'super110', form: 'notice', sourceKind: 'nearbot', summary: 'NearBot Worker command' },
+        source: { kind: 'super110', form: 'notice', ...this.commandSource },
       }))
       await agent.whenIdle()
       signal.throwIfAborted()

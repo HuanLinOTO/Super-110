@@ -5,7 +5,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { errorMessage, StandaloneWorkerAgent } from '@super110/core'
 import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
-import { NearBotBridge } from './source.ts'
+import { NEARBOT_KIND, NearBotBridge } from './source.ts'
 import { jsonOutput } from './tool-output.ts'
 import { NearBotWorker } from './worker.ts'
 
@@ -18,7 +18,9 @@ export function apply(ctx: Context): void {
   if (!url || !token || !sessionId || !home) throw new Error('NearBot Worker runtime environment is incomplete')
   delete process.env.NEARBOT_WORKER_TOKEN
   const bridge = new NearBotBridge({ url, token })
-  const agent = new StandaloneWorkerAgent(ctx, sessionId, join(home, 'worker-workspace'), (scope) => {
+  const agent = new StandaloneWorkerAgent(ctx, sessionId, join(home, 'worker-workspace'), {
+    sourceKind: NEARBOT_KIND, summary: 'NearBot Worker command',
+  }, (scope) => {
     installMemory(scope, () => (operation, signal) => bridge.memory(operation, signal))
     scope.tools.register(presentFileTool(async ({ path }, agentId, signal) => {
       if (agentId !== sessionId || path === undefined) throw new Error('A file path from this Worker Session is required')

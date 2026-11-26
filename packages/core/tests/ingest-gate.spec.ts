@@ -24,12 +24,13 @@ function trigger(overrides: Partial<Trigger> = {}): Trigger {
   }
 }
 
-it('admits a Control wake only in a NearBot user chat and still deduplicates it', () => {
+it('admits a source wake only when the source vouches for it and still deduplicates it', () => {
   const seen = new SeenTriggers()
   const wake = trigger({ origin: 'wake', thread: { source: 'nearbot', instance: 'control-bot', channel: 'session', channelId: 'chat' } })
   const input = { policy: { listen: [] }, seen }
   expect(decideIngest({ ...input, trigger: wake })).toEqual({ action: 'wake' })
-  expect(decideIngest({ ...input, trigger: { ...wake, thread: group } })).toEqual({ action: 'drop', reason: 'not-authorized' })
+  expect(decideIngest({ ...input, trigger: { ...wake, addressed: false } })).toEqual({ action: 'drop', reason: 'not-authorized' })
+  expect(decideIngest({ ...input, trigger: wake, called: () => false })).toEqual({ action: 'drop', reason: 'not-authorized' })
   seen.add(wake.id)
   expect(decideIngest({ ...input, trigger: wake })).toEqual({ action: 'drop', reason: 'duplicate' })
 })

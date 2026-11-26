@@ -691,6 +691,14 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     kind: 'progress', milestone: 'pr_opened', text: 'Opened https://github.com/o/r/pull/9',
   })
   expect(resumedBot.getTicket(retried)?.status).toBe('open')
+  const reportsAfterPr = resumedBot.listTicketReports(retried).length
+  f.queue.push({ type: 'worker.milestone', id: 'early-pr', leaseId: 'early-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: 'session-not-saved-yet', milestone: 'progress', body: 'Started' })
+  f.queue.push({ type: 'worker.milestone', id: 'second-pr', leaseId: 'pr-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'pr_opened', body: 'Opened https://github.com/o/r/pull/9' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'second-pr', leaseId: 'pr-relet', ok: true }))
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'command.ack', commandId: 'early-pr' }))
+  expect(resumedBot.listTicketReports(retried)).toHaveLength(reportsAfterPr)
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))

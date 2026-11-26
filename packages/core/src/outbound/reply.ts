@@ -42,6 +42,12 @@ export interface ReplyInput {
   readonly kind: ReplyKind
   readonly text?: string
   readonly attachments?: readonly OutboundAttachmentRef[]
+  readonly verification?: {
+    readonly verdict: 'verified' | 'unverified'
+    readonly notes: string
+    readonly evidence?: readonly string[]
+  }
+  readonly workerVerification?: OutboundMessage['workerVerification']
 }
 
 /** Extensions that are pictures; everything else goes out as a document. */
@@ -181,6 +187,7 @@ export class ReplyOrchestrator {
         ? [{ attachments: [...attachments] }]
         : chunks.map((chunk, index) => ({
             text: chunk,
+            ...(index === 0 && input.workerVerification !== undefined ? { workerVerification: input.workerVerification } : {}),
             ...(input.thread.replyToMessageId !== undefined && input.kind === 'progress' ? { progress: true } : {}),
             ...(index === chunks.length - 1 && attachments.length > 0
               ? { attachments: [...attachments] }

@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { reportTool } from '../tools/report.ts'
+import { reportTool, waitsForReply } from '../tools/report.ts'
 import { defaultRoute } from './default-route.ts'
 import { type WorkerStep, WorkerSteps } from './worker-steps.ts'
 
@@ -15,9 +15,10 @@ export class StandaloneWorkerAgent {
   private readonly sessionId: SessionId
   private handle: AgentHandle | undefined
   private turn: {
-    blocked?: string
+    blocked?: { text: string; milestone: 'blocked' | 'decision' }
     failed?: true
     publish: (text: string) => void
+    milestone: (milestone: 'progress' | 'pr_opened', text: string) => void
     steps: WorkerSteps
     streamed: Set<string>
   } | undefined
@@ -31,9 +32,15 @@ export class StandaloneWorkerAgent {
     this.sessionId = brandString<SessionId>(sessionId)
   }
 
-  async run(body: string, publish: (text: string) => void, signal: AbortSignal, step: (step: WorkerStep) => void = () => {}) {
+  async run(
+    body: string,
+    publish: (text: string) => void,
+    signal: AbortSignal,
+    step: (step: WorkerStep) => void = () => {},
+    milestone: (milestone: 'progress' | 'pr_opened', text: string) => void = (_, text) => publish(text),
+  ) {
     const { agent } = await this.open()
-    const turn: NonNullable<StandaloneWorkerAgent['turn']> = { publish, steps: new WorkerSteps(step), streamed: new Set() }
+    const turn: NonNullable<StandaloneWorkerAgent['turn']> = { publish, milestone, steps: new WorkerSteps(step), streamed: new Set() }
     this.turn = turn
     const before = new Set(agent.session.deriveMessages().map(({ id }) => id))
     const cancel = () => agent.cancel({ kind: 'user' })
@@ -52,7 +59,7 @@ export class StandaloneWorkerAgent {
         if (text !== '' && !turn.streamed.has(message.id)) publish(text)
       }
       if (turn.failed) return { status: 'failed', body: 'Worker turn failed.' } as const
-      if (turn.blocked !== undefined) return { status: 'blocked', body: turn.blocked } as const
+      if (turn.blocked !== undefined) return { status: 'blocked', body: turn.blocked.text, milestone: turn.blocked.milestone } as const
       const final = messages.at(-1)?.content
       const text = final?.flatMap((part) => part.type === 'text' ? [part.text] : []).join('').trim()
       if (!text || final?.some((part) => part.type === 'tool-call')) {
@@ -76,11 +83,11 @@ export class StandaloneWorkerAgent {
     const setup = async (scope: Context) => {
       await this.ctx.agentPresets.mount(scope, WORKER_PRESET)
       scope.tools.register(reportTool({
-        reportFromWorker: ({ sessionId, text, needReply }) => {
+        reportFromWorker: ({ sessionId, text, milestone }) => {
           if (sessionId !== this.sessionId || this.turn === undefined) return { ok: false, reason: 'no-ticket' }
-          if (needReply) this.turn.blocked = text
-          else this.turn.publish(text)
-          return { ok: true, ticketId: sessionId, kind: needReply ? 'blocked' : 'progress' }
+          if (waitsForReply(milestone)) this.turn.blocked = { text, milestone }
+          else this.turn.milestone(milestone, text)
+          return { ok: true, ticketId: sessionId, kind: waitsForReply(milestone) ? 'blocked' : 'progress' }
         },
       }))
       scope.on('agent/error', () => {

@@ -14,6 +14,7 @@ import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BOT_ID_PATTERN, BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger } from './domain/model.ts'
+import type { WorkerMilestone } from './tools/report.ts'
 import type { MessageRecord } from './journal/ledger.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceInfo } from './source/contract.ts'
 import type { WorkerSpawner } from './dispatch/spawner.ts'
@@ -321,7 +322,7 @@ export class Super110 extends Service {
   reportFromWorker(input: {
     readonly sessionId: string
     readonly text: string
-    readonly needReply: boolean
+    readonly milestone: WorkerMilestone
   }): ReturnType<Orchestrator['reportFromWorker']> {
     return this.botOfWorker(input.sessionId)?.reportFromWorker(input) ?? { ok: false, reason: 'no-ticket' }
   }

@@ -271,6 +271,17 @@ export class NearBotBridge {
     return memoryResult(operation, await response.json().catch(() => undefined))
   }
 
+  /** A short-lived credential for Control's model gateway. */
+  async modelToken(signal?: AbortSignal): Promise<{ token: string; expiresIn: number }> {
+    const response = await this.request('model-token', 'POST', signal, 10_000)
+    if (response.status !== 200) await this.fail(response, 'model credential')
+    const { token, expiresIn } = await response.json().catch(() => ({})) as { token?: unknown; expiresIn?: unknown }
+    if (typeof token !== 'string' || token === '' || typeof expiresIn !== 'number' || !(expiresIn > 0)) {
+      throw new Error('NearBot returned an invalid model credential')
+    }
+    return { token, expiresIn }
+  }
+
   async peers(signal: AbortSignal, peerToken?: string): Promise<Response> {
     return this.request('peers', 'GET', signal, 10_000, undefined, undefined, peerToken)
   }

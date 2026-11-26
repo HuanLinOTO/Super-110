@@ -203,6 +203,19 @@ describe('Dispatcher.tell', () => {
     expect(h.sends).toHaveLength(1)
   })
 
+  it('can route one chat message to two explicitly escalated questions', async () => {
+    const h = harness()
+    const first = await clarification(h, 'request-one')
+    const second = await clarification(h, 'request-two')
+    for (const id of [first, second]) {
+      h.board.update(id, (ticket) => ({ ...ticket, workerQuestionResultId: id, workerResultId: id }))
+    }
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(first, 'Plain text', answer)).toMatchObject({ ok: true, woken: true })
+    expect(await h.dispatcher.tell(second, 'Markdown', answer)).toMatchObject({ ok: true, woken: true })
+    expect(h.sends.map(({ sessionId }) => sessionId)).toEqual(['worker-' + first, 'worker-' + second])
+  })
+
   it('does not return the stale question from wait after queueing its answer', async () => {
     const h = harness(1)
     const id = await clarification(h, 'request')

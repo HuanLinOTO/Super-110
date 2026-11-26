@@ -363,7 +363,9 @@ export class Dispatcher {
     if (sessionId === undefined) return { ok: false, reason: 'no-worker' }
     if (answer === undefined) return this.send(ticket, sessionId, message)
 
-    if (board.hasReplyClaim(id, answer)) return { ok: false, reason: 'answer-claimed' }
+    if (this.questionAnswer(ticket, answer) === undefined && board.hasReplyClaim(id, answer)) {
+      return { ok: false, reason: 'answer-claimed' }
+    }
     const question = board.followupQuestion(id, answer)?.text
     if (question === undefined) return { ok: false, reason: 'not-awaiting-answer' }
     const task = (ticket.plan ?? buildWorkerTask(ticket)) + '\n\n'

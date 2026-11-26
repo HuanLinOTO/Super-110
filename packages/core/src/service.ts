@@ -1167,9 +1167,9 @@ export class Orchestrator {
   private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
     const ticket = this.board.get(id)
     const report = ticket?.reports.at(-1)
-    const thread = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
-      entry.thread.channel === 'session')?.thread
-    if (this.spawner.askPerson === undefined || !question || ticket?.status !== 'open' || report?.kind !== 'blocked' || thread === undefined ||
+    const owner = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
+      entry.thread.channel === 'session')
+    if (this.spawner.askPerson === undefined || !question || ticket?.status !== 'open' || report?.kind !== 'blocked' || owner === undefined ||
         ticket.workerSessionId === undefined || ticket.workerResultId === undefined || ticket.clarificationDelivery !== undefined) {
       return { ok: false, message: '这张票没有可转给用户的澄清问题。' }
     }
@@ -1177,12 +1177,12 @@ export class Orchestrator {
       return { ok: false, message: '问题太长，请缩短后再发。' }
     }
     const { workerSessionId, workerResultId } = ticket
+    const { thread } = owner
     try {
-      if (ticket.workerQuestionResultId !== workerResultId) {
-        this.board.update(id, (current) => ({ ...current, workerQuestionResultId: workerResultId }))
-        this.board.expectFollowup(thread, { id, question: { ...report, text: question } })
-        await this.persistence.flush()
+      if (ticket.workerQuestionResultId !== workerResultId || owner.awaitingFollowup === undefined) {
+        this.board.expectFollowup(thread, { id, question: { ...report, text: question }, resultId: workerResultId })
       }
+      await this.persistence.flush()
       await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
       return { ok: true }
     } catch (error) {

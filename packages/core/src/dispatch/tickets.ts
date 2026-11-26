@@ -122,12 +122,13 @@ export class TicketBoard {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  expectFollowup(thread: ThreadRef, delivered: { id: string; question: Report }): void {
+  expectFollowup(thread: ThreadRef, delivered: { id: string; question: Report; resultId?: string }): void {
     const key = threadKey(thread)
     const ticket = this.tickets.get(delivered.id)
     if (ticket?.status !== 'open') return
     this.update(ticket.id, (current) => ({
       ...current,
+      ...(delivered.resultId === undefined ? {} : { workerQuestionResultId: delivered.resultId }),
       threads: current.threads.map((entry) =>
         !entry.contextOnly && entry.key === key && entry.thread.replyToMessageId === thread.replyToMessageId
           ? {

@@ -720,8 +720,9 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...failedAttempt, id: 'needs-you-blocked', requestId: needsYou + ':1', sessionId: needsYouSession,
     status: 'blocked', body: 'Where should it go?' })
   await vi.waitFor(() => expect(resumedBot.getTicket(needsYou)?.stage).toBe('person/blocked'))
-  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?' })).resolves.toEqual({ ok: true })
   const board = resumedBot['board']
+  board.update(needsYou, (ticket) => ({ ...ticket, workerQuestionResultId: 'needs-you-blocked' }))
+  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?' })).resolves.toEqual({ ok: true })
   const { createdAt, budget } = board.get(needsYou)!
   board.update(needsYou, (ticket) => ({ ...ticket, createdAt: Date.now() - budget.wallMs - 1 }))
   const beforeExpiredAnswer = f.events.length

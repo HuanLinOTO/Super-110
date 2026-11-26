@@ -97,7 +97,7 @@ export interface SourceHost {
   /** A conclusion accepted after the original delivery call returned an error. */
   onReplyDelivered?(thread: ThreadRef): void
   /** Source-scoped logging; the source never reaches for a logger itself. */
-  log(level: 'info' | 'warn' | 'error', message: string, detail?: unknown): void
+  log(level: 'debug' | 'info' | 'warn' | 'error', message: string, detail?: unknown): void
 }
 
 /**
@@ -137,6 +137,15 @@ export interface Source {
    */
   readonly channelStyle?: string
   readonly replyByteLimit?: number
+  /**
+   * Whether a person's `/name` message runs the runtime's slash commands and
+   * skills, as typing it into DSH would.
+   *
+   * Only for a source whose every person is the Bot's own operator: a command
+   * acts on the resident session itself, so a shared group must never reach
+   * one. Absent means the text goes to the model like any other.
+   */
+  readonly runsCommands?: boolean
   /** Begin listening. Rejecting here must leave no listener behind. */
   start(): Promise<void>
   /** Stop listening and release resources. Idempotent. */
@@ -150,6 +159,20 @@ export interface Source {
    * @param message - what to say.
    */
   deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt>
+  /**
+   * Preview the conclusion the model is still writing for one thread.
+   *
+   * Called with the whole text so far, as often as the model streams, until
+   * the conclusion itself is delivered. A preview is best-effort: the source
+   * paces and drops it as its platform requires, never throws, and never
+   * treats it as the answer.
+   *
+   * Optional because most platforms have no way to show unfinished text.
+   *
+   * @param thread - the conversation the conclusion will be delivered to.
+   * @param text - the conclusion so far.
+   */
+  draft?(thread: ThreadRef, text: string): void
   /** Worker session explicitly linked by the source to this wake command. */
   linkedWakeWorker?(thread: ThreadRef): string | undefined
   /**

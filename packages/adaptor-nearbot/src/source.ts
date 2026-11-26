@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { errorMessage, RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { errorMessage, RecentTraffic, workerArtifactSchema, type AttachmentRef, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { DraftPacer } from './draft.ts'
 import { memoryResult, type MemoryAccess, type MemoryOperation, type MemoryResult } from './memory.ts'
-import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
+import { dshHome, isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
 export const NEARBOT_KIND = 'nearbot'
 
@@ -19,7 +22,12 @@ export interface MessageCommand {
   sessionId: string
   body: string
   question?: { resultId: string; workerSessionId: string }
+  /** Files the user uploaded with this message, fetched from `GET /api/bridge/uploads/{id}`. */
+  attachments?: FileReference[]
 }
+
+/** The most uploads one chat message carries. */
+export const MAX_MESSAGE_ATTACHMENTS = 5
 
 type WakePayload =
   | { reason: 'schedule'; scheduleId: string; prompt: string; scheduledAt: string }
@@ -85,11 +93,15 @@ interface Pending {
   reply?: { readonly body: string; readonly thread: ThreadRef; readonly workerVerification?: OutboundMessage['workerVerification'] }
   sending?: Promise<void>
   delivered?: boolean
+  draft?: DraftPacer
+  draftFailed?: boolean
 }
 
 interface BindingState {
   readonly commands: Map<string, Pending>
   remoteBot?: string
+  /** Control answered a preview with HTTP 400: it predates reply drafts. */
+  draftsRefused?: boolean
 }
 
 export function nearBotFactory(): SourceFactory {
@@ -132,7 +144,7 @@ function wakeText(wake: WakePayload): string {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake, resultId, workerSessionId } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake, resultId, workerSessionId, attachments } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -152,8 +164,10 @@ function readCommand(raw: unknown): BridgeCommand {
   }
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }
-    if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
-      const message = { ...envelope, type, sessionId, body } satisfies MessageCommand
+    const uploads = attachments === undefined ? [] : Array.isArray(attachments) &&
+      attachments.length <= MAX_MESSAGE_ATTACHMENTS && attachments.every(isFileReference) ? attachments : undefined
+    if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string' && uploads !== undefined) {
+      const message: MessageCommand = { ...envelope, type, sessionId, body, ...(uploads.length === 0 ? {} : { attachments: uploads }) }
       if (resultId === undefined && workerSessionId === undefined) return message
       if (typeof resultId === 'string' && resultId && typeof workerSessionId === 'string' && workerSessionId) {
         return { ...message, question: { resultId, workerSessionId } }
@@ -289,6 +303,27 @@ export class NearBotBridge {
     return this.fileReference(response)
   }
 
+  /**
+   * Save one chat upload as `<dir>/<name>`.
+   *
+   * @returns the absolute path of the saved file.
+   */
+  async download(file: FileReference, dir: string, name: string, signal: AbortSignal): Promise<string> {
+    const response = await this.request('uploads/' + file.id, 'GET', signal, 30_000)
+    if (response.status !== 200) await this.fail(response, 'upload download')
+    const declared = Number(response.headers.get('content-length') ?? file.size)
+    if (declared !== file.size) {
+      await response.body?.cancel()
+      throw new Error('NearBot upload ' + file.id + ' does not match its recorded size')
+    }
+    const content = Buffer.from(await response.arrayBuffer())
+    if (content.length !== file.size) throw new Error('NearBot upload ' + file.id + ' does not match its recorded size')
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const path = join(dir, name)
+    await writeFile(path, content, { mode: 0o600 })
+    return path
+  }
+
   async share(botId: string, fileId: string, signal: AbortSignal): Promise<FileReference> {
     if (!validFileId(fileId)) throw new Error('Use the file ID from the Worker report')
     return this.fileReference(await this.post('events', signal, 10_000, { type: 'bot.chat.file.present', botId, fileId }))
@@ -330,7 +365,9 @@ export class NearBotBridge {
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
   readonly replyByteLimit = NEARBOT_TEXT_LIMIT
-  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。Worker 报的进展和开了的 PR 会自己显示在聊天里，不必转述；Worker 卡住或等拍板时，仍要用 super110_reply 带 ticket_id 把问题发给用户。承诺之后回报结果时，用 super110_nearbot_promise 记录结果和截止时间；有关联的 Worker 时附上其 session ID。用户要求定期执行任务时，用 super110_nearbot_create_schedule。'
+  /** Every NearBot chat belongs to the Bot's own operator. */
+  readonly runsCommands = true
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本答复，不要主动推送进度或用它发附件。用户问正在运行的 Worker 做了什么时，先用 super110_peek，只读查看本聊天票据的最近操作，再总结给用户。要交给用户的文件，先用 super110_reply 发出完整答复，再用 super110_nearbot_present_file 呈现文件卡（可用 Worker 报告中的 file_id）；文件卡显示在答复下方，不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。Worker 报的进展和开了的 PR 会自己显示在聊天里，不必转述；Worker 卡住或等拍板时，仍要用 super110_reply 带 ticket_id 把问题发给用户。承诺之后回报结果时，用 super110_nearbot_promise 记录结果和截止时间；有关联的 Worker 时附上其 session ID。用户要求定期执行任务时，用 super110_nearbot_create_schedule。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
@@ -376,6 +413,10 @@ export class NearBotSource implements Source {
   }
 
   async stop(): Promise<void> {
+    for (const command of this.state.commands.values()) {
+      command.draft?.close()
+      delete command.draft
+    }
     this.abort?.abort()
     await this.loop
     this.abort = undefined
@@ -423,12 +464,16 @@ export class NearBotSource implements Source {
     }
     if (await recover?.(thread)) return
     try {
+      const { attachments, missing } = command.type === 'session.message'
+        ? await this.receiveAttachments(command)
+        : { attachments: [], missing: [] }
+      const text = command.type === 'bot.wake' ? wakeText(command.wake) : command.body
       await this.host.ingest({
         eventId: command.id,
         thread,
         sender: command.type === 'bot.wake' ? { id: 'nearbot-control', name: 'NearBot scheduler' } : { id: command.sessionId, name: 'NearBot user' },
-        text: command.type === 'bot.wake' ? wakeText(command.wake) : command.body,
-        attachments: [],
+        text: [text, ...missing.map((name) => `[附件未能获取：${name}]`)].filter(Boolean).join('\n'),
+        attachments,
         addressed: true,
         origin: command.type === 'bot.wake' ? 'wake' : 'person',
       })
@@ -436,6 +481,44 @@ export class NearBotSource implements Source {
       this.state.commands.delete(command.id)
       throw error
     }
+  }
+
+  /**
+   * Save the uploads of one chat message under `DSH_HOME/inbound/<commandId>/`.
+   *
+   * An upload that cannot be fetched does not cost the user the message: it
+   * is reported by name so the model can ask for it again.
+   */
+  private async receiveAttachments(command: MessageCommand): Promise<{ attachments: AttachmentRef[]; missing: string[] }> {
+    const files = command.attachments ?? []
+    if (files.length === 0) return { attachments: [], missing: [] }
+    if (!/^[\w-]+$/.test(command.id)) throw new Error('NearBot command ID cannot name an inbound directory')
+    const dir = join(dshHome(), 'inbound', command.id)
+    const signal = this.activeSignal()
+    const used = new Set<string>()
+    const attachments: AttachmentRef[] = []
+    const missing: string[] = []
+    const saved = await Promise.all(files.map((file) => {
+      let name = /^\.{1,2}$|[/\\\p{Cc}]/u.test(file.name) ? file.id : file.name
+      if (used.has(name)) name = file.id + '-' + name
+      used.add(name)
+      return this.bridge.download(file, dir, name, signal).catch((error: unknown) => {
+        this.host.log('warn', 'NearBot upload ' + file.id + ' was not received: ' + errorMessage(error))
+        return undefined
+      })
+    }))
+    files.forEach((file, index) => {
+      const path = saved[index]
+      if (path === undefined) {
+        missing.push(file.name)
+        return
+      }
+      attachments.push({
+        kind: /^image\/(?:png|jpeg|gif|webp)$/.test(file.mediaType) ? 'image' : 'file',
+        path, name: file.name, mediaType: file.mediaType, bytes: file.size,
+      })
+    })
+    return { attachments, missing }
   }
 
   linkedWakeWorker(thread: ThreadRef): string | undefined {
@@ -529,8 +612,47 @@ export class NearBotSource implements Source {
       throw new Error('a different NearBot reply is already pending for this command')
     }
     command.reply = { body, thread, ...(workerVerification === undefined ? {} : { workerVerification }) }
+    command.draft?.close()
+    delete command.draft
     await this.sendReply(id, command, command.reply)
     return { thread }
+  }
+
+  /**
+   * Preview the reply being written for one chat command. Control shows it
+   * under the user's message until the final `session.reply` replaces it.
+   */
+  draft(thread: ThreadRef, text: string): void {
+    if (this.state.draftsRefused || thread.source !== this.kind || thread.instance !== this.instance ||
+        thread.channel !== 'session' || thread.replyToMessageId === undefined) return
+    const id = thread.replyToMessageId
+    const command = this.state.commands.get(id)
+    if (command?.sessionId !== thread.channelId || command.delivered || command.reply !== undefined) return
+    const body = truncateUtf8(text.trim())
+    if (body === '') return
+    command.draft ??= new DraftPacer((draft) => this.sendDraft(id, command, draft))
+    command.draft.push(body)
+  }
+
+  private async sendDraft(id: string, command: Pending, body: string): Promise<void> {
+    if (this.state.draftsRefused || command.delivered || command.reply !== undefined) return
+    try {
+      const response = await this.bridge.post('events', this.activeSignal(), 5_000, {
+        type: 'session.reply.draft', commandId: id, leaseId: command.leaseId, body,
+      })
+      await response.body?.cancel()
+      if (response.status === 204) return
+      if (response.status === 400) {
+        this.state.draftsRefused = true
+        this.host.log('debug', 'NearBot Control does not accept reply drafts; live reply previews are disabled')
+        return
+      }
+      throw new Error(`NearBot reply draft returned HTTP ${response.status}`)
+    } catch (error) {
+      if (command.draftFailed) return
+      command.draftFailed = true
+      this.host.log('debug', errorMessage(error))
+    }
   }
 
   private async sendReply(id: string, command: Pending, { body, workerVerification }: NonNullable<Pending['reply']>): Promise<boolean> {
@@ -629,4 +751,13 @@ export function sessionSource(
 ): NearBotSource | undefined {
   const source = service.sourceForSession(sessionId, NEARBOT_KIND, options)
   return source instanceof NearBotSource ? source : undefined
+}
+
+/**
+ * The NearBot chat a resident session may present files to: the one its
+ * current turn answers. A file card belongs below the answer it accompanies,
+ * so the turn stays open for presentation after its conclusion went out.
+ */
+export function presentationSource(service: Super110, sessionId: string): NearBotSource | undefined {
+  return sessionSource(service, sessionId, { requireCurrentTurn: true, channel: 'session', allowRepliedTurn: true })
 }

@@ -8,6 +8,7 @@
 import { join } from 'node:path'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
@@ -189,6 +190,22 @@ export class Super110 extends Service {
       for (const entry of this.entries.values()) {
         entry.hookDisposers.get(hook)?.()
         entry.hookDisposers.delete(hook)
+      }
+    }
+  }
+
+  /**
+   * Route one assistant-stream frame to the Bot whose resident session
+   * produced it. Workers and other agents are not previewed.
+   *
+   * @param agent - the agent that published the frame.
+   * @param frame - the frame itself.
+   */
+  observeAssistantStream(agent: Agent, frame: AssistantStreamFrame): void {
+    for (const { core } of this.entries.values()) {
+      if (agent.session.id === core.session.sessionId) {
+        core.observeAssistantStream(frame)
+        return
       }
     }
   }
@@ -382,6 +399,11 @@ export class Super110 extends Service {
 
   listSources(): SourceInfo[] {
     return this.core.listSources()
+  }
+
+  /** Every source kind an installed adaptor has registered, configured or not. */
+  sourceKinds(): string[] {
+    return [...this.factories.keys()]
   }
 
   startSource(kind: string, instance: string, config: unknown, botId = DEFAULT_BOT_ID): Promise<void> {

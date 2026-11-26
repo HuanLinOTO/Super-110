@@ -106,6 +106,7 @@ function Fact({ children, tone }: { readonly children: string; readonly tone?: s
 function verdictFact(verdict: string): ReactElement {
   if (verdict === 'woken') return <Fact key="v">叫醒了她</Fact>
   if (verdict === 'fanned-out') return <Fact key="v" tone="warn">转给工人</Fact>
+  if (verdict === 'command') return <Fact key="v">执行命令</Fact>
   if (verdict === 'sent') return <Fact key="v" tone="good">已送达</Fact>
   if (verdict === 'failed') return <Fact key="v" tone="bad">没发出去</Fact>
   if (verdict.startsWith('dropped-')) {

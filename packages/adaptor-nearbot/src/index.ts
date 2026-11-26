@@ -8,6 +8,7 @@ import { NearBotControl } from './control.ts'
 import { installMemory, installOwnedWorkerMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
+import { registerWakeTools } from './wake-tools.ts'
 
 export const name = 'super110-nearbot'
 export const inject = ['super110', 'tools', 'agents']
@@ -44,6 +45,7 @@ export function apply(ctx: Context, config: Config): void {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
+  registerWakeTools(ctx)
   ctx.effect(() => ctx.super110.useBots((bot) => {
     let removeMemory: (() => void) | undefined
     const stop = bot.useSuperAgent((scope) => {

@@ -211,7 +211,7 @@ export class NearBotControl {
       return
     }
     const { botId } = command
-    if (command.type === 'session.message' || command.type === 'bot.message') {
+    if (command.type === 'session.message' || command.type === 'bot.message' || command.type === 'bot.wake') {
       const bot = this.managed.has(botId) ? this.service.bots.get(botId) : undefined
       const source = bot?.sourceForResident(NEARBOT_KIND)
       if (!(source instanceof NearBotSource)) {

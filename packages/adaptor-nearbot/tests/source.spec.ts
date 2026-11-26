@@ -93,7 +93,7 @@ async function wire() {
           artifacts: [...(artifacts.get(session.id) ?? [])] })
       }
       res.writeHead(204).end()
-    } else if (event.type === 'worker.session.message' || event.type === 'worker.session.artifact') {
+    } else if (event.type === 'worker.session.message' || event.type === 'worker.session.artifact' || event.type === 'worker.session.step') {
       if (event.type === 'worker.session.artifact') {
         artifacts.set(event.sessionId, [...(artifacts.get(event.sessionId) ?? []), { name: event.name, body: event.body }])
       }
@@ -345,11 +345,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     type: 'worker.session.announce', requestId: ticketId + ':1',
   }))
   const sessionId = f.sessions.get(ticketId + ':1')!.id
-  const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
+  const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish, _signal, step) => {
     if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
     expect(body).toContain('Keep working on this ticket')
     expect(body).toContain('【用户原话】\n' + originalRequest)
     publish('正在检查'.repeat(2000))
+    step({ kind: 'tool', title: 'Ran ' + '检'.repeat(100), body: '输出'.repeat(5000), status: 'completed', startedAt: 1_000, durationMs: 4_200.4 })
     await worker.artifact('findings.md', '# Findings')
     await worker.artifact('明细.md', '# 明细\n梨 ✓')
     return { status: 'blocked', body: 'Which version?' }
@@ -362,6 +363,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   }))
   expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.message', sessionId, role: 'worker', body: expect.not.stringContaining('\uFFFD') }))
   expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.artifact', sessionId, name: 'findings.md', body: '# Findings' }))
+  const step = f.events.find((event) => (event as { type: string }).type === 'worker.session.step') as Record<string, unknown>
+  expect(step).toMatchObject({ sessionId, kind: 'tool', status: 'completed', startedAt: '1970-01-01T00:00:01.000Z', durationMs: 4_200 })
+  expect(Buffer.byteLength(step.title as string)).toBeLessThanOrEqual(200)
+  expect(Buffer.byteLength(step.body as string)).toBeLessThanOrEqual(16_000)
   const originalTarget = 'nearbot:control-remote-bot:session:session-1#reply=worker-request'
   f.queue.push(command('worker-request', 'r-question'))
   await vi.waitFor(async () => expect(await replies.get(firstSession)!({ text: 'Which version?', ticket_id: ticketId, to: originalTarget })).toMatchObject({ ok: true }))

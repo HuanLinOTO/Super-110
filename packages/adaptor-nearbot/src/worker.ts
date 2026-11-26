@@ -10,7 +10,8 @@ type Command = {
 }
 
 type Outcome = { status: 'completed' | 'failed' | 'blocked'; body: string }
-type Run = (body: string, publish: (text: string) => void, signal: AbortSignal) => Promise<Outcome>
+type Step = { kind: 'thought' | 'tool'; title: string; body: string; status: 'completed' | 'failed'; startedAt: number; durationMs: number }
+type Run = (body: string, publish: (text: string) => void, signal: AbortSignal, step: (step: Step) => void) => Promise<Outcome>
 
 export function truncateUtf8(text: string, limit: number): string {
   if (Buffer.byteLength(text) <= limit) return text
@@ -41,7 +42,7 @@ export class NearBotWorker {
     command: Command
     abort: AbortController
     done: Promise<void>
-    emit: (entry: Record<string, string>) => Promise<void>
+    emit: (entry: Record<string, string | number>) => Promise<void>
   } | undefined
   private loop: Promise<void> | undefined
 
@@ -89,7 +90,7 @@ export class NearBotWorker {
     const abort = new AbortController()
     let serial = Promise.resolve()
     let sequence = 0
-    const emit = (entry: Record<string, string>) => {
+    const emit = (entry: Record<string, string | number>) => {
       const event = { ...entry, sessionId: this.sessionId, clientId: command.id + ':' + sequence++ }
       const sending = serial.then(() => this.publish(event, abort.signal))
       serial = sending.catch(() => {})
@@ -101,7 +102,13 @@ export class NearBotWorker {
         outcome = await this.run(command.body, (body) => {
           if (body.trim()) void emit({ type: 'worker.session.message', role: 'worker', body: truncateUtf8(body, 16_000) })
             .catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker message') })
-        }, abort.signal)
+        }, abort.signal, (step) => {
+          void emit({
+            type: 'worker.session.step', kind: step.kind, status: step.status,
+            title: truncateUtf8(step.title, 200), body: truncateUtf8(step.body, 16_000),
+            startedAt: new Date(step.startedAt).toISOString(), durationMs: Math.max(0, Math.round(step.durationMs)),
+          }).catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker step') })
+        })
       } catch {
         outcome = { status: 'failed', body: 'Worker turn failed.' }
       }

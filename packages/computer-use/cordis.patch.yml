@@ -1,0 +1,10 @@
+# The @super110/computer-use bundle patch.
+#
+# Disabled: the NearBot Worker mounts computer_use itself with the Control
+# model gateway and a Worker-issued credential. Enable this row only on a
+# deployment that has an X11 desktop and sets baseURL and apiKeyEnv.
+
+- insert:
+    - id: super110-computer-use
+      name: '@super110/computer-use'
+      disabled: true

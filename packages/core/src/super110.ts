@@ -94,9 +94,9 @@ export class Super110 extends Service {
       await entry.core.session.updateProfile({
         botName: config.name,
         persona: config.persona ?? this.options.config.persona,
-        model: config.model ?? entry.config.model,
+        model: config.model,
       })
-      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model ?? entry.config.model })
+      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model })
       return entry.core
     }),
     remove: (id: string, preserveRemoteWorkers = false): Promise<boolean> => this.mutate(async () => {

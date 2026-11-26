@@ -7,7 +7,7 @@ import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Cr
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
 type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string; peerToken?: string }
-type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.delete' }>
+type LifecycleCommand = Extract<BridgeCommand, { type: 'bot.create' | 'bot.update' | 'bot.delete' }>
 
 export class NearBotControl {
   private readonly bridge: NearBotBridge
@@ -159,8 +159,8 @@ export class NearBotControl {
         error = 'Bot ID is already configured outside NearBot control'
       } else {
         try {
-          if (command.type === 'bot.create') {
-            const model = command.model ?? this.managed.get(botId)?.model
+          if (command.type === 'bot.create' || command.type === 'bot.update') {
+            const model = command.type === 'bot.update' && command.clearModel ? undefined : command.model ?? this.managed.get(botId)?.model
             const peerToken = command.peerToken ?? this.managed.get(botId)?.peerToken
             await this.upsert({ id: botId, name: command.name, persona: command.persona, model, ...(peerToken === undefined ? {} : { peerToken }) })
           } else if (this.managed.has(botId)) {

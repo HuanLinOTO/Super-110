@@ -46,6 +46,7 @@ export interface PeerMessageCommand {
 
 export type BridgeCommand = MessageCommand | WorkerResultCommand | PeerMessageCommand |
   { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
+  { type: 'bot.update'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string }; clearModel?: true } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
 interface BindingCredentials extends Credentials {
@@ -83,7 +84,7 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
@@ -106,8 +107,10 @@ function readCommand(raw: unknown): BridgeCommand {
       return { ...envelope, type, fromBotId, fromBotName, threadId, body, ...(replyToId === undefined ? {} : { replyToId }) }
     }
     if (type === 'bot.delete') return { ...envelope, type }
-    if (type === 'bot.create' && typeof name === 'string' && typeof persona === 'string') {
+    if ((type === 'bot.create' || type === 'bot.update') && typeof name === 'string' && typeof persona === 'string') {
       const peer = typeof peerToken === 'string' ? { peerToken } : {}
+      if (type === 'bot.update' && clearModel === true && model === undefined) return { ...envelope, type, name, persona, ...peer, clearModel }
+      if (clearModel !== undefined) throw new Error('invalid NearBot model update')
       if (model === undefined) return { ...envelope, type, name, persona, ...peer }
       if (model && typeof model === 'object' && 'provider' in model && typeof model.provider === 'string' &&
           model.provider && 'model' in model && typeof model.model === 'string' && model.model) {

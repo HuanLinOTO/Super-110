@@ -346,7 +346,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
           domains.set(name, { table: () => ({ size: rows.size, entries: () => rows.entries(), put: (key, value) => { rows.set(key, value) } }), close: async () => {} })
         }
         return domains.get(name)
-      } } : undefined,
+      } } : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'default-provider', model: 'default-model' }) } : undefined,
     } as unknown as Context
     const core = new Super110(ctx, { stateDir, config: Config({
       listenMode: 'denylist', listen: [], watchdogIntervalMs: 500, maxWorkers: 2,
@@ -503,6 +503,11 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   })
   expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
+  f.queue.push({ type: 'bot.update', id: 'clear-model', leaseId: 'clear-lease', botId: create.botId, name: 'Updated', persona: 'Careful', clearModel: true })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'clear-model', leaseId: 'clear-lease', ok: true }))
+  expect(routes.get(firstSession)).toEqual({ provider: 'default-provider', model: 'default-model' })
+  expect(restarted.core.bots.get(create.botId)).toBe(resumedBot)
+  expect(JSON.parse(readFileSync(manifest, 'utf8')).bots.find((bot: { id: string }) => bot.id === create.botId)).not.toHaveProperty('model')
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id

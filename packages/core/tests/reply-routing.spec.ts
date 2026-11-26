@@ -147,6 +147,37 @@ function ready(): ReturnType<typeof readyWith> {
 }
 
 describe('reply routing when several conversations wait', () => {
+  it.each([
+    ['default', 'session', 'default'],
+    ['second', 'session', undefined],
+    ['default', 'peer', undefined],
+  ] as const)('scopes batched result turns to one chat connection (second target: %s/%s)', async (instance, channel, expected) => {
+    const result = Promise.withResolvers<WorkerResult>()
+    const h = await readyWith({ listenMode: 'denylist', listen: [] }, result.promise, 'nearbot')
+    await h.service.startSource('nearbot', 'second', {})
+    const first: ThreadRef = { source: 'nearbot', instance: 'default', channel: 'session', channelId: 'chat', replyToMessageId: 'first' }
+    const second: ThreadRef = { ...first, instance, channel, replyToMessageId: 'second' }
+    const dispatch = h.definitions.get('super110_dispatch')!
+    const ids = []
+    for (const thread of [first, second]) {
+      await h.service.ingest('nearbot', thread.instance, event(thread, {
+        eventId: thread.replyToMessageId!, origin: thread.channel === 'peer' ? 'peer' : 'person',
+      }))
+      ids.push(String((await dispatch.execute({ goal: 'Produce a result', title: 'Produce result' }))['ticket_id']))
+    }
+    result.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Done' }] })
+    await vi.waitFor(() => expect(ids.map((id) => h.service.getTicket(id)?.latestReport?.kind)).toEqual(['ready', 'ready']))
+    expect(await h.service['watchdog'].sweep()).toContainEqual({
+      kind: 'wake-super', ticketIds: expect.arrayContaining(ids),
+    })
+
+    const chatSource = () => h.service.sourceForResident('nearbot', true, 'session')?.instance
+    expect(chatSource()).toBe(expected)
+    expect(await h.reply.execute({ text: 'Done' })).toMatchObject({ ok: false })
+    h.service.notify('A notice with no chat target')
+    expect(chatSource()).toBeUndefined()
+  })
+
   it('wakes Super with the answer address if the queued clarification cannot wake the worker', async () => {
     const initialTurn = Promise.withResolvers<WorkerResult>()
     const occupyingTurn = Promise.withResolvers<WorkerResult>()
@@ -317,7 +348,10 @@ describe('reply routing when several conversations wait', () => {
     const text = isQuestion ? '要哪种格式？' : '已完成'
     expect(await h.reply.execute({ text })).toMatchObject({ ok: false, reason: 'ambiguous-ticket' })
     expect(h.delivered).toHaveLength(0)
-    expect(await h.reply.execute({ text, ticket_id: isQuestion ? questionId : resultId })).toMatchObject({ ok: true })
+    expect(await h.reply.execute({
+      text, ticket_id: isQuestion ? questionId : resultId,
+      ...(isQuestion ? {} : { verification_verdict: 'unverified', verification_notes: '下属没有提供可核实的证据。' }),
+    })).toMatchObject({ ok: true })
     expect(h.service.getTicket(resultId)?.status).toBe(isQuestion ? 'open' : 'ended')
     expect(h.service.getTicket(questionId)?.status).toBe('open')
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'answer' }, { eventId: 'answer', text: '用纯文本' }))
@@ -346,7 +380,10 @@ describe('reply routing when several conversations wait', () => {
     expect(h.workerMessages).toEqual([expect.stringContaining('用纯文本')])
     worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '这是结果' }] })
     await vi.waitFor(() => expect(h.service.getTicket(id)?.latestReport?.kind).toBe('ready'))
-    expect((await h.reply.execute({ text: '这是结果', to: 'mem:default:group:100#reply=two' }))['ok']).toBe(true)
+    expect((await h.reply.execute({
+      text: '这是结果', to: 'mem:default:group:100#reply=two',
+      verification_verdict: 'unverified', verification_notes: '无法独立检查下属的结果。',
+    }))['ok']).toBe(true)
     expect(h.delivered.map(entry => entry.thread.replyToMessageId)).toEqual(['one', 'two'])
     expect(h.service.getTicket(id)?.status).toBe('ended')
   })

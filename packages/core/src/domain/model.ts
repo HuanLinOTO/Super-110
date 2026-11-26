@@ -170,6 +170,8 @@ export type AssignmentStatus = z.infer<typeof assignmentStatusSchema>
 
 export const workerArtifactSchema = z.object({ name: z.string().min(1), body: z.string() })
 export type WorkerArtifact = z.infer<typeof workerArtifactSchema>
+export const workerFileSchema = z.object({ id: z.string().min(1), name: z.string().min(1) })
+export type WorkerFile = z.infer<typeof workerFileSchema>
 
 /**
  * The IM-side extension over one DSH subagent activation. A worker's authority
@@ -219,6 +221,7 @@ export const ticketSchema = z.object({
   remoteWorkerCreateSkipped: z.literal(true).optional(),
   workerResultId: z.string().optional(),
   workerArtifacts: z.array(workerArtifactSchema).optional(),
+  workerFiles: z.array(workerFileSchema).optional(),
   clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),
   assignment: z
     .object({

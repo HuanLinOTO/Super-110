@@ -102,10 +102,15 @@ describe('decideIngest', () => {
     expect(decision).toEqual({ action: 'drop', reason: 'self' })
   })
 
-  it('wakes on an authenticated NearBot peer thread while still dropping self traffic', () => {
+  it('applies the listen allowlist and denylist to NearBot peer threads', () => {
     const thread = { source: 'nearbot', instance: 'control-bot', channel: 'peer', channelId: 'request' }
     const seen = new SeenTriggers()
-    expect(decideIngest({ trigger: trigger({ origin: 'peer', thread }), policy, seen })).toEqual({ action: 'wake' })
+    const incoming = trigger({ origin: 'peer', thread })
+    const listen = ['nearbot:control-bot:peer:request']
+    expect(decideIngest({ trigger: incoming, policy: { listen: [] }, seen })).toEqual({ action: 'drop', reason: 'not-listening' })
+    expect(decideIngest({ trigger: incoming, policy: { listen }, seen })).toEqual({ action: 'wake' })
+    expect(decideIngest({ trigger: incoming, policy: { listenMode: 'denylist', listen }, seen })).toEqual({ action: 'drop', reason: 'not-listening' })
+    expect(decideIngest({ trigger: incoming, policy: { listenMode: 'denylist', listen: [] }, seen })).toEqual({ action: 'wake' })
     expect(decideIngest({ trigger: trigger({ origin: 'bot', thread }), policy, seen })).toEqual({ action: 'drop', reason: 'self' })
   })
 

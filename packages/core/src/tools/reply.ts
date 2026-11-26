@@ -68,6 +68,20 @@ export function replyTool(options: ReplyToolOptions) {
         type: 'string',
         description: '结论或澄清问题出自哪张票。发送澄清问题或多张票共享同一条用户消息时，必须用票据号明确指定。',
       },
+      verification_verdict: {
+        type: 'string',
+        enum: ['verified', 'unverified'],
+        description: '交付 Worker 结果时必填。核对了要告诉用户的实质性结论才填 verified；证据不足、核对失败、或有一部分没核实，填 unverified 并说明。',
+      },
+      verification_notes: {
+        type: 'string',
+        description: '和 verdict 一起填。用用户的语言说明实际查验了什么、哪些结论仍无法确认；不能只复述 Worker 的自报。',
+      },
+      verified_evidence: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '你实际查验过的 Worker 证据。文本填 super110_status 显示的准确文件名，上传文件填 ID。远程 Worker 要标 verified 必须引用至少一项。',
+      },
       attachments: {
         type: 'array',
         items: { type: 'string' },
@@ -140,11 +154,19 @@ export function replyTool(options: ReplyToolOptions) {
         }
       }
       const kind = (args.kind ?? 'conclusion') as ReplyKind
+      const verdict = args.verification_verdict
       const result = await options.orchestrator.send({
         thread,
         kind,
         ...(args.text === undefined ? {} : { text: args.text }),
         ...(args.attachments === undefined ? {} : { attachments: args.attachments.map(attachmentOf) }),
+        ...(verdict !== 'verified' && verdict !== 'unverified' ? {} : {
+          verification: {
+            verdict,
+            notes: args.verification_notes?.trim() ?? '',
+            ...(args.verified_evidence === undefined ? {} : { evidence: args.verified_evidence }),
+          },
+        }),
       }, args.ticket_id?.trim())
       if (!result.ok) return { ok: false, reason: result.reason, message: result.message }
       // A conclusion closes the conversation's debt; a progress line does not —

@@ -9,6 +9,7 @@ import { Config, Super110, type InboundEvent, type ThreadRef } from '@super110/c
 import { NearBotControl } from '../src/control.ts'
 import { NearBotBridge, NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
 import { NearBotWorker } from '../src/worker.ts'
+import { NearBotWorkerSpawner } from '../src/worker-spawner.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -35,6 +36,8 @@ async function wire() {
   let replyStatus = 204
   let hold: ServerResponse | undefined
   let beforeWorkerCreateReply: Promise<void> | undefined
+  let beforeWorkerAnnouncementReply: Promise<void> | undefined
+  let workerAnnouncementStatus = 204
   let loseWorkerCreateReply = false
   let workerCancelStatus = 204
   const server = createServer(async (req, res) => {
@@ -54,7 +57,10 @@ async function wire() {
     for await (const chunk of req) chunks.push(chunk)
     const event = JSON.parse(Buffer.concat(chunks).toString())
     events.push(event)
-    if (event.type === 'worker.session.create') {
+    if (event.type === 'worker.session.announce') {
+      await beforeWorkerAnnouncementReply
+      res.writeHead(workerAnnouncementStatus).end()
+    } else if (event.type === 'worker.session.create') {
       let session = sessions.get(event.requestId)
       if (session === undefined) {
         session = { id: 'worker-' + sessions.size, botId: event.botId }
@@ -116,6 +122,12 @@ async function wire() {
   }
   return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
     sessions, worker: { url: credentials.url, token: workerToken },
+    holdWorkerAnnouncement: () => {
+      const gate = Promise.withResolvers<void>()
+      beforeWorkerAnnouncementReply = gate.promise
+      return gate.resolve
+    },
+    workerAnnouncementWith: (status: number) => { workerAnnouncementStatus = status },
     holdWorkerCreate: () => {
       const gate = Promise.withResolvers<void>()
       beforeWorkerCreateReply = gate.promise
@@ -126,6 +138,30 @@ async function wire() {
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
 
+it('awaits the Worker announcement and does not create a Session when it fails', async () => {
+  const f = await wire()
+  const spawner = new NearBotWorkerSpawner(new NearBotBridge(f.credentials), 'remote-bot', () => {})
+  const job = { ticketId: 'ticket', requestId: 'ticket:1', goal: 'Review the release', task: 'Review the release',
+    originalRequest: '请审阅发布说明', signal: new AbortController().signal }
+  const release = f.holdWorkerAnnouncement()
+  const started = spawner.spawn(job)
+  const notice = { type: 'worker.session.announce', botId: 'remote-bot', requestId: job.requestId,
+    body: '我会请 Worker 处理这个任务：Review the release' }
+  try {
+    await vi.waitFor(() => expect(f.events).toEqual([notice]))
+    expect(f.sessions.size).toBe(0)
+  } finally {
+    release()
+  }
+  await started
+  expect(f.events).toEqual([notice, {
+    type: 'worker.session.create', botId: 'remote-bot', requestId: job.requestId, title: job.goal, task: job.task,
+  }])
+  f.workerAnnouncementWith(503)
+  await expect(spawner.spawn({ ...job, requestId: 'ticket:2' })).rejects.toThrow('Worker Session announcement returned HTTP 503')
+  expect(f.sessions.has('ticket:2')).toBe(false)
+})
+
 it('creates, updates, restores, routes and deletes sandbox Bots without replaying stale commands', async () => {
   const f = await wire()
   const stateDir = mkdtempSync(join(tmpdir(), 'super110-nearbot-control-'))
@@ -135,7 +171,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const disposed: string[] = []
   const routes = new Map<string, unknown>()
   const personas = new Map<string, () => string>()
-  type DispatchArgs = { goal: string; continue_ticket_id?: string }
+  type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string }
   const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
   const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
@@ -240,7 +276,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const originalRequest = 'Write the full table.\n  发布完整 UTF-8 artifact, including all five rows.'
   f.queue.push({ ...command('worker-request', 'w1'), body: originalRequest })
   await vi.waitFor(() => expect(calls).toHaveLength(3))
-  const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket' })
+  const announcement = 'I’ll have a Worker finish the table.'
+  const { ticket_id: ticketId } = await dispatches.get(firstSession)!({ goal: 'Keep working on this ticket', announcement })
+  expect(f.events.slice(-2)).toEqual([
+    { type: 'worker.session.announce', botId: create.botId, body: announcement, requestId: ticketId + ':1' },
+    expect.objectContaining({ type: 'worker.session.create', requestId: ticketId + ':1' }),
+  ])
   expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
   expect(personas.get(firstSession)?.()).toBe('Helpful')
   f.replyWith(404)
@@ -354,6 +395,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const continuationSession = f.sessions.get(continuationRequestId)!.id
   expect(continuationSession).not.toBe(sessionId)
   const createContinuation = f.events.find((event): event is { requestId: string; task: string } =>
+    (event as { type?: string }).type === 'worker.session.create' &&
     (event as { requestId?: string }).requestId === continuationRequestId)
   expect(createContinuation?.task).toContain(followup)
   expect(createContinuation?.task).toContain(originalRequest)
@@ -401,6 +443,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.events.slice(beforeRetry)).toEqual([
     expect.objectContaining({ type: 'worker.session.create', requestId: ambiguousRequest }),
     { type: 'worker.session.cancel', sessionId: ambiguousSession },
+    expect.objectContaining({ type: 'worker.session.announce', requestId: ambiguous + ':2' }),
     expect.objectContaining({ type: 'worker.session.create', requestId: ambiguous + ':2' }),
   ])
   const { ticket_id: blocked } = await dispatches.get(firstSession)!({ goal: 'Restart a blocked worker' })
@@ -414,7 +457,8 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const retirementIndex = f.events.findIndex((event, index) => index >= beforeBlockedRetry &&
     (event as { type: string; sessionId?: string }).type === 'worker.session.cancel' &&
     (event as { sessionId?: string }).sessionId === blockedSession)
-  const replacementIndex = f.events.findIndex((event) => (event as { requestId?: string }).requestId === blocked + ':2')
+  const replacementIndex = f.events.findIndex((event) => (event as { type?: string }).type === 'worker.session.create' &&
+    (event as { requestId?: string }).requestId === blocked + ':2')
   expect(replacementIndex).toBeGreaterThan(retirementIndex)
   const resetBotId = 'reset-bot'
   const resetBotSession = 'super110-bot-' + resetBotId

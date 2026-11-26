@@ -57,7 +57,8 @@ export function dispatchTool(options: DispatchToolOptions) {
         },
         title: {
           type: 'string' as const,
-          description: 'Worker Session 卡片的简短任务名称，例如「检查发行说明」。使用用户的语言；不要把目标、步骤或内部指令写进标题。',
+          required: true as const,
+          description: '给 Worker Session 取一个不超过 32 字的任务名，使用用户的语言。例如用户说「写个网页介绍你自己」，标题用「制作自我介绍网页」。只写标题，不要复制完整目标、步骤或内部指令。',
         },
       }),
       priority: {

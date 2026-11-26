@@ -42,8 +42,8 @@ export function apply(ctx: Context): void {
     }))
   })
   const warn = (message: string) => console.warn('[super110/nearbot/worker]', message)
-  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal) =>
-    agent.run(body + '\n\n要交付给用户的文件，请在汇报前用 super110_nearbot_present_file 上传到当前 Session，不要只贴沙盒路径。', publish, signal), warn)
+  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal, step) =>
+    agent.run(body + '\n\n要交付给用户的文件，请在汇报前用 super110_nearbot_present_file 上传到当前 Session，不要只贴沙盒路径。', publish, signal, step), warn)
   ctx.effect(() => {
     void worker.start()
     return async () => {

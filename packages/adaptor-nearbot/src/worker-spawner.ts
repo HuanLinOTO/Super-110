@@ -2,6 +2,14 @@ import { WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type Worke
 import { validateText, type NearBotBridge } from './source.ts'
 import { truncateUtf8 } from './worker.ts'
 
+function workerTitle(job: WorkerJob): string {
+  const fallback = job.originalRequest?.trim() || job.goal.trim()
+  const firstSentence = fallback.split(/[。！？!?\n]/u, 1)[0]?.trim()
+  const title = (job.title?.trim() || firstSentence || fallback).replace(/\s+/gu, ' ')
+  const characters = [...title]
+  return characters.length <= 32 ? title : characters.slice(0, 31).join('').trimEnd() + '…'
+}
+
 export class NearBotWorkerSpawner implements WorkerSpawner {
   readonly remote = true
   readonly taskByteLimit = 16_000
@@ -18,7 +26,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
 
   private async create(job: WorkerJob, announce: boolean): Promise<WorkerHandle> {
     const signal = new AbortController().signal
-    const title = truncateUtf8((job.title?.trim() || job.goal.trim()).replace(/\s+/g, ' '), 200)
+    const title = workerTitle(job)
     const taskDescription = truncateUtf8(job.goal.trim(), this.taskByteLimit)
     const task = validateText(job.task, 'Worker task', this.taskByteLimit)
     const requestId = job.requestId ?? job.ticketId

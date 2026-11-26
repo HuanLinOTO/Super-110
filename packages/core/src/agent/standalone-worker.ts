@@ -7,6 +7,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { reportTool } from '../tools/report.ts'
 import { defaultRoute } from './default-route.ts'
+import { type WorkerStep, WorkerSteps } from './worker-steps.ts'
 
 const WORKER_PRESET = 'super110-worker'
 
@@ -17,6 +18,7 @@ export class StandaloneWorkerAgent {
     blocked?: string
     failed?: true
     publish: (text: string) => void
+    steps: WorkerSteps
     streamed: Set<string>
   } | undefined
 
@@ -29,9 +31,9 @@ export class StandaloneWorkerAgent {
     this.sessionId = brandString<SessionId>(sessionId)
   }
 
-  async run(body: string, publish: (text: string) => void, signal: AbortSignal) {
+  async run(body: string, publish: (text: string) => void, signal: AbortSignal, step: (step: WorkerStep) => void = () => {}) {
     const { agent } = await this.open()
-    const turn: NonNullable<StandaloneWorkerAgent['turn']> = { publish, streamed: new Set() }
+    const turn: NonNullable<StandaloneWorkerAgent['turn']> = { publish, steps: new WorkerSteps(step), streamed: new Set() }
     this.turn = turn
     const before = new Set(agent.session.deriveMessages().map(({ id }) => id))
     const cancel = () => agent.cancel({ kind: 'user' })
@@ -83,6 +85,9 @@ export class StandaloneWorkerAgent {
       }))
       scope.on('agent/error', () => {
         if (this.turn !== undefined) this.turn.failed = true
+      })
+      scope.on('session/event', (session, event) => {
+        if (session.id === this.sessionId) this.turn?.steps.observe(event)
       })
       scope.on('agent/assistant-stream', ({ agent, frame }) => {
         const turn = this.turn

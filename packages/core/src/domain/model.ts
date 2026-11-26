@@ -215,6 +215,7 @@ export const ticketSchema = z.object({
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),
   remoteWorkerAttempt: z.number().int().nonnegative().optional(),
+  remoteWorkerCreateSkipped: z.literal(true).optional(),
   workerResultId: z.string().optional(),
   workerArtifacts: z.array(workerArtifactSchema).optional(),
   clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),

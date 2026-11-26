@@ -28,6 +28,7 @@ async function wire() {
   const queue: (BridgeCommand | number)[] = []
   const workerCommands: object[] = []
   const sessions = new Map<string, { id: string; botId: string }>()
+  const taskBoards = new Map<string, Set<string>>()
   const artifacts = new Map<string, { name: string; body: string }[]>()
   const files = new Map<string, FileReference[]>()
   const uploads: { path: string; target: string; body: Buffer; file: FileReference; clientId: string | null }[] = []
@@ -85,9 +86,23 @@ async function wire() {
       return
     }
     const event = JSON.parse(bytes.toString())
+    if (event.type === 'worker.tasks.list' || event.type === 'worker.task.remove') {
+      const tickets = taskBoards.get(event.botId)
+      if (event.type === 'worker.tasks.list') res.writeHead(200).end(JSON.stringify([...(tickets ?? [])]))
+      else {
+        tickets?.delete(event.ticketId)
+        res.writeHead(204).end()
+      }
+      return
+    }
     events.push(event)
     if (event.type === 'bot.message.send') {
       res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
+    } else if (event.type === 'worker.task.update') {
+      const tickets = taskBoards.get(event.botId) ?? new Set<string>()
+      tickets.add(event.workerTask.ticketId)
+      taskBoards.set(event.botId, tickets)
+      res.writeHead(204).end()
     } else if (event.type === 'worker.session.announce') {
       await beforeWorkerAnnouncementReply
       res.writeHead(workerAnnouncementStatus).end()
@@ -166,7 +181,7 @@ async function wire() {
     return source
   }
   return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, token, logs, acknowledged, credentials,
-    sessions, uploads, worker: { url: credentials.url, token: workerToken },
+    sessions, taskBoards, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
       beforeWorkerAnnouncementReply = gate.promise
@@ -303,7 +318,13 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
   const asks = new Map<string, (args: { ticket_id: string; question: string }) => Promise<unknown>>()
   const statuses = new Map<string, (args: { ticket_id: string; artifact_name?: string }) => Promise<unknown>>()
-  const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
+  type StorageTable = {
+    size: number
+    entries: () => IterableIterator<[string, unknown]>
+    put: (key: string, value: unknown) => void
+    deleteMany: (keys: readonly string[]) => void
+  }
+  const domains = new Map<string, { table: () => StorageTable; close: () => void }>()
   let workersDisposed = 0
   async function mount(configuredBotId?: string) {
     const open = async (options: { sessionId: string; setup: (scope: Context) => void }) => {
@@ -366,7 +387,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       get: (name: string) => name === 'storageDomain' ? { open: ({ name }: { name: string }) => {
         if (!domains.has(name)) {
           const rows = new Map<string, unknown>()
-          domains.set(name, { table: () => ({ size: rows.size, entries: () => rows.entries(), put: (key, value) => { rows.set(key, value) } }), close: async () => {} })
+          domains.set(name, { table: () => ({
+            size: rows.size,
+            entries: () => rows.entries(),
+            put: (key, value) => { rows.set(key, value) },
+            deleteMany: (keys) => { for (const key of keys) rows.delete(key) },
+          }), close: async () => {} })
         }
         return domains.get(name)
       } } : undefined,
@@ -451,6 +477,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(disposed).toContain(firstSession)
 
   const beforeRestart = f.events.length
+  f.taskBoards.set(create.botId, new Set([ticketId, 'forgotten-ticket']))
   f.workerAnnouncementWith(503)
   const restarted = await mount()
   f.workerAnnouncementWith(204)
@@ -500,6 +527,12 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   cleanup.push(() => worker.stop())
   void worker.start()
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/blocked'))
+  const taskStatus = (status: string) => expect.objectContaining({
+    type: 'worker.task.update', botId: create.botId,
+    workerTask: expect.objectContaining({ ticketId, goal: 'Keep working on this ticket', sessionId, status }),
+  })
+  await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('person/blocked')), { timeout: 2400 })
+  expect(f.taskBoards.get(create.botId)).toEqual(new Set([ticketId]))
   await vi.waitFor(() => expect(f.events).toContainEqual({
     type: 'command.ack', commandId: sessionId + '-task-result', leaseId: 'result-lease', ok: true,
   }))
@@ -557,15 +590,22 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(await replies.get(firstSession)!({
     ...resultReply, verification_verdict: 'verified', verification_notes: 'The table has five rows.', verified_evidence: ['missing.md'],
   })).toMatchObject({ ok: false, reason: 'verification-evidence' })
-  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'session.reply', commandId: 'clarification' }))
-  expect(await replies.get(firstSession)!({
-    ...resultReply, verification_verdict: 'verified', verification_notes: 'I checked the item in 明细.md against the request.',
+  const verification = {
+    verification_verdict: 'verified' as const,
+    verification_notes: 'I checked the item in 明细.md against the request.',
     verified_evidence: ['明细.md'],
-  })).toMatchObject({ ok: true })
+  }
+  expect(await replies.get(firstSession)!({
+    ...resultReply, ...verification, text: '梨'.repeat(5333),
+  })).toMatchObject({ ok: false, reason: 'reply-too-long' })
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'session.reply', commandId: 'clarification' }))
+  expect(resumedBot.getTicket(ticketId)?.status).toBe('open')
+  expect(await replies.get(firstSession)!({ ...resultReply, ...verification })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({
     type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', workerVerification: 'verified',
     body: 'The report is ready.\n\nVerified: I checked the item in 明细.md against the request.',
   })
+  await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('ended')), { timeout: 2400 })
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id
@@ -656,6 +696,13 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     type: 'command.ack', commandId: 'late-first-result', leaseId: failedAttempt.leaseId, ok: true,
   }))
   expect(resumedBot.getTicket(retried)?.stage).not.toBe('person/review')
+  f.queue.push({ type: 'worker.milestone', id: 'second-pr', leaseId: 'pr-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'pr_opened', body: 'Opened https://github.com/o/r/pull/9' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'second-pr', leaseId: 'pr-lease', ok: true }))
+  expect(resumedBot.listTicketReports(retried).at(-1)).toMatchObject({
+    kind: 'progress', milestone: 'pr_opened', text: 'Opened https://github.com/o/r/pull/9',
+  })
+  expect(resumedBot.getTicket(retried)?.status).toBe('open')
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
@@ -750,6 +797,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await dispatches.get(resetBotSession)!({ goal: 'Reserved slot before reset', title: 'Reserve slot' })
   const beforeReset = resetBot.listTickets({ status: 'open' })
   expect(beforeReset.map((ticket) => ticket.stage)).toEqual(['working', 'working', 'working'])
+  await vi.waitFor(() => expect(f.taskBoards.get(resetBotId)).toEqual(new Set(beforeReset.map(ticket => ticket.id))), { timeout: 2400 })
   f.workerCancelWith(503)
   let resetSession: string
   try {
@@ -764,6 +812,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const { ticket_id: afterReset } = await dispatches.get(resetSession)!({ goal: 'A slot after failed cancellation', title: 'Open slot' })
   expect(f.sessions.has(afterReset + ':1')).toBe(true)
   expect(resetBot.getTicket(afterReset)?.stage).toBe('working')
+  await vi.waitFor(() => expect(f.taskBoards.get(resetBotId)).toEqual(new Set([afterReset])), { timeout: 2400 })
   for (const status of ['completed', 'blocked'] as const) {
     const peerId = 'delegated-peer-' + status
     const replyTo = 'nearbot:control-' + resetBotId + ':peer:' + peerId + '#reply=' + peerId
@@ -828,7 +877,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(JSON.parse(readFileSync(manifest, 'utf8')).bots).toContainEqual({
     id: second.botId, name: second.name, persona: second.persona,
   })
-})
+}, 10_000)
 
 it('refuses to send a bridge token over plain HTTP except on loopback', () => {
   const host = { ingest: async () => {}, log: () => {} }

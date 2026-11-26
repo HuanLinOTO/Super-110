@@ -11,9 +11,16 @@ type Command = {
   body: string
 }
 
-type Outcome = { status: 'completed' | 'failed' | 'blocked'; body: string }
+type Outcome = { status: 'completed' | 'failed' | 'blocked'; body: string; milestone?: 'blocked' | 'decision' }
 type Step = { kind: 'thought' | 'tool'; title: string; body: string; status: 'completed' | 'failed'; startedAt: number; durationMs: number }
-type Run = (body: string, publish: (text: string) => void, signal: AbortSignal, step: (step: Step) => void) => Promise<Outcome>
+type Milestone = 'progress' | 'pr_opened'
+type Run = (
+  body: string,
+  publish: (text: string) => void,
+  signal: AbortSignal,
+  step: (step: Step) => void,
+  milestone: (milestone: Milestone, text: string) => void,
+) => Promise<Outcome>
 
 function parse(raw: unknown): Command {
   const { type, id, leaseId, sessionId, body } = (raw ?? {}) as Record<string, unknown>
@@ -107,6 +114,9 @@ export class NearBotWorker {
             title: truncateUtf8(step.title, 200), body: truncateUtf8(step.body),
             startedAt: new Date(step.startedAt).toISOString(), durationMs: Math.max(0, Math.round(step.durationMs)),
           }).catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker step') })
+        }, (milestone, body) => {
+          void emit({ type: 'worker.session.milestone', milestone, body: truncateUtf8(body) })
+            .catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker milestone') })
         })
       } catch {
         outcome = { status: 'failed', body: 'Worker turn failed.' }
@@ -142,6 +152,7 @@ export class NearBotWorker {
     const response = await this.bridge.post('events', this.abort.signal, 10_000, {
       type: 'worker.session.result', commandId: command.id, leaseId: command.leaseId,
       status: outcome.status, body: truncateUtf8(outcome.body),
+      ...(outcome.status === 'blocked' ? { milestone: outcome.milestone ?? 'blocked' } : {}),
     })
     if (response.status !== 204) await this.bridge.fail(response, 'Worker result')
   }

@@ -51,6 +51,7 @@ import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
 import { askPersonTool } from './tools/ask-person.ts'
+import { waitsForReply, type WorkerMilestone } from './tools/report.ts'
 import { peekTool } from './tools/peek.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
@@ -214,11 +215,7 @@ export class Orchestrator {
   private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingReplies = new Map<string, {
-    id: string
-    report: Report
-    review?: { text: string; workerVerification: 'verified' | 'unverified' }
-  } | null>()
+  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -578,14 +575,17 @@ export class Orchestrator {
     id: string
     status: 'completed' | 'failed' | 'blocked'
     body: string
+    milestone?: 'blocked' | 'decision'
     artifacts?: WorkerArtifact[]
     files?: WorkerFile[]
   }): Promise<boolean> {
+    const milestone = input.status === 'blocked' ? input.milestone ?? 'blocked' : undefined
     const accepted = this.dispatcher.receiveRemoteResult(
       input.requestId, input.sessionId, input.id, input.status, input.body,
-      (ticket) => this.notifyWorkerReport(ticket, input.body, true),
+      (ticket) => this.notifyWorkerReport(ticket, input.body, milestone ?? 'blocked'),
       input.artifacts,
       input.files,
+      milestone,
     )
     if (accepted) await this.persistence.flush()
     return accepted
@@ -602,7 +602,7 @@ export class Orchestrator {
     this.awaitingReply.set(address, thread)
     const report = ticket.reports.at(-1)
     if (report?.kind === 'ready' || report?.kind === 'failed') this.nudgeSuper([ticket])
-    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, true)
+    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, report.milestone === 'decision' ? 'decision' : 'blocked')
     return true
   }
 
@@ -1129,22 +1129,44 @@ export class Orchestrator {
   reportFromWorker(input: {
     readonly sessionId: string
     readonly text: string
-    readonly needReply: boolean
+    readonly milestone: WorkerMilestone
   }): { ok: true; ticketId: string; kind: 'progress' | 'blocked' } | { ok: false; reason: 'no-ticket' } {
     const ticket = this.board.ofWorker(input.sessionId)
     if (ticket === undefined) return { ok: false, reason: 'no-ticket' }
     const now = Date.now()
-    const kind = input.needReply ? 'blocked' : 'progress'
+    const kind = waitsForReply(input.milestone) ? 'blocked' : 'progress'
     this.board.report(
       ticket.id,
-      { kind, text: input.text, at: now },
+      { kind, text: input.text, at: now, milestone: input.milestone },
       now,
     )
-    this.notifyWorkerReport(ticket, input.text, input.needReply)
+    this.notifyWorkerReport(ticket, input.text, input.milestone)
     return { ok: true, ticketId: ticket.id, kind }
   }
 
-  private notifyWorkerReport(ticket: Ticket, text: string, needReply: boolean): void {
+  /**
+   * A milestone a remote worker reported while it keeps working: an opened PR
+   * or a line of progress. Filed and woken for like a local report; a waiting
+   * milestone never comes this way, it arrives as the blocked result.
+   */
+  async acceptWorkerMilestone(input: {
+    requestId: string
+    sessionId: string
+    milestone: 'progress' | 'pr_opened'
+    body: string
+  }): Promise<boolean> {
+    const ticket = this.dispatcher.remoteTicket(input.requestId, input.sessionId)
+    if (ticket === undefined) return false
+    if (ticket !== 'stale' && ticket.status === 'open' && ticket.assignment?.status === 'running') {
+      const now = Date.now()
+      this.board.report(ticket.id, { kind: 'progress', text: input.body, at: now, milestone: input.milestone }, now)
+      this.notifyWorkerReport(ticket, input.body, input.milestone)
+      await this.persistence.flush()
+    }
+    return true
+  }
+
+  private notifyWorkerReport(ticket: Ticket, text: string, milestone: WorkerMilestone): void {
     // One conversation among the ticket threads makes that conversation the
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
@@ -1152,16 +1174,16 @@ export class Orchestrator {
     const askPerson = this.spawner.askPerson === undefined
       ? '把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。'
       : '只有用户本人能决定时，用 super110_ask_person 把这张票放进 Needs you，再用 super110_reply 给原消息一句交代。'
-    this.notify(
-      needReply
-        ? '<notice>' + head + '停下来等答复：' + text +
-          '。能代答就用 super110_tell；' + askPerson +
-          '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
-        : '<notice>' + head + '报了一句进展：' + text +
-          '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
-      (needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
-      only,
-    )
+    const waiting = waitsForReply(milestone)
+    const notice = waiting
+      ? head + (milestone === 'decision' ? '停下来等人拍板：' : '卡住了，等答复：') + text +
+        '。能代答就用 super110_tell；' + askPerson +
+        '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
+      : milestone === 'pr_opened'
+        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他，本轮还要发结论就写进结论里。'
+        : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
+    const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
+    this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
   }
 
   private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
@@ -1504,6 +1526,7 @@ export class Orchestrator {
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
       priority: ticket.priority,
       status: ticket.status,
+      ...(ticket.workerSessionId === undefined ? {} : { workerSessionId: ticket.workerSessionId }),
       threads: ticket.threads.map((entry) => ({
         key: entry.key,
         channel: entry.thread.channel,
@@ -1522,6 +1545,10 @@ export class Orchestrator {
   listTickets(filter: { status?: Ticket['status'] } = {}): TicketView[] {
     const stored = filter.status === undefined ? this.board.list() : this.board.list({ status: filter.status })
     return stored.map((ticket) => this.view(ticket))
+  }
+
+  get ticketBoardDurable(): boolean {
+    return this.persistence.durable
   }
 
   /** One ticket, or undefined when the id is unknown. */
@@ -1571,57 +1598,59 @@ export class Orchestrator {
     if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
-    if (pending?.review !== undefined) reply = { ...reply, ...pending.review }
+    let ticket = pending == null ? undefined : this.board.get(pending.id)
     if (pending === undefined) {
       const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
       const terminal = (entry: Ticket) => {
         const kind = entry.reports.at(-1)?.kind
         return kind === 'ready' || (this.spawner.remote && kind === 'failed')
       }
-      const implicit = reply.thread.replyToMessageId === undefined
-        ? candidates.filter(terminal)
-        : candidates
+      const implicit = reply.thread.replyToMessageId !== undefined
+        ? candidates
+        : reply.verification === undefined ? [] : candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
       if (ticketId === undefined && implicit.length > 1) {
         return {
           ok: false, reason: 'ambiguous-ticket',
           message: '多张票正在回复这条消息，请指定 ticket_id：' + implicit.map(({ id }) => id).join('、'),
         } as const
       }
-      const ticket = ticketId === undefined
+      ticket = ticketId === undefined
         ? implicit.find(terminal)
         : candidates.find(({ id }) => id === ticketId)
       if (ticketId !== undefined && ticket === undefined) {
         return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
       }
-      const report = ticket?.reports.at(-1)
-      let reviewed: { text: string; workerVerification: NonNullable<ReplyInput['workerVerification']> } | undefined
-      if (report?.kind === 'ready' && ticket !== undefined) {
-        const review = reply.verification
-        if (!review?.notes || review.notes.length > 500) {
-          return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
-        }
-        const available = new Set([
-          ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
-          ...(ticket.workerFiles ?? []).map(({ id }) => id),
-        ])
-        const cited = review.evidence ?? []
-        if (cited.some((item) => !available.has(item)) ||
-            (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
-          return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
-        }
-        const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
-        const label = zh
-          ? review.verdict === 'verified' ? '已核验' : '未完全核验'
-          : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
-        reviewed = {
-          text: [reply.text?.trim(), label + (zh ? '：' : ': ') + review.notes].filter(Boolean).join('\n\n'),
-          workerVerification: review.verdict,
-        }
-        reply = { ...reply, ...reviewed }
+    }
+    const report = pending === undefined ? ticket?.reports.at(-1) : pending?.report
+    if (report?.kind === 'ready' && ticket !== undefined) {
+      const review = reply.verification
+      if (!review?.notes || review.notes.length > 500) {
+        return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
       }
-      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined
-        ? { id: ticket.id, report, ...(reviewed === undefined ? {} : { review: reviewed }) }
-        : null)
+      const available = new Set([
+        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+        ...(ticket.workerFiles ?? []).map(({ id }) => id),
+      ])
+      const cited = review.evidence ?? []
+      if (cited.some((item) => !available.has(item)) ||
+          (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
+        return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
+      }
+      const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
+      const label = zh
+        ? review.verdict === 'verified' ? '已核验' : '未完全核验'
+        : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
+      const suffix = label + (zh ? '：' : ': ') + review.notes
+      const text = [reply.text?.trim(), suffix].filter(Boolean).join('\n\n')
+      const limit = this.sources.get(reply.thread.source, reply.thread.instance)?.replyByteLimit
+      if (limit !== undefined && Buffer.byteLength(text) > limit) {
+        const budget = limit - Buffer.byteLength(suffix) - 2
+        return { ok: false, reason: 'reply-too-long', message: '回复加上核验说明超过信道限制。请将 text 缩短至 ' + budget + ' UTF-8 字节以内，再重试。' } as const
+      }
+      reply = { ...reply, text, workerVerification: review.verdict }
+    }
+    if (pending === undefined) {
+      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
     }
     try {
       const result = await this.replies.send(reply)

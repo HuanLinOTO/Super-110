@@ -624,22 +624,34 @@ export class Dispatcher {
     }
   }
 
+  /**
+   * The ticket a remote worker's event belongs to; 'stale' for an earlier
+   * attempt's event, which is settled by dropping it.
+   */
+  remoteTicket(requestId: string, sessionId: string): Ticket | 'stale' | undefined {
+    const { board, spawner } = this.deps
+    if (!spawner.remote) return undefined
+    const attempt = /^(.+):([1-9]\d*)$/.exec(requestId)
+    const ticket = board.get(attempt?.[1] ?? requestId)
+    if (ticket === undefined) return undefined
+    if (remoteRequestId(ticket) !== requestId) {
+      return Number(attempt?.[2] ?? 0) < (ticket.remoteWorkerAttempt ?? 0) ? 'stale' : undefined
+    }
+    return ticket.workerSessionId === sessionId ? ticket : undefined
+  }
+
   receiveRemoteResult(
     requestId: string, sessionId: string, resultId: string, status: 'completed' | 'failed' | 'blocked', body: string,
     onBlocked: (ticket: Ticket) => void,
     artifacts?: WorkerArtifact[],
     files?: WorkerFile[],
+    milestone?: 'blocked' | 'decision',
   ): boolean {
-    const { board, spawner } = this.deps
-    if (!spawner.remote) return false
-    const attempt = /^(.+):([1-9]\d*)$/.exec(requestId)
-    const ticket = board.get(attempt?.[1] ?? requestId)
+    const ticket = this.remoteTicket(requestId, sessionId)
     if (ticket === undefined) return false
-    if (remoteRequestId(ticket) !== requestId) {
-      return Number(attempt?.[2] ?? 0) < (ticket.remoteWorkerAttempt ?? 0)
-    }
+    if (ticket === 'stale') return true
+    const { board } = this.deps
     const { id } = ticket
-    if (ticket.workerSessionId !== sessionId) return false
     if (ticket.status !== 'open' || ticket.workerResultId === resultId) return true
     if (this.remoteCancellations.has(id)) return false
     if (ticket.assignment?.status === 'ended' && !this.controllers.has(id)) return true
@@ -655,7 +667,7 @@ export class Dispatcher {
       workerArtifacts: artifacts,
       workerFiles: files,
       assignment: { status: 'ended', endedAt: now, slot: false },
-      reports: [...current.reports, { kind, text: body, at: now }],
+      reports: [...current.reports, { kind, text: body, at: now, ...(milestone === undefined ? {} : { milestone }) }],
       heartbeatAt: now,
     }), undefined, now)
     this.controllers.delete(id)

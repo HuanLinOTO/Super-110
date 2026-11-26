@@ -146,7 +146,7 @@ it('awaits the Worker announcement and does not create a Session when it fails',
   const release = f.holdWorkerAnnouncement()
   const started = spawner.spawn(job)
   const notice = { type: 'worker.session.announce', botId: 'remote-bot', requestId: job.requestId,
-    body: '我会请 Worker 处理这个任务：Review the release' }
+    body: '我会请 Worker 处理这个任务：请审阅发布说明' }
   try {
     await vi.waitFor(() => expect(f.events).toEqual([notice]))
     expect(f.sessions.size).toBe(0)
@@ -155,12 +155,28 @@ it('awaits the Worker announcement and does not create a Session when it fails',
   }
   await started
   expect(f.events).toEqual([notice, {
-    type: 'worker.session.create', botId: 'remote-bot', requestId: job.requestId, title: job.goal, task: job.task,
+    type: 'worker.session.create', botId: 'remote-bot', requestId: job.requestId, title: '请审阅发布说明', task: job.task,
     taskDescription: job.goal,
   }])
   f.workerAnnouncementWith(503)
   await expect(spawner.spawn({ ...job, requestId: 'ticket:2' })).rejects.toThrow('Worker Session announcement returned HTTP 503')
   expect(f.sessions.has('ticket:2')).toBe(false)
+})
+
+it('uses a short Chinese Worker title without shortening the task description', async () => {
+  const f = await wire()
+  const spawner = new NearBotWorkerSpawner(new NearBotBridge(f.credentials), 'remote-bot', () => {})
+  const goal = '制作一个独立的个人介绍网页，包含个人背景和项目。' + '详细要求'.repeat(20)
+  const job = { ticketId: 'site', goal, task: 'Internal prompt', signal: new AbortController().signal }
+  for (const [requestId, title, expected] of [
+    ['named', '制作自我介绍网页', '制作自我介绍网页'],
+    ['missing', undefined, '写个网页介绍你自己'],
+    ['long', '介绍网页'.repeat(12), '介绍网页'.repeat(7) + '介绍网…'],
+    ['emoji', '网'.repeat(30) + '🌐介绍', '网'.repeat(30) + '🌐…'],
+  ] as const) {
+    await spawner.spawn({ ...job, requestId, originalRequest: '写个网页介绍你自己。再写上项目。', ...(title === undefined ? {} : { title }) })
+    expect(f.events.at(-1)).toMatchObject({ requestId, title: expected, task: job.task, taskDescription: goal })
+  }
 })
 
 it('creates, updates, restores, routes and deletes sandbox Bots without replaying stale commands', async () => {
@@ -174,6 +190,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const personas = new Map<string, () => string>()
   type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string; title?: string }
   const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
+  const dispatchRequired = new Map<string, string[] | undefined>()
   const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
   const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
@@ -194,8 +211,11 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
           context: () => () => {},
         },
         tools: {
-          register: (tool: { name: string; execute: (args: DispatchArgs) => Promise<{ ticket_id: string }> }) => {
-            if (tool.name === 'super110_dispatch') dispatches.set(id, tool.execute)
+          register: (tool: { name: string; parameters?: { required?: string[] }; execute: (args: DispatchArgs) => Promise<{ ticket_id: string }> }) => {
+            if (tool.name === 'super110_dispatch') {
+              dispatchRequired.set(id, tool.parameters?.required)
+              dispatches.set(id, tool.execute)
+            }
             if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
             if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
           },
@@ -265,6 +285,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const h = await mount()
   f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
+  expect(dispatchRequired.get(firstSession)).toContain('title')
   expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
   expect(f.events).toEqual([
     { type: 'command.ack', commandId: 'create', leaseId: 'l1', ok: true },
@@ -357,7 +378,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
   await worker.stop()
-  const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker' })
+  const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id
   const run = vi.fn(async (_body: string, _publish: (text: string) => void, signal: AbortSignal) => {
     await delay(60_000, undefined, { signal })
@@ -374,7 +395,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(run.mock.calls[0]![2].aborted).toBe(true)
   await cancelledWorker.stop()
   const releaseCreate = f.holdWorkerCreate()
-  const starting = dispatches.get(firstSession)!({ goal: 'Cancel during creation' })
+  const starting = dispatches.get(firstSession)!({ goal: 'Cancel during creation', title: 'Cancel creation' })
   let cancellation: ReturnType<typeof resumedBot.cancelTicket> | undefined
   try {
     const [created] = await vi.waitFor(() => {
@@ -397,14 +418,14 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const arrivals = calls.length
   f.queue.push({ ...command('unrelated-chat', 'different-chat'), sessionId: 'different-chat' })
   await vi.waitFor(() => expect(calls).toHaveLength(arrivals + 1))
-  expect(await dispatches.get(firstSession)!({ goal: 'Use the previous result', continue_ticket_id: ticketId }))
+  expect(await dispatches.get(firstSession)!({ goal: 'Use the previous result', title: 'Reuse result', continue_ticket_id: ticketId }))
     .toMatchObject({ ok: false, reason: 'invalid-continuation' })
   expect(f.sessions.size).toBe(beforeContinuation)
   const followup = 'Add the original five rows to the report.'
   f.queue.push({ ...command('continue-completed', 'continue-lease'), body: followup })
   await vi.waitFor(() => expect(calls).toHaveLength(arrivals + 2))
   const { ticket_id: continuation } = await dispatches.get(firstSession)!({
-    goal: 'Extend the report', continue_ticket_id: ticketId,
+    goal: 'Extend the report', title: 'Extend report', continue_ticket_id: ticketId,
   })
   const continuationRequestId = continuation + ':1'
   const continuationSession = f.sessions.get(continuationRequestId)!.id
@@ -425,7 +446,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(await replies.get(firstSession)!({
     text: 'Follow-up report ready', ticket_id: continuation, to: 'nearbot:control-remote-bot:session:session-1#reply=continue-completed',
   })).toMatchObject({ ok: true })
-  const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker' })
+  const { ticket_id: retried } = await dispatches.get(firstSession)!({ goal: 'Retry a failed worker', title: 'Retry worker' })
   const failedAttempt = {
     type: 'worker.result', id: 'retry-failed', leaseId: 'retry-lease',
     botId: create.botId, requestId: retried + ':1', sessionId: f.sessions.get(retried + ':1')!.id,
@@ -445,7 +466,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
   f.workerAnnouncementWith(503)
-  const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement' })
+  const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement', title: 'Cancel rejected Worker' })
   expect(resumedBot.getTicket(cancelledBeforeCreate)?.stage).toBe('person/failed')
   const beforeCancel = f.events.length
   await resumedBot.cancelTicket(cancelledBeforeCreate, 'Cancel without starting a Worker')
@@ -453,7 +474,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.events.slice(beforeCancel)).toEqual([])
   expect(f.sessions.has(cancelledBeforeCreate + ':1')).toBe(false)
 
-  const { ticket_id: retriedBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Retry after a rejected announcement' })
+  const { ticket_id: retriedBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Retry after a rejected announcement', title: 'Retry rejected Worker' })
   expect(resumedBot.getTicket(retriedBeforeCreate)?.stage).toBe('person/failed')
   f.workerAnnouncementWith(204)
   const beforeAnnouncementRetry = f.events.length
@@ -465,7 +486,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(f.sessions.has(retriedBeforeCreate + ':1')).toBe(false)
 
   f.loseWorkerCreateReply()
-  const { ticket_id: ambiguous } = await dispatches.get(firstSession)!({ goal: 'Retry a create whose response was lost' })
+  const { ticket_id: ambiguous } = await dispatches.get(firstSession)!({ goal: 'Retry a create whose response was lost', title: 'Retry unknown create' })
   expect(resumedBot.getTicket(ambiguous)?.stage).toBe('person/failed')
   const ambiguousRequest = ambiguous + ':1'
   const ambiguousSession = f.sessions.get(ambiguousRequest)!.id
@@ -481,7 +502,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     expect.objectContaining({ type: 'worker.session.announce', requestId: ambiguous + ':2' }),
     expect.objectContaining({ type: 'worker.session.create', requestId: ambiguous + ':2' }),
   ])
-  const { ticket_id: blocked } = await dispatches.get(firstSession)!({ goal: 'Restart a blocked worker' })
+  const { ticket_id: blocked } = await dispatches.get(firstSession)!({ goal: 'Restart a blocked worker', title: 'Restart Worker' })
   const blockedSession = f.sessions.get(blocked + ':1')!.id
   f.queue.push({ ...failedAttempt, id: 'blocked-before-retry', requestId: blocked + ':1', sessionId: blockedSession,
     status: 'blocked', body: 'Which environment?' })
@@ -501,9 +522,9 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     { ...command('before-reset', 'reset-lease'), botId: resetBotId })
   await vi.waitFor(() => expect(calls.some(({ session }) => session === resetBotSession)).toBe(true))
   const resetBot = restarted.core.bots.get(resetBotId)!
-  await dispatches.get(resetBotSession)!({ goal: 'First slot before reset' })
-  await dispatches.get(resetBotSession)!({ goal: 'Second slot before reset' })
-  await dispatches.get(resetBotSession)!({ goal: 'Reserved slot before reset' })
+  await dispatches.get(resetBotSession)!({ goal: 'First slot before reset', title: 'First slot' })
+  await dispatches.get(resetBotSession)!({ goal: 'Second slot before reset', title: 'Second slot' })
+  await dispatches.get(resetBotSession)!({ goal: 'Reserved slot before reset', title: 'Reserve slot' })
   const beforeReset = resetBot.listTickets({ status: 'open' })
   expect(beforeReset.map((ticket) => ticket.stage)).toEqual(['working', 'working', 'working'])
   f.workerCancelWith(503)
@@ -517,7 +538,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   }
   f.queue.push({ ...command('after-reset', 'reset-lease'), botId: resetBotId })
   await vi.waitFor(() => expect(calls.some(({ session }) => session === resetSession)).toBe(true))
-  const { ticket_id: afterReset } = await dispatches.get(resetSession)!({ goal: 'A slot after failed cancellation' })
+  const { ticket_id: afterReset } = await dispatches.get(resetSession)!({ goal: 'A slot after failed cancellation', title: 'Open slot' })
   expect(f.sessions.has(afterReset + ':1')).toBe(true)
   expect(resetBot.getTicket(afterReset)?.stage).toBe('working')
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })

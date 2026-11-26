@@ -327,6 +327,18 @@ describe('Dispatcher.tell', () => {
       .toMatchObject({ outcome: 'cancelled' })
   })
 
+  it('does not forward a chat answer for an expired escalated question before the watchdog sweeps', async () => {
+    const h = harness()
+    const id = await clarification(h, 'request')
+    h.board.update(id, (ticket) => ({
+      ...ticket, createdAt: NOW - ticket.budget.wallMs - 1,
+      workerQuestionResultId: 'question', workerResultId: 'question',
+    }))
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, 'Too late.', answer)).toEqual({ ok: false, reason: 'not-awaiting-answer' })
+    expect(h.sends).toEqual([])
+  })
+
   it('says unresumable when the worker session cannot be woken at all', async () => {
     const h = harness()
     const id = await dispatched(h)

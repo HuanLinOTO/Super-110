@@ -836,6 +836,37 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
       })
     }
   }
+  const runCount = calls.length
+  f.queue.push({ ...command('promised-request', 'main-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls).toHaveLength(runCount + 1))
+  const { ticket_id: promisedTicket } = await dispatches.get(resetSession)!({ goal: 'Check the report', title: 'Check report' })
+  const promisedRequest = promisedTicket + ':1'
+  const promisedWorker = f.sessions.get(promisedRequest)!.id
+  f.queue.push({ ...failedAttempt, botId: resetBotId, id: 'promised-result', status: 'completed',
+    body: 'The report is complete.', requestId: promisedRequest, sessionId: promisedWorker })
+  await vi.waitFor(() => expect(resetBot.getTicket(promisedTicket)?.stage).toBe('person/review'))
+  const wake = {
+    type: 'bot.wake', id: 'promise-finished', leaseId: 'promise-lease', botId: resetBotId, sessionId: 'session-1',
+    wake: { reason: 'promise.worker_finished', promiseId: 'promise-1', outcome: 'Check the report',
+      dueAt: '2026-11-26T12:00:00Z', workerSessionId: promisedWorker, workerStatus: 'completed' },
+  } as const
+  f.queue.push({ ...wake, id: 'unrelated-wake', wake: { ...wake.wake, workerSessionId: 'different-worker' } }, wake)
+  await vi.waitFor(() => expect(calls.at(-1)?.message).toMatchObject({
+    content: [expect.objectContaining({ text: expect.stringContaining('Worker session: ' + promisedWorker) })],
+  }))
+  const conclusion = {
+    text: 'The report is complete.', ticket_id: promisedTicket, verification_verdict: 'unverified',
+    verification_notes: 'The Worker did not supply evidence.',
+  } as const
+  const wakeTarget = 'nearbot:control-' + resetBotId + ':session:session-1#reply='
+  expect(await replies.get(resetSession)!({ ...conclusion, to: wakeTarget + 'unrelated-wake' }))
+    .toMatchObject({ ok: false, reason: 'unknown-ticket' })
+  expect(await replies.get(resetSession)!({ ...conclusion, to: wakeTarget + wake.id })).toMatchObject({ ok: true })
+  expect(f.events).toContainEqual({
+    type: 'session.reply', commandId: wake.id, leaseId: wake.leaseId, workerVerification: 'unverified',
+    body: 'The report is complete.\n\nNot fully verified: The Worker did not supply evidence.',
+  })
+  expect(resetBot.getTicket(promisedTicket)?.status).toBe('ended')
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,

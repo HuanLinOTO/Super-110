@@ -1556,7 +1556,9 @@ export class Orchestrator {
     }
     let ticket = pending == null ? undefined : this.board.get(pending.id)
     if (pending === undefined) {
-      const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote)
+      const source = this.sources.get(reply.thread.source, reply.thread.instance)
+      const linkedWorker = ticketId === undefined ? undefined : source?.linkedWakeWorker?.(reply.thread)
+      const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote, linkedWorker)
       const terminal = (entry: Ticket) => {
         const kind = entry.reports.at(-1)?.kind
         return kind === 'ready' || (this.spawner.remote && kind === 'failed')

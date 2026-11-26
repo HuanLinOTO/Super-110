@@ -77,6 +77,7 @@ interface BindingCredentials extends Credentials {
 
 interface Pending {
   readonly sessionId: string
+  readonly linkedWorker?: string
   leaseId: string
   reply?: { readonly body: string; readonly thread: ThreadRef; readonly workerVerification?: OutboundMessage['workerVerification'] }
   sending?: Promise<void>
@@ -378,7 +379,10 @@ export class NearBotSource implements Source {
       }
       return
     }
-    this.state.commands.set(command.id, { sessionId: command.sessionId, leaseId: command.leaseId })
+    const linkedWorker = command.type === 'bot.wake' && command.wake.reason !== 'schedule' ? command.wake.workerSessionId : undefined
+    this.state.commands.set(command.id, {
+      sessionId: command.sessionId, leaseId: command.leaseId, ...(linkedWorker === undefined ? {} : { linkedWorker }),
+    })
     this.inbound.hit()
     const thread = {
       ...(this.config.managedBotId === undefined ? {} : { botId: this.config.managedBotId }),
@@ -399,6 +403,13 @@ export class NearBotSource implements Source {
       this.state.commands.delete(command.id)
       throw error
     }
+  }
+
+  linkedWakeWorker(thread: ThreadRef): string | undefined {
+    if (thread.source !== this.kind || thread.instance !== this.instance ||
+        thread.channel !== 'session' || thread.replyToMessageId === undefined) return undefined
+    const command = this.state.commands.get(thread.replyToMessageId)
+    return command?.sessionId === thread.channelId ? command.linkedWorker : undefined
   }
 
   async acceptPeer(command: PeerMessageCommand): Promise<void> {

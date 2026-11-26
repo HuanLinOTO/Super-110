@@ -150,6 +150,8 @@ export interface Source {
    * @param message - what to say.
    */
   deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt>
+  /** Worker session explicitly linked by the source to this wake command. */
+  linkedWakeWorker?(thread: ThreadRef): string | undefined
   /**
    * Whether this event is calling the bot in its conversation.
    *

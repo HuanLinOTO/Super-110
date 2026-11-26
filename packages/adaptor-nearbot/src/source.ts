@@ -32,12 +32,25 @@ export interface WorkerResultCommand {
   files?: FileReference[]
 }
 
-export type BridgeCommand = MessageCommand | WorkerResultCommand |
-  { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; model?: { provider: string; model: string } } |
+export interface PeerMessageCommand {
+  type: 'bot.message'
+  id: string
+  leaseId: string
+  botId: string
+  fromBotId: string
+  fromBotName: string
+  threadId: string
+  body: string
+  replyToId?: string
+}
+
+export type BridgeCommand = MessageCommand | WorkerResultCommand | PeerMessageCommand |
+  { type: 'bot.create'; id: string; leaseId: string; botId: string; name: string; persona: string; peerToken?: string; model?: { provider: string; model: string } } |
   { type: 'bot.delete'; id: string; leaseId: string; botId: string }
 
 interface BindingCredentials extends Credentials {
   managedBotId?: string
+  peerToken?: string
 }
 
 interface Pending {
@@ -70,7 +83,7 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
@@ -87,12 +100,18 @@ function readCommand(raw: unknown): BridgeCommand {
     if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
       return { ...envelope, type, sessionId, body }
     }
+    if (type === 'bot.message' && typeof fromBotId === 'string' && fromBotId && fromBotId !== botId &&
+        typeof fromBotName === 'string' && typeof threadId === 'string' && threadId && typeof body === 'string' &&
+        (replyToId === undefined || typeof replyToId === 'string' && replyToId)) {
+      return { ...envelope, type, fromBotId, fromBotName, threadId, body, ...(replyToId === undefined ? {} : { replyToId }) }
+    }
     if (type === 'bot.delete') return { ...envelope, type }
     if (type === 'bot.create' && typeof name === 'string' && typeof persona === 'string') {
-      if (model === undefined) return { ...envelope, type, name, persona }
+      const peer = typeof peerToken === 'string' ? { peerToken } : {}
+      if (model === undefined) return { ...envelope, type, name, persona, ...peer }
       if (model && typeof model === 'object' && 'provider' in model && typeof model.provider === 'string' &&
           model.provider && 'model' in model && typeof model.model === 'string' && model.model) {
-        return { ...envelope, type, name, persona, model: { provider: model.provider, model: model.model } }
+        return { ...envelope, type, name, persona, ...peer, model: { provider: model.provider, model: model.model } }
       }
     }
   }
@@ -156,8 +175,12 @@ export class NearBotBridge {
     }
   }
 
-  async post(path: 'commands' | 'events', signal: AbortSignal, timeout: number, event?: object): Promise<Response> {
-    return this.request(path, signal, timeout, event === undefined ? undefined : JSON.stringify(event), 'application/json')
+  async post(path: 'commands' | 'events', signal: AbortSignal, timeout: number, event?: object, peerToken?: string): Promise<Response> {
+    return this.request(path, 'POST', signal, timeout, event === undefined ? undefined : JSON.stringify(event), 'application/json', peerToken)
+  }
+
+  async peers(signal: AbortSignal, peerToken?: string): Promise<Response> {
+    return this.request('peers', 'GET', signal, 10_000, undefined, undefined, peerToken)
   }
 
   async upload(
@@ -166,7 +189,7 @@ export class NearBotBridge {
   ): Promise<FileReference> {
     const query = new URLSearchParams({ ...target, clientId: randomUUID(), name: file.name })
     const path = 'files/' + kind + '?' + query
-    const send = () => this.request(path, signal, 20_000, file.content, 'application/octet-stream')
+    const send = () => this.request(path, 'POST', signal, 20_000, file.content, 'application/octet-stream')
     const response = await send().catch(async () => {
       signal.throwIfAborted()
       return send()
@@ -186,14 +209,15 @@ export class NearBotBridge {
     return file
   }
 
-  private async request(path: string, signal: AbortSignal, timeout: number, body: BodyInit | undefined, contentType: string): Promise<Response> {
+  private async request(path: string, method: 'POST' | 'GET', signal: AbortSignal, timeout: number, body?: BodyInit, contentType?: string, peerToken?: string): Promise<Response> {
     try {
       return await fetch(`${this.origin}/api/bridge/${path}`, {
-        method: 'POST',
+        method,
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
-          ...(body === undefined ? {} : { 'Content-Type': contentType }),
+          ...(peerToken === undefined ? {} : { 'X-NearBot-Peer-Token': peerToken }),
+          ...(body === undefined || contentType === undefined ? {} : { 'Content-Type': contentType }),
         },
         ...(body === undefined ? {} : { body }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
@@ -244,6 +268,11 @@ export class NearBotSource implements Source {
     this.bridge.link = this.config.managedBotId === undefined ? 'connecting' : 'up'
     if (this.config.managedBotId === undefined) {
       this.loop = this.bridge.poll(this.abort.signal, async (command) => {
+        if (command.type === 'bot.message') {
+          await this.acceptPeer(command)
+          await this.ackPeer(command)
+          return
+        }
         if (command.type !== 'session.message') throw new Error('NearBot lifecycle commands require a sandbox token')
         await this.accept(command)
       }, (message) => this.host.log('warn', message))
@@ -294,10 +323,76 @@ export class NearBotSource implements Source {
     })
   }
 
+  async acceptPeer(command: PeerMessageCommand): Promise<void> {
+    this.activeSignal()
+    const remoteBot = this.config.managedBotId ?? this.state.remoteBot
+    if (remoteBot !== undefined && remoteBot !== command.botId || command.botId === command.fromBotId) {
+      throw new Error('NearBot peer message has an invalid Bot identity')
+    }
+    this.state.remoteBot = command.botId
+    this.inbound.hit()
+    await this.host.ingest({
+      eventId: command.id,
+      thread: {
+        ...(this.config.managedBotId === undefined ? {} : { botId: this.config.managedBotId }),
+        source: this.kind, instance: this.instance, channel: 'peer', channelId: command.threadId,
+        channelName: `Peer ${command.fromBotName}`,
+        ...(command.replyToId === undefined ? { replyToMessageId: command.id } : {}),
+      },
+      sender: { id: command.fromBotId, name: `Peer ${command.fromBotName}` },
+      text: command.body,
+      attachments: [],
+      addressed: true,
+      origin: 'peer',
+    })
+  }
+
+  private async ackPeer(command: PeerMessageCommand): Promise<void> {
+    const response = await this.bridge.post('events', this.activeSignal(), 10_000, {
+      type: 'command.ack', commandId: command.id, leaseId: command.leaseId, ok: true,
+    })
+    if (response.status !== 204) await this.bridge.fail(response, 'peer acknowledgement')
+  }
+
+  setPeerToken(token: string): void {
+    this.config.peerToken = token
+  }
+
+  async listPeers(): Promise<{ id: string; name: string }[]> {
+    const response = await this.bridge.peers(this.activeSignal(), this.config.peerToken)
+    if (response.status !== 200) await this.bridge.fail(response, 'peer list')
+    const peers: unknown = await response.json()
+    if (!Array.isArray(peers) || peers.some((peer) => typeof peer?.id !== 'string' || typeof peer?.name !== 'string')) {
+      throw new Error('invalid NearBot peer list')
+    }
+    return peers.map(({ id, name }) => ({ id, name }))
+  }
+
+  async sendPeer(body: string, target: { toBotId?: string; replyToId?: string }): Promise<{ id: string; threadId: string }> {
+    if (target.toBotId === undefined && target.replyToId === undefined) throw new Error('Provide a peer Bot ID or a peer request ID')
+    const response = await this.bridge.post('events', this.activeSignal(), 10_000, {
+      type: 'bot.message.send', ...target, body: validateText(body, 'peer message', 16_000),
+      requestId: target.replyToId === undefined ? randomUUID() : `peer-reply:${target.replyToId}`,
+    }, this.config.peerToken)
+    if (response.status !== 201) await this.bridge.fail(response, 'peer message')
+    const receipt = await response.json() as { id?: unknown; threadId?: unknown } | null
+    if (typeof receipt?.id !== 'string' || typeof receipt.threadId !== 'string') throw new Error('invalid NearBot peer receipt')
+    this.outbound.hit()
+    return { id: receipt.id, threadId: receipt.threadId }
+  }
+
   async deliver(thread: ThreadRef, message: OutboundMessage): Promise<DeliverReceipt> {
-    if (thread.source !== this.kind || thread.instance !== this.instance || thread.channel !== 'session') {
+    if (thread.source !== this.kind || thread.instance !== this.instance) {
       throw new Error('thread does not belong to this NearBot source')
     }
+    if (thread.channel === 'peer') {
+      if (thread.replyToMessageId === undefined || message.progress || (message.attachments?.length ?? 0) > 0) {
+        throw new Error('NearBot peer requests accept one plain-text reply')
+      }
+      const { id } = await this.sendPeer(message.text ?? '', { replyToId: thread.replyToMessageId })
+      return { thread, messageId: id }
+    }
+    if (thread.channel !== 'session') throw new Error('thread does not belong to this NearBot source')
     const id = thread.replyToMessageId
     const command = id === undefined ? undefined : this.state.commands.get(id)
     if (id === undefined || command === undefined || command.sessionId !== thread.channelId || command.delivered) {

@@ -139,10 +139,9 @@ export const triggerSchema = z.object({
    */
   replyTo: z.string().min(1).optional(),
   /**
-   * `bot` must be dropped by the caller: a bot that answers itself is an
-   * infinite loop with extra steps.
+   * `bot` is self-traffic; `peer` is an authenticated message from a different Bot.
    */
-  origin: z.enum(['person', 'bot']),
+  origin: z.enum(['person', 'bot', 'peer']),
 })
 
 export type Trigger = z.infer<typeof triggerSchema>

@@ -79,7 +79,7 @@ export class NearBotWorker {
     if (path.trim() === '') throw new Error('A file path is required')
     const active = this.active.abort.signal
     const signal = callSignal === undefined ? active : AbortSignal.any([active, callSignal])
-    const file = await readPresentableFile(resolve(home, 'worker-workspace', path), home, ['worker-workspace'], signal)
+    const file = await readPresentableFile(resolve(home, 'worker-workspace', path), home, ['worker-workspace', 'super110/cards'], signal)
     return this.bridge.upload('worker.session.file', { sessionId: this.sessionId }, file, signal)
   }
 

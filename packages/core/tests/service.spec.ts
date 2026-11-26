@@ -6,7 +6,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Config } from '../src/index.ts'
 import type { ThreadRef } from '../src/domain/model.ts'
-import { Orchestrator, Super110 } from '../src/service.ts'
+import { Orchestrator } from '../src/service.ts'
+import { Super110 } from '../src/super110.ts'
 import type { InboundEvent, Source } from '../src/source/contract.ts'
 
 const group: ThreadRef = { source: 'onebot', instance: 'default', channel: 'group', channelId: '20001' }

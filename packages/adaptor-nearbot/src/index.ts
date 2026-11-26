@@ -5,6 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
 import { NearBotControl } from './control.ts'
+import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
 
@@ -43,6 +44,12 @@ export function apply(ctx: Context, config: Config): void {
     id: NEARBOT_KIND, title: 'NearBot', group: '适配器', order: 24, entries: [name],
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
+  ctx.effect(() => ctx.super110.useBots((bot) => bot.useSuperAgent((scope) => {
+    installMemory(scope, () => {
+      const source = bot.sourceForResident(NEARBOT_KIND)
+      return source instanceof NearBotSource ? source.memoryAccess : undefined
+    })
+  })))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
     const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
     if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')

@@ -137,6 +137,15 @@ export interface Source {
    */
   readonly channelStyle?: string
   readonly replyByteLimit?: number
+  /**
+   * Whether a person's `/name` message runs the runtime's slash commands and
+   * skills, as typing it into DSH would.
+   *
+   * Only for a source whose every person is the Bot's own operator: a command
+   * acts on the resident session itself, so a shared group must never reach
+   * one. Absent means the text goes to the model like any other.
+   */
+  readonly runsCommands?: boolean
   /** Begin listening. Rejecting here must leave no listener behind. */
   start(): Promise<void>
   /** Stop listening and release resources. Idempotent. */

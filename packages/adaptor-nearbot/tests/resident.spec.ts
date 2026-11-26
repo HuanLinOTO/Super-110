@@ -64,7 +64,7 @@ async function control() {
 }
 
 /** One configured Bot whose resident session is a recording stand-in. */
-async function resident(credentials: { url: string; token: string }) {
+async function resident(credentials: { url: string; token: string }, services: Record<string, unknown> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'super110-nearbot-resident-'))
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }))
   const tools = new Map<string, ToolExecute>()
@@ -92,7 +92,7 @@ async function resident(credentials: { url: string; token: string }) {
     agents: { create: open, resume: open },
     permissionPresets: { set: () => {} },
     sessionTitle: { rename: () => {} },
-    get: () => undefined,
+    get: (name: string) => services[name],
   } as unknown as Context
   const service = new Super110(ctx, { stateDir, config: Config({ listenMode: 'denylist', listen: [], bots: [{ id: 'alpha' }] }) })
   service.registerSource(nearBotFactory())
@@ -216,4 +216,66 @@ it('rejects a message command with more than five attachments', async () => {
   nearbot.queue.push(message('too-many', { attachments: Array.from({ length: 6 }, () => file) }), message('next'))
   await vi.waitFor(() => expect(bot.followups).toHaveLength(1), { timeout: 3_000 })
   expect((bot.followups[0] as { source: { text: string } }).source.text).toBe('Prepare the report.')
+})
+
+/** DSH's command and skill registries as the resident session would see them. */
+function registries() {
+  const executed: string[] = []
+  const skills = [
+    { name: 'pdf-report', description: 'Produce a PDF report.', invocation: { modelInvocable: true, userInvocable: true }, source: 'bundled', provider: 'test' },
+    { name: 'model-only', description: 'Internal routing.', invocation: { modelInvocable: true, userInvocable: false }, source: 'bundled', provider: 'test' },
+  ]
+  const services = {
+    commands: {
+      list: () => [{ name: 'compact', description: 'Compact the conversation context.' }],
+      find: (_agent: unknown, name: string) => name === 'compact' ? { name } : undefined,
+      execute: async (_agent: unknown, line: string) => {
+        executed.push(line)
+        return { commandId: 'command-1', result: { kind: 'success', text: 'Context compacted.' } }
+      },
+    },
+    skills: {
+      list: async () => skills,
+      get: async (name: string) => {
+        const skill = skills.find((entry) => entry.name === name)
+        return skill === undefined ? undefined : { ...skill, content: 'Lay the report out on A4.' }
+      },
+    },
+    workingDirectory: { ensure: async () => '/workspace' },
+  }
+  return { services, executed }
+}
+
+it('runs a slash command without waking the model and answers with its result', async () => {
+  const nearbot = await control()
+  const { services, executed } = registries()
+  const bot = await resident(nearbot.credentials, services)
+  nearbot.queue.push(message('command-turn', { body: '/compact keep the plan' }))
+  await vi.waitFor(() => expect(nearbot.events).toContainEqual({
+    type: 'session.reply', commandId: 'command-turn', leaseId: 'lease-command-turn', body: 'Context compacted.',
+  }))
+  expect(executed).toEqual(['/compact keep the plan'])
+  expect(bot.followups).toEqual([])
+})
+
+it('loads a user-invocable skill beside the message and leaves other text to the model', async () => {
+  const nearbot = await control()
+  const { services, executed } = registries()
+  const bot = await resident(nearbot.credentials, services)
+  nearbot.queue.push(message('skill-turn', { body: '/pdf-report for the third quarter' }))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(2))
+  const [wake, skill] = bot.followups as { content: { text: string }[]; source: { kind: string; text?: string; name?: string } }[]
+  expect(wake!.source).toMatchObject({ kind: 'super110', text: '/pdf-report for the third quarter' })
+  expect(skill!.source).toEqual({ kind: 'skill-invocation', name: 'pdf-report', form: 'instructions' })
+  expect(skill!.content[0]!.text).toContain('<skill_content name="pdf-report">')
+  expect(skill!.content[0]!.text).toContain('Lay the report out on A4.')
+
+  nearbot.queue.push(message('hidden-turn', { body: '/model-only now' }), message('path-turn', { body: '/usr/bin is missing' }))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(4))
+  expect((bot.followups as { source: { kind: string } }[]).slice(2).map(({ source }) => source.kind)).toEqual(['super110', 'super110'])
+  expect(executed).toEqual([])
+  expect(await bot.service.bots.get('alpha')!.slashCatalog()).toEqual({
+    commands: [{ name: 'compact', description: 'Compact the conversation context.' }],
+    skills: [{ name: 'pdf-report', description: 'Produce a PDF report.' }],
+  })
 })

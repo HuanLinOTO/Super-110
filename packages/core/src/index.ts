@@ -451,6 +451,10 @@ export function apply(ctx: Context, config: Config): void {
   // two tools with one name.
   ctx.effect(() => ctx.tools.register(reportTool({ reportFromWorker: (input) => service.reportFromWorker(input) })))
 
+  // Live reply previews. Listened to globally and routed by session, so the
+  // resident session needs no per-scope wiring and workers are never previewed.
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => service.observeAssistantStream(agent, frame))
+
   // Open the resident session eagerly: it is the address every inbound message
   // goes to, so a failed open must be visible at startup rather than on the
   // first message. The disposer covers both the pending open and the handle.

@@ -29,18 +29,17 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { SuperSession } from './agent/super-session.ts'
 import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
-import type { AttachmentRef, Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
+import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
 import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
-import { landImages } from './inbound/land.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
 import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
-import { renderChannelStyle, renderInbound, type ContextMessage, type QuotedMessage } from './prompt/persona.ts'
+import { renderChannelStyle, renderInbound } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
-import type { DeliverReceipt, HistoryEntry, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
+import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
 import { Dispatcher, firstClarificationOffset, type DispatchRequest } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
@@ -56,6 +55,7 @@ import { peekTool } from './tools/peek.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
 import { WorkerSessionReader } from './agent/worker-session-reader.ts'
+import { SourceReader } from './source/reader.ts'
 
 /**
  * One ticket as the outside world sees it.
@@ -198,6 +198,7 @@ export class Orchestrator {
   private readonly localSpawner: SubagentSpawner
   private readonly superSession: SuperSession
   private readonly workerSessions: WorkerSessionReader
+  private readonly reader: SourceReader
   /** Threads this session has been spoken to in, keyed by thread key. */
   private readonly threads = new Map<string, ThreadRef>()
   /** Route disposers, so stopping an instance also stops it receiving replies. */
@@ -289,6 +290,12 @@ export class Orchestrator {
     this.pool = new WorkerPool(config.maxWorkers)
     this.replies = new ReplyOrchestrator(this.router)
 
+    this.reader = new SourceReader({
+      sources: this.sources,
+      stateDir: options.stateDir,
+      leadUpCount: () => options.config.leadUpCount,
+      log: (level, message) => this.hostLog(level, message),
+    })
     this.workerSessions = new WorkerSessionReader(options.ctx, (level, message) => this.hostLog(level, message))
     this.localSpawner = new SubagentSpawner({
       ctx,
@@ -416,14 +423,14 @@ export class Orchestrator {
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         agentCtx.tools.register(historyTool({
-          read: (thread, count) => this.readHistory(thread, count),
+          read: (thread, count) => this.reader.readHistory(thread, count),
           currentThread: () => this.lastThread,
           resolveThread: (hint) => this.findThread(hint),
           defaultCount: 20,
           maxCount: 50,
         }))
         agentCtx.tools.register(forwardTool({
-          read: (thread, forwardId) => this.readForward(thread, forwardId),
+          read: (thread, forwardId) => this.reader.readForward(thread, forwardId),
           currentThread: () => this.lastThread,
           resolveThread: (hint) => this.findThread(hint),
         }))
@@ -906,17 +913,17 @@ export class Orchestrator {
     this.remember(trigger.thread)
     // Pictures are stored here, before either consumer sees them: the model is
     // the only one that can read one, and it reads them by path.
-    const attachments = await this.land(trigger.attachments)
+    const attachments = await this.reader.land(trigger.attachments)
     // "The picture they just sent" is the most common reference a person means,
     // and asking them for a path instead would be a bot pretending not to see.
     this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
     // A quote is a pointer, and both consumers of this message — the worker it
     // fans out to and the router that answers it — need the same resolved
     // words. Resolved once here, before either of them is built.
-    const quoted = await this.resolveQuote(trigger)
+    const quoted = await this.reader.resolveQuote(trigger)
     // The lead-up is fetched rather than remembered: only the messages that
     // get here are worth the round trip, and ambient traffic never does.
-    const context = await this.readLeadUp(trigger, event.eventId)
+    const context = await this.reader.readLeadUp(trigger, event.eventId)
 
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
@@ -1253,112 +1260,6 @@ export class Orchestrator {
           errorMessage(error),
       )
       return trigger.addressed
-    }
-  }
-
-  /**
-   * Land every picture of one message on disk, in one place.
-   *
-   * Two callers need it — the message being answered and the message it quotes —
-   * and they must agree on the directory: the model reads both by path, in the
-   * same turn.
-   *
-   * @param attachments - what the source delivered.
-   * @returns one entry per input; anything that could not be fetched is unchanged.
-   */
-  private async land(attachments: readonly AttachmentRef[]): Promise<readonly AttachmentRef[]> {
-    if (attachments.length === 0) return []
-    return landImages(attachments, { dir: join(this.options.stateDir, 'inbox') })
-  }
-
-  /**
-   * Resolve the message a trigger quotes, if it quotes one.
-   *
-   * A failure becomes `'unavailable'` rather than an error: a quote the
-   * deployment cannot read must not stop a person's message from reaching the
-   * model, and it must not be silently dropped either — the model has to know
-   * the difference between "no quote" and "a quote I cannot see".
-   *
-   * @param trigger - the inbound event; its thread names the source.
-   * @returns the quoted message, `'unavailable'`, or undefined for no quote.
-   */
-  private async resolveQuote(trigger: Trigger): Promise<QuotedMessage | 'unavailable' | undefined> {
-    if (trigger.replyTo === undefined) return undefined
-    const source = this.sources.get(trigger.thread.source, trigger.thread.instance)
-    if (source?.message === undefined) return 'unavailable'
-    try {
-      const entry = await source.message(trigger.thread, trigger.replyTo)
-      if (entry === undefined) return 'unavailable'
-      // The quoted message's pictures are landed beside the words: quoting a
-      // screenshot is how a person points at one, and a quote that carries only
-      // 「[图片]」 leaves the model saying it cannot see what it was asked about.
-      const attachments = await this.land(entry.attachments)
-      return { sender: entry.sender, text: entry.text, at: entry.at, attachments }
-    } catch (error: unknown) {
-      this.hostLog('warn', 'quote lookup failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' + errorMessage(error))
-      return 'unavailable'
-    }
-  }
-
-  /**
-   * Read back what was said in this conversation just before a message.
-   *
-   * Bounded by configuration and by `clip` at render time: a window that grows
-   * with the group's chatter is a prompt that grows with it.
-   *
-   * @param trigger - the inbound event; its thread names the conversation.
-   * @param eventId - platform id of the trigger itself, excluded from the answer.
-   * @returns earlier messages, oldest first; empty when nothing is available.
-   */
-  private async readLeadUp(trigger: Trigger, eventId: string): Promise<readonly ContextMessage[]> {
-    const window = this.options.config.leadUpCount ?? 0
-    if (window <= 0) return []
-    // One row more than the window, so this message can be recognized and dropped.
-    const recent = await this.readHistory(trigger.thread, window + 1)
-    if (recent === 'unreadable') return []
-    return recent.filter((entry) => entry.id !== eventId).slice(-window)
-  }
-
-  /**
-   * Read one conversation's recent messages from whichever source owns it.
-   *
-   * `'unreadable'` rather than a throw, because two callers want different
-   * things from that fact: the lead-up quietly omits itself, and the history
-   * tool says so out loud so the model stops pretending it remembers.
-   *
-   * @param thread - the conversation to read.
-   * @param count - the most rows to return.
-   * @returns messages oldest first, or `'unreadable'`.
-   */
-  private async readHistory(thread: ThreadRef, count: number): Promise<readonly HistoryEntry[] | 'unreadable'> {
-    return this.readSource(thread, 'history', (source) => source.history?.(thread, count))
-  }
-
-  /**
-   * Expand one merged-forward chat record through the source that owns it.
-   *
-   * @param thread - the conversation the record was posted in.
-   * @param forwardId - id carried by the forward element.
-   * @returns the contained messages, or `'unreadable'`.
-   */
-  private async readForward(thread: ThreadRef, forwardId: string): Promise<readonly HistoryEntry[] | 'unreadable'> {
-    return this.readSource(thread, 'forward', (source) => source.forward?.(thread, forwardId))
-  }
-
-  /** One optional read through the source that owns a thread; a missing method or a throw is `'unreadable'`. */
-  private async readSource(
-    thread: ThreadRef,
-    what: string,
-    read: (source: Source) => Promise<readonly HistoryEntry[]> | undefined,
-  ): Promise<readonly HistoryEntry[] | 'unreadable'> {
-    const source = this.sources.get(thread.source, thread.instance)
-    const pending = source === undefined ? undefined : read(source)
-    if (pending === undefined) return 'unreadable'
-    try {
-      return await pending
-    } catch (error: unknown) {
-      this.hostLog('warn', what + ' read failed on ' + threadLabel(thread) + ': ' + errorMessage(error))
-      return 'unreadable'
     }
   }
 

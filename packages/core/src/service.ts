@@ -1447,6 +1447,7 @@ export class Orchestrator {
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
       priority: ticket.priority,
       status: ticket.status,
+      ...(ticket.workerSessionId === undefined ? {} : { workerSessionId: ticket.workerSessionId }),
       threads: ticket.threads.map((entry) => ({
         key: entry.key,
         channel: entry.thread.channel,
@@ -1465,6 +1466,10 @@ export class Orchestrator {
   listTickets(filter: { status?: Ticket['status'] } = {}): TicketView[] {
     const stored = filter.status === undefined ? this.board.list() : this.board.list({ status: filter.status })
     return stored.map((ticket) => this.view(ticket))
+  }
+
+  get ticketBoardDurable(): boolean {
+    return this.persistence.durable
   }
 
   /** One ticket, or undefined when the id is unknown. */

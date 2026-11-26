@@ -56,7 +56,7 @@ interface BindingCredentials extends Credentials {
 interface Pending {
   readonly sessionId: string
   leaseId: string
-  reply?: { readonly body: string; readonly thread: ThreadRef }
+  reply?: { readonly body: string; readonly thread: ThreadRef; readonly workerVerification?: OutboundMessage['workerVerification'] }
   sending?: Promise<void>
   delivered?: boolean
 }
@@ -317,7 +317,7 @@ export class NearBotSource implements Source {
       const reply = known.reply
       if (reply !== undefined && !known.delivered) {
         await known.sending?.catch(() => {})
-        if (await this.sendReply(command.id, known, reply.body)) this.host.onReplyDelivered?.(reply.thread)
+        if (await this.sendReply(command.id, known, reply)) this.host.onReplyDelivered?.(reply.thread)
       }
       return
     }
@@ -418,15 +418,16 @@ export class NearBotSource implements Source {
       throw new Error('NearBot accepts one plain-text conclusion per command, without progress or attachments')
     }
     const body = validateText(message.text ?? '', 'reply')
-    if (command.reply !== undefined && command.reply.body !== body) {
+    const workerVerification = message.workerVerification
+    if (command.reply !== undefined && (command.reply.body !== body || command.reply.workerVerification !== workerVerification)) {
       throw new Error('a different NearBot reply is already pending for this command')
     }
-    command.reply = { body, thread }
-    await this.sendReply(id, command, body)
+    command.reply = { body, thread, ...(workerVerification === undefined ? {} : { workerVerification }) }
+    await this.sendReply(id, command, command.reply)
     return { thread }
   }
 
-  private async sendReply(id: string, command: Pending, body: string): Promise<boolean> {
+  private async sendReply(id: string, command: Pending, { body, workerVerification }: NonNullable<Pending['reply']>): Promise<boolean> {
     if (command.delivered) return false
     if (command.sending !== undefined) {
       await command.sending
@@ -434,9 +435,16 @@ export class NearBotSource implements Source {
     }
     const signal = this.activeSignal()
     const sending = (async () => {
-      const res = await this.bridge.post('events', signal, 10_000, {
+      const event = {
         type: 'session.reply', commandId: id, leaseId: command.leaseId, body,
-      })
+      }
+      let res = await this.bridge.post('events', signal, 10_000,
+        workerVerification === undefined ? event : { ...event, workerVerification })
+      if (workerVerification !== undefined && res.status === 400) {
+        const problem = await res.json().catch(() => undefined) as { error?: string } | undefined
+        if (problem?.error !== 'invalid JSON body') throw new Error('NearBot reply returned HTTP 400')
+        res = await this.bridge.post('events', signal, 10_000, event)
+      }
       if (res.status !== 204) await this.bridge.fail(res, 'reply')
       command.delivered = true
       delete command.reply

@@ -222,6 +222,8 @@ export const ticketSchema = z.object({
   remoteWorkerAttempt: z.number().int().nonnegative().optional(),
   remoteWorkerCreateSkipped: z.literal(true).optional(),
   workerResultId: z.string().optional(),
+  workerQuestionResultId: z.string().optional(),
+  workerQuestionAnswerCommandId: z.string().optional(),
   workerArtifacts: z.array(workerArtifactSchema).optional(),
   workerFiles: z.array(workerFileSchema).optional(),
   clarificationDelivery: z.object({ thread: threadRefSchema, planOffset: z.number().int().nonnegative() }).optional(),

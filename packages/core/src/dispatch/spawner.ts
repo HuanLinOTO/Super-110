@@ -15,7 +15,7 @@
  * @module @super110/core/dispatch/spawner
  */
 
-import type { Ticket, WorkerArtifact } from '../domain/model.ts'
+import type { ThreadRef, Ticket, WorkerArtifact } from '../domain/model.ts'
 
 /** What a worker is asked to do. */
 export interface WorkerJob {
@@ -79,7 +79,8 @@ export interface WorkerSpawner {
    * cold-resumed from its own session log, which is what lets a ticket be
    * answered after its worker handed in a result.
    */
-  send(sessionId: string, content: string, signal: AbortSignal): Promise<void>
+  send(sessionId: string, content: string, signal: AbortSignal, answer?: WorkerQuestionAnswer): Promise<void>
+  askPerson?(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<void>
   /** Interrupt one worker turn without discarding its pending inbox. */
   interrupt(sessionId: string): void | Promise<void>
   /**
@@ -96,6 +97,11 @@ export interface WorkerSpawner {
    * @returns whether the turn was observed to start and finish.
    */
   waitIdle(sessionId: string, signal: AbortSignal): Promise<boolean>
+}
+
+export interface WorkerQuestionAnswer {
+  readonly resultId: string
+  readonly commandId: string
 }
 
 /** How the dispatcher interprets a worker's terminal result. */

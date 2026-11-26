@@ -15,6 +15,13 @@ import type { Ticket } from '../domain/model.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
 import type { WorkerSpawner } from '../dispatch/spawner.ts'
 
+export function ticketBudgetExhaustion(ticket: Ticket, now: number): string | undefined {
+  const since = ticket.assignment?.startedAt ?? ticket.createdAt
+  if (ticket.reports.filter((report) => report.at >= since).length >= ticket.budget.maxTurns) return 'turn budget exhausted'
+  if (ticket.deadline !== undefined && now > ticket.deadline) return 'deadline passed'
+  if (ticket.budget.wallMs > 0 && now - ticket.createdAt > ticket.budget.wallMs) return 'time budget exhausted'
+}
+
 export interface WatchdogPolicy {
   /** A running ticket with no heartbeat for this long is stalled. */
   readonly heartbeatTimeoutMs: number
@@ -201,20 +208,13 @@ export class Watchdog {
     if (ticket.clarificationDelivery !== undefined) return undefined
 
     // 3. A ticket that ran out of the budget it was given. Reaching a limit is
-    //    not a failure of the worker; it demotes to a person, who decides.
-    const overTime = ticket.budget.wallMs > 0 && now - ticket.createdAt > ticket.budget.wallMs
-    const overDeadline = ticket.deadline !== undefined && now > ticket.deadline
-    // Counted from the current assignment, not from the ticket's whole life. A
-    // ticket that was restarted already carried 30 reports and was demoted
-    // before its new worker said anything — the budget belongs to the turn, not
-    // to the paper trail.
-    const since = ticket.assignment?.startedAt ?? ticket.createdAt
-    const turns = ticket.reports.filter((report) => report.at >= since).length
-    const overTurns = turns >= ticket.budget.maxTurns
-    if (overTime || overDeadline || overTurns) {
-      const latest = ticket.reports.at(-1)
-      const produced = latest !== undefined && (latest.kind === 'ready' || latest.kind === 'progress')
-      const reason = overTurns ? 'turn budget exhausted' : overDeadline ? 'deadline passed' : 'time budget exhausted'
+    //    not a failure of the worker; it demotes to a person, who decides. A
+    //    finished result already awaits that person and stays the one delivered.
+    const latest = ticket.reports.at(-1)
+    if (latest?.kind === 'ready') return undefined
+    const reason = ticketBudgetExhaustion(ticket, now)
+    if (reason !== undefined) {
+      const produced = latest?.kind === 'progress'
       return { kind: 'demote', ticketId: ticket.id, to: produced ? 'review' : 'dropped', reason }
     }
 
@@ -287,17 +287,18 @@ export class Watchdog {
         if (this.deps.onWorkerTimeout) this.deps.onWorkerTimeout(ticket, action.reason)
         else if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
         return
-      case 'demote':
-        board.report(
-          ticket.id,
-          {
-            kind: action.to === 'review' ? 'ready' : 'dropped',
-            text: `watchdog: ${action.reason}`,
-            at: now,
-          },
-          now,
-        )
+      case 'demote': {
+        const report = { kind: action.to === 'review' ? 'ready' : 'dropped', text: `watchdog: ${action.reason}`, at: now } as const
+        board.update(ticket.id, (current) => ({
+          ...current,
+          workerQuestionResultId: undefined,
+          threads: current.workerQuestionResultId === undefined ? current.threads
+            : current.threads.map((entry) => ({ ...entry, awaitingFollowup: undefined })),
+          reports: [...current.reports, report],
+          heartbeatAt: now,
+        }), undefined, now)
         return
+      }
       case 'cancel-super':
       case 'stalled':
       case 'resumed':

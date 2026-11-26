@@ -53,16 +53,9 @@ import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
 import { peekTool } from './tools/peek.ts'
-import { extractSessionEventText } from '@deepseek-ai/dsh-session-query'
 import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
-
-/** The slice of the optional `sessionQuery` service this file reads worker sessions through. */
-interface SessionQueryView {
-  observeSession?(id: string): Promise<{ readonly cursor: number } & Partial<Disposable>>
-  listEvents?(id: string): Promise<readonly { seq: number }[]>
-  readEvent?(request: { sessionId: string; seq: number; before?: number }): Promise<{ events: readonly unknown[] }>
-}
+import { WorkerSessionReader } from './agent/worker-session-reader.ts'
 
 /**
  * One ticket as the outside world sees it.
@@ -204,6 +197,7 @@ export class Orchestrator {
   private readonly spawner: WorkerSpawner
   private readonly localSpawner: SubagentSpawner
   private readonly superSession: SuperSession
+  private readonly workerSessions: WorkerSessionReader
   /** Threads this session has been spoken to in, keyed by thread key. */
   private readonly threads = new Map<string, ThreadRef>()
   /** Route disposers, so stopping an instance also stops it receiving replies. */
@@ -295,6 +289,7 @@ export class Orchestrator {
     this.pool = new WorkerPool(config.maxWorkers)
     this.replies = new ReplyOrchestrator(this.router)
 
+    this.workerSessions = new WorkerSessionReader(options.ctx, (level, message) => this.hostLog(level, message))
     this.localSpawner = new SubagentSpawner({
       ctx,
       // The worker is a child of the resident session, so it can only be
@@ -342,7 +337,7 @@ export class Orchestrator {
           this.nudgeSuper(tickets)
         },
         includeFailures: this.spawner.remote === true,
-        progressOf: (sessionId) => this.spawner.remote ? Promise.resolve(undefined) : this.workerProgress(sessionId),
+        progressOf: (sessionId) => this.spawner.remote ? Promise.resolve(undefined) : this.workerSessions.progress(sessionId),
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
@@ -1065,39 +1060,6 @@ export class Orchestrator {
   }
 
   /**
-   * How far a worker's own session has got.
-   *
-   * Read through `sessionQuery` when the deployment mounted it, because a
-   * subagent has no channel back to this process — its log is the only evidence
-   * that it is doing anything at all.
-   *
-   * @param sessionId - the worker's session.
-   * @returns the last event's sequence, or undefined when nobody can say.
-   */
-  private get sessionQuery(): SessionQueryView | undefined {
-    return this.options.ctx.get?.('sessionQuery') as SessionQueryView | undefined
-  }
-
-  private async workerProgress(sessionId: string): Promise<number | undefined> {
-    const query = this.sessionQuery
-    if (typeof query?.observeSession !== 'function') return undefined
-    try {
-      const observation = await query.observeSession(sessionId)
-      const cursor = observation.cursor
-      observation[Symbol.dispose]?.()
-      return cursor
-    } catch (error: unknown) {
-      // A worker session that cannot be read is not a fault in this loop: it may
-      // have been cleaned up, or the query backend is still warming.
-      this.hostLog(
-        'warn',
-        'could not read worker session ' + sessionId + ': ' + errorMessage(error),
-      )
-      return undefined
-    }
-  }
-
-  /**
    * Tell the resident session that finished work is waiting to be delivered.
    *
    * A notice, not a person's words: there is nothing to answer, one thing to do.
@@ -1208,67 +1170,7 @@ export class Orchestrator {
       running: ticket.assignment?.status === 'running',
       quietMs: Math.max(0, Date.now() - ticket.heartbeatAt),
       ...(latest === undefined ? {} : { latestReport: { kind: latest.kind, text: latest.text, at: latest.at } }),
-      recent: await this.workerLastEvents(ticket.workerSessionId, limit),
-    }
-  }
-
-  /**
-   * The last few things a worker's own session did.
-   *
-   * `sessionQuery` is optional — a deployment without it keeps working, it just
-   * cannot answer this question, and saying nothing is better than inventing
-   * "it is idle".
-   */
-  private async workerLastEvents(sessionId: string | undefined, limit: number): Promise<readonly string[]> {
-    if (sessionId === undefined) return []
-    const query = this.sessionQuery
-    if (typeof query?.listEvents !== 'function' || typeof query.readEvent !== 'function') return []
-    try {
-      const events = await query.listEvents(sessionId)
-      const last = events.at(-1)
-      if (last === undefined) return []
-      const window = await query.readEvent({ sessionId, seq: last.seq, before: Math.max(0, limit - 1) })
-      const rows: string[] = []
-      for (const event of window.events) {
-        const type = (event as { type?: string }).type ?? 'event'
-        // extractSessionEventText knows the first-party semantic events and
-        // returns '' for anything else, so an unknown event would silently
-        // drop out of the evidence. The data snapshot is the fallback: less
-        // pretty, never empty when there is something to see. It also throws on
-        // an event it half-recognizes (a tool/call without the parts it expects),
-        // and one such event must not cost us the whole window.
-        const semantic = this.semanticTextOf(event).replace(/\s+/g, ' ').trim()
-        const text =
-          semantic !== ''
-            ? semantic
-            : JSON.stringify((event as { data?: unknown }).data ?? '')
-                .replace(/\s+/g, ' ')
-                .replace(/["{}]/g, '')
-                .trim()
-        if (text === '') continue
-        rows.push(type + ': ' + text.slice(0, 160))
-      }
-      return rows
-    } catch (error: unknown) {
-      this.hostLog(
-        'warn',
-        'could not read worker session ' + sessionId + ': ' + errorMessage(error),
-      )
-      return []
-    }
-  }
-
-  /**
-   * The extractor's answer for one event, or '' when it gives none.
-   *
-   * @param event - one session event, of any vintage.
-   * @returns semantic text; empty when this build does not know this event.
-   */
-  private semanticTextOf(event: unknown): string {
-    try {
-      return extractSessionEventText(event as never)
-    } catch {
-      return ''
+      recent: await this.workerSessions.lastEvents(ticket.workerSessionId, limit),
     }
   }
 

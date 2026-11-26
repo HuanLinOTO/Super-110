@@ -44,9 +44,50 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => ctx.super110.registerSource(nearBotFactory()))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
-    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND)
-    if (!(source instanceof NearBotSource)) throw new Error('No unambiguous NearBot connection for this session')
+    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true })
+    if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')
     return source.presentFile(input, process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), signal)
+  })))
+  const peerOutput = {
+    schema: { type: 'json' } as const,
+    render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+  }
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'super110_nearbot_list_peers',
+    description: 'List the other Bots in this NearBot workspace and their IDs.',
+    parameters: {},
+    output: peerOutput,
+    async execute(_args, exec) {
+      const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND)
+      if (!(source instanceof NearBotSource)) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
+      try {
+        return { ok: true, peers: await source.listPeers() }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : 'NearBot peer list failed' }
+      }
+    },
+  })))
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'super110_nearbot_send_peer',
+    description: 'Send a plain-text message to another NearBot. For a new request, use toBotId from super110_nearbot_list_peers. To answer an incoming peer request in its original thread, use its replyToId instead.',
+    parameters: {
+      toBotId: { type: 'string', description: 'ID of the recipient for a new request.' },
+      replyToId: { type: 'string', description: 'The replyToId from an incoming peer request.' },
+      body: { type: 'string', required: true },
+    },
+    output: peerOutput,
+    async execute({ toBotId, replyToId, body }, exec) {
+      const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND)
+      if (!(source instanceof NearBotSource)) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
+      try {
+        return { ok: true, ...await source.sendPeer(String(body ?? ''), {
+          ...(toBotId === undefined ? {} : { toBotId: String(toBotId) }),
+          ...(replyToId === undefined ? {} : { replyToId: String(replyToId) }),
+        }) }
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : 'NearBot peer message failed' }
+      }
+    },
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'super110_nearbot_request_approval',

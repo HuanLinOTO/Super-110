@@ -36,6 +36,7 @@ async function wire() {
   const events: unknown[] = []
   const requests: string[] = []
   const auth: (string | undefined)[] = []
+  const peerAuth: (string | undefined)[] = []
   const logs: string[] = []
   let replyStatus = 204
   let hold: ServerResponse | undefined
@@ -46,7 +47,13 @@ async function wire() {
   let workerCancelStatus = 204
   const server = createServer(async (req, res) => {
     auth.push(req.headers.authorization)
+    const peerToken = req.headers['x-nearbot-peer-token']
+    peerAuth.push(typeof peerToken === 'string' ? peerToken : undefined)
     requests.push(req.method + ' ' + req.url)
+    if (req.url === '/api/bridge/peers') {
+      res.writeHead(200).end(JSON.stringify([{ id: 'review-bot', name: 'Review Bot' }]))
+      return
+    }
     if (req.url === '/api/bridge/commands') {
       const current = req.headers.authorization === 'Bearer ' + workerToken ? workerCommands.shift() : queue.shift()
       if (current === undefined) {
@@ -78,7 +85,9 @@ async function wire() {
     }
     const event = JSON.parse(bytes.toString())
     events.push(event)
-    if (event.type === 'worker.session.announce') {
+    if (event.type === 'bot.message.send') {
+      res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
+    } else if (event.type === 'worker.session.announce') {
       await beforeWorkerAnnouncementReply
       res.writeHead(workerAnnouncementStatus).end()
     } else if (event.type === 'worker.session.create') {
@@ -144,7 +153,7 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
+  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, token, logs, acknowledged, credentials,
     sessions, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
@@ -193,6 +202,30 @@ it('uploads Bot-local bytes without ending the chat turn and rejects unsafe path
   expect(f.events).toEqual([])
   await f.source.deliver(f.inbound[0]!.thread, { text: 'Attached.' })
   expect(f.events).toEqual([{ type: 'session.reply', commandId: 'file-turn', leaseId: 'file-lease', body: 'Attached.' }])
+})
+
+it('receives a peer request distinctly from self traffic and sends a reply in the same thread', async () => {
+  const f = await wire()
+  f.source.setPeerToken('test-peer-token')
+  f.queue.push({
+    type: 'bot.message', id: 'peer-request', leaseId: 'peer-lease', botId: 'remote-bot', threadId: 'peer-request',
+    fromBotId: 'review-bot', fromBotName: 'Review Bot', body: 'Ready for review?',
+  })
+  void f.source.start()
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'peer-request', leaseId: 'peer-lease', ok: true }))
+  expect(f.inbound).toEqual([{
+    eventId: 'peer-request', origin: 'peer', addressed: true, attachments: [], text: 'Ready for review?',
+    sender: { id: 'review-bot', name: 'Peer Review Bot' },
+    thread: { source: 'nearbot', instance: 'inbox', channel: 'peer', channelId: 'peer-request', channelName: 'Peer Review Bot', replyToMessageId: 'peer-request' },
+  }])
+  expect(await f.source.listPeers()).toEqual([{ id: 'review-bot', name: 'Review Bot' }])
+  expect(await f.source.sendPeer('Please review.', { toBotId: 'review-bot' })).toEqual({ id: 'outbound-message', threadId: 'new-thread' })
+  expect(await f.source.sendPeer('Ready.', { replyToId: 'peer-request' })).toEqual({ id: 'outbound-message', threadId: 'peer-request' })
+  expect(f.events.filter(event => (event as { type: string }).type === 'bot.message.send')).toEqual([
+    { type: 'bot.message.send', toBotId: 'review-bot', body: 'Please review.', requestId: expect.any(String) },
+    { type: 'bot.message.send', replyToId: 'peer-request', body: 'Ready.', requestId: 'peer-reply:peer-request' },
+  ])
+  expect(f.peerAuth.filter(Boolean)).toEqual(['test-peer-token', 'test-peer-token', 'test-peer-token'])
 })
 
 it('awaits the Worker announcement and does not create a Session when it fails', async () => {
@@ -406,9 +439,21 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const html = '<h1>About Shiling</h1>'
   mkdirSync(join(workerHome, 'worker-workspace'), { recursive: true })
   writeFileSync(join(workerHome, 'worker-workspace', 'about-shiling.html'), html)
+  const cards = join(workerHome, 'super110', 'cards')
+  mkdirSync(cards, { recursive: true })
+  const cardPath = join(cards, 'card-test.png')
+  const cardBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/9sAAAAASUVORK5CYII=', 'base64')
+  writeFileSync(cardPath, cardBytes)
+  const privatePath = join(workerHome, 'private.yml')
+  writeFileSync(privatePath, 'private data')
+  const escapedCard = join(cards, 'symlink.png')
+  symlinkSync(privatePath, escapedCard)
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish, _signal, step) => {
     if (body.includes('Clarification — Q:')) {
       await worker.presentFile('about-shiling.html', workerHome)
+      await expect(worker.presentFile(privatePath, workerHome)).rejects.toThrow('presentable output directory')
+      await expect(worker.presentFile(escapedCard, workerHome)).rejects.toThrow('symbolic link')
+      await worker.presentFile(cardPath, workerHome)
       return { status: 'completed', body: 'The report is ready.' }
     }
     expect(body).toContain('Keep working on this ticket')
@@ -440,6 +485,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
   const upload = f.uploads[0]!
   expect(upload).toMatchObject({ path: '/api/bridge/files/worker.session.file', target: sessionId, body: Buffer.from(html) })
+  expect(f.uploads).toHaveLength(2)
+  expect(f.uploads[1]).toMatchObject({
+    path: '/api/bridge/files/worker.session.file', target: sessionId, body: cardBytes, file: { name: 'card-test.png' },
+  })
   const fileId = upload.file.id
   const modelId = resumedBot.session.sessionId!
   const nearBot = restarted.core.sourceForSession(modelId, 'nearbot') as NearBotSource

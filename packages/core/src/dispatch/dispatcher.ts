@@ -126,7 +126,7 @@ export class Dispatcher {
     const id = board.nextId()
     const task = buildWorkerTask({ ...request, id }, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
     const originCommandId = spawner.remote
-      ? request.threads.find(({ thread, contextOnly }) => !contextOnly && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
+      ? request.threads.find(({ thread, contextOnly }) => !contextOnly && thread.channel === 'session' && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
       : undefined
 
     const ticket = board.create(

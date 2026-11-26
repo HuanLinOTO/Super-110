@@ -75,6 +75,8 @@ import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView, Work
  * Naming a tool that is not registered is harmless — it simply never matches.
  */
 export const SUPERVISOR_ALLOW: readonly string[] = [
+  'super110_nearbot_list_peers',
+  'super110_nearbot_send_peer',
   // GitHub is the one platform whose conversations *are* the work items, so
   // reading one is part of answering rather than a delegation: without this,
   // "帮我看下那个 PR" wakes a worker to run one command nobody else needed.
@@ -455,10 +457,10 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false): Source | undefined {
     const source = this.turnThread
     if (source?.source === kind) return this.sources.get(kind, source.instance)
-    return this.onlySourceOfKind(kind)
+    return requireCurrentTurn ? undefined : this.onlySourceOfKind(kind)
   }
 
   sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
@@ -927,12 +929,16 @@ export class Orchestrator {
       agent.cancel({ kind: 'user' }, { keepInbox: true })
     }
 
+    const peer = trigger.origin === 'peer'
+    const peerNotice = !peer ? '' : trigger.thread.replyToMessageId === undefined
+      ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
+      : `<notice>Peer Bot request. To reply in this thread, give super110_nearbot_send_peer replyToId=${JSON.stringify(trigger.thread.replyToMessageId)}.</notice>\n`
     const wake = createUserMessage(
       {
         content: [
           {
             type: 'text',
-            text: renderInbound({ ...inbound, addressed: trigger.addressed }),
+            text: peerNotice + renderInbound({ ...inbound, addressed: trigger.addressed }),
           },
         ],
         // The whole address, not just the summary line: the panel draws this
@@ -973,15 +979,15 @@ export class Orchestrator {
     // derived from it: what is owed and what this turn is about are two facts,
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
-    this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
-    if (this.spawner.remote) {
+    if (!peer) this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
+    if (this.spawner.remote && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
     this.turnThread = trigger.thread
-    if (called) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
+    if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
-    if (called) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
+    if (called && !peer) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
     return this.finish(trigger, 'woken')
   }
 

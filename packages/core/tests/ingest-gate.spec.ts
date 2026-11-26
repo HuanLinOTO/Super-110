@@ -102,6 +102,13 @@ describe('decideIngest', () => {
     expect(decision).toEqual({ action: 'drop', reason: 'self' })
   })
 
+  it('wakes on an authenticated NearBot peer thread while still dropping self traffic', () => {
+    const thread = { source: 'nearbot', instance: 'control-bot', channel: 'peer', channelId: 'request' }
+    const seen = new SeenTriggers()
+    expect(decideIngest({ trigger: trigger({ origin: 'peer', thread }), policy, seen })).toEqual({ action: 'wake' })
+    expect(decideIngest({ trigger: trigger({ origin: 'bot', thread }), policy, seen })).toEqual({ action: 'drop', reason: 'self' })
+  })
+
   it('drops a replayed message so a reconnect cannot double-answer', () => {
     const seen = new SeenTriggers()
     seen.add('onebot/default/msg-1')

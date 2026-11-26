@@ -165,7 +165,8 @@ export function decideIngest(input: IngestGateInput): IngestDecision {
 
   if (trigger.origin === 'bot') return { action: 'drop', reason: 'self' }
   if (seen.has(trigger.id)) return { action: 'drop', reason: 'duplicate' }
-  if (!isListenedThread(trigger.thread, policy)) return { action: 'drop', reason: 'not-listening' }
+  const peer = trigger.origin === 'peer' && trigger.thread.source === 'nearbot' && trigger.thread.channel === 'peer'
+  if (!peer && !isListenedThread(trigger.thread, policy)) return { action: 'drop', reason: 'not-listening' }
   if (!maySpeak(trigger, policy)) return { action: 'drop', reason: 'not-authorized' }
 
   // A ticket already working this thread gets the message whether or not the bot

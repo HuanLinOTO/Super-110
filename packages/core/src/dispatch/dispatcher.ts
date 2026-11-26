@@ -16,6 +16,7 @@ import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
 import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
 import { TicketBoard } from './tickets.ts'
+import { errorMessage } from '../error.ts'
 
 export interface DispatchRequest {
   readonly goal: string
@@ -558,7 +559,7 @@ export class Dispatcher {
         (error: unknown) => this.settle(ticketId, controller, {
           stopReason: 'error',
           output: '',
-          diagnostic: error instanceof Error ? error.message : String(error),
+          diagnostic: errorMessage(error),
         }),
       )
     } catch (error: unknown) {
@@ -575,7 +576,7 @@ export class Dispatcher {
         ticketId,
         {
           kind: 'failed',
-          text: `worker failed to start: ${error instanceof Error ? error.message : String(error)}`,
+          text: `worker failed to start: ${errorMessage(error)}`,
           at: this.now,
         },
         this.now,

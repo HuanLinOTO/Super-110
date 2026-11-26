@@ -22,6 +22,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { ONEBOT_ACTIONS, suggestActions } from './actions.ts'
 import type { GroupFileEntry, OneBotSource } from './source.ts'
 import type { OneBotResponse } from './transport.ts'
+import { errorMessage } from '@super110/core'
 
 export interface GroupFilesToolOptions {
   /** The configured instance, or undefined while the adapter is not running. */
@@ -84,7 +85,7 @@ export function groupFilesTool(options: GroupFilesToolOptions) {
       try {
         files = await source.groupFiles(groupId)
       } catch (error: unknown) {
-        return { ok: false, reason: 'unreadable', message: error instanceof Error ? error.message : String(error) }
+        return { ok: false, reason: 'unreadable', message: errorMessage(error) }
       }
       const shown = files.slice(0, limit)
       return {
@@ -280,7 +281,7 @@ export function onebotTool(options: OnebotToolOptions) {
         return {
           ok: false,
           reason: 'failed',
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         } as unknown as JsonValue
       }
 

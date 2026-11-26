@@ -59,6 +59,7 @@ import { peekTool } from './tools/peek.ts'
 import { extractSessionEventText } from '@deepseek-ai/dsh-session-query'
 import { BoardPersistence } from './persistence/board-store.ts'
 import type { Ticket } from './domain/model.ts'
+import { errorMessage } from './error.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -657,7 +658,7 @@ export class Orchestrator {
         .map((entry) => entry.name ?? '')
         .filter((tool) => tool !== '' && tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
     } catch (error: unknown) {
-      this.hostLog('warn', 'could not list the global tools: ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'could not list the global tools: ' + errorMessage(error))
       return
     }
 
@@ -676,7 +677,7 @@ export class Orchestrator {
       tools.restrict({ deny: forbidden })
       this.hostLog('info', 'super cannot use: ' + forbidden.join(', '))
     } catch (error: unknown) {
-      this.hostLog('warn', 'restriction refused: ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'restriction refused: ' + errorMessage(error))
     }
   }
 
@@ -703,10 +704,10 @@ export class Orchestrator {
             }
           })
           .catch((error: unknown) => {
-            this.hostLog('error', 'watchdog sweep failed: ' + (error instanceof Error ? error.message : String(error)))
+            this.hostLog('error', 'watchdog sweep failed: ' + errorMessage(error))
           })
       } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error)
+        const detail = errorMessage(error)
         this.hostLog('error', 'watchdog sweep failed: ' + detail)
       }
     }, this.options.config.watchdogIntervalMs)
@@ -858,7 +859,7 @@ export class Orchestrator {
         // admission it was watching.
         this.hostLog(
           'warn',
-          'an ingest observer threw: ' + (error instanceof Error ? error.message : String(error)),
+          'an ingest observer threw: ' + errorMessage(error),
         )
       }
     }
@@ -961,7 +962,7 @@ export class Orchestrator {
           // reason to lose the person's message silently.
           this.board.report(id, {
             kind: 'failed',
-            text: `投递失败：${error instanceof Error ? error.message : String(error)}`,
+            text: `投递失败：${errorMessage(error)}`,
             at: Date.now(),
           })
         }
@@ -1064,7 +1065,7 @@ export class Orchestrator {
         thread,
       )
     } catch (error: unknown) {
-      this.hostLog('warn', 'unanswered-turn check failed: ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'unanswered-turn check failed: ' + errorMessage(error))
     } finally {
       if (this.unhandledWakes.get(address) === wake) this.unhandledWakes.delete(address)
     }
@@ -1107,7 +1108,7 @@ export class Orchestrator {
       // have been cleaned up, or the query backend is still warming.
       this.hostLog(
         'warn',
-        'could not read worker session ' + sessionId + ': ' + (error instanceof Error ? error.message : String(error)),
+        'could not read worker session ' + sessionId + ': ' + errorMessage(error),
       )
       return undefined
     }
@@ -1282,7 +1283,7 @@ export class Orchestrator {
     } catch (error: unknown) {
       this.hostLog(
         'warn',
-        'could not read worker session ' + sessionId + ': ' + (error instanceof Error ? error.message : String(error)),
+        'could not read worker session ' + sessionId + ': ' + errorMessage(error),
       )
       return []
     }
@@ -1378,7 +1379,7 @@ export class Orchestrator {
       this.hostLog(
         'warn',
         'admits failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' +
-          (error instanceof Error ? error.message : String(error)),
+          errorMessage(error),
       )
       return trigger.addressed
     }
@@ -1423,7 +1424,7 @@ export class Orchestrator {
       const attachments = await this.land(entry.attachments)
       return { sender: entry.sender, text: entry.text, at: entry.at, attachments }
     } catch (error: unknown) {
-      this.hostLog('warn', 'quote lookup failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'quote lookup failed on ' + trigger.thread.source + '/' + trigger.thread.instance + ': ' + errorMessage(error))
       return 'unavailable'
     }
   }
@@ -1464,7 +1465,7 @@ export class Orchestrator {
     try {
       return await source.history(thread, count)
     } catch (error: unknown) {
-      this.hostLog('warn', 'history read failed on ' + thread.source + '/' + thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'history read failed on ' + thread.source + '/' + thread.instance + ': ' + errorMessage(error))
       return 'unreadable'
     }
   }
@@ -1482,7 +1483,7 @@ export class Orchestrator {
     try {
       return await source.forward(thread, forwardId)
     } catch (error: unknown) {
-      this.hostLog('warn', 'forward read failed on ' + thread.source + '/' + thread.instance + ': ' + (error instanceof Error ? error.message : String(error)))
+      this.hostLog('warn', 'forward read failed on ' + thread.source + '/' + thread.instance + ': ' + errorMessage(error))
       return 'unreadable'
     }
   }

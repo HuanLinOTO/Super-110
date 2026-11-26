@@ -31,6 +31,7 @@ import {
   renderOwnerRule,
   renderSelfRule,
 } from '../prompt/persona.ts'
+import { errorMessage } from '../error.ts'
 
 /** Durable identity of the resident session; stable across restarts on purpose. */
 /** Seed id, used on a first boot and replaced after a reset. */
@@ -56,11 +57,6 @@ const LEASE_ATTEMPTS = 6
 const LEASE_RETRY_MS = 250
 
 
-
-/** One line for an error, whatever shape it arrived in. */
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * Whether the failure is somebody else holding the session's write lease.
@@ -411,7 +407,7 @@ export class SuperSession {
       } catch (createError) {
         throw new Error(
           'resident session ' + sessionId + ' could neither be resumed (' +
-            describeError(resumeError) + ') nor created (' + describeError(createError) + ')',
+            errorMessage(resumeError) + ') nor created (' + errorMessage(createError) + ')',
           { cause: resumeError },
         )
       }

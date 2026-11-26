@@ -28,6 +28,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { claimSettingsSection, threadKey, type Orchestrator, type SettingsGroupClaim, type Trigger } from '@super110/core'
 import { renderNotice, renderSpeculationTask, summarize, verdictOf } from './task.ts'
 import { AmbientWindows, dueReason, type WindowPolicy } from './window.ts'
+import { errorMessage } from '@super110/core'
 
 export * from './task.ts'
 export * from './window.ts'
@@ -209,7 +210,7 @@ async function speculate(input: SpeculationInput): Promise<void> {
   try {
     result = await input.core.spawnDetached({ label: '投机：' + input.where, task })
   } catch (error: unknown) {
-    console.warn('[speculative] worker failed to start: ' + (error instanceof Error ? error.message : String(error)))
+    console.warn('[speculative] worker failed to start: ' + errorMessage(error))
     return
   }
 

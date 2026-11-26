@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { peekTool } from '../src/tools/peek.ts'
-import type { WorkerPeekView } from '../src/service.ts'
+import type { WorkerPeekView } from '../src/views.ts'
 
 const view: WorkerPeekView = {
   ticketId: 'tk-1',

@@ -32,14 +32,14 @@ import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel, threadOwner } from './domain/model.ts'
 import { parseListSpec } from './domain/list-spec.ts'
-import { decideIngest, SeenTriggers, type DropReason, type ListenMode } from './ingest/gate.ts'
+import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
 import { ReplyOrchestrator, type ReplyInput, type ReplyKind } from './outbound/reply.ts'
 import { SourceRouter } from './outbound/router.ts'
 import { renderChannelStyle, renderInbound } from './prompt/persona.ts'
 import { SourceRegistry } from './source/registry.ts'
-import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo, SourceStatus } from './source/contract.ts'
+import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceHost, SourceInfo } from './source/contract.ts'
 import { Dispatcher, firstClarificationOffset, type DispatchRequest } from './dispatch/dispatcher.ts'
 import { WorkerPool } from './dispatch/pool.ts'
 import { SubagentSpawner } from './dispatch/subagent-spawner.ts'
@@ -56,42 +56,8 @@ import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
 import { WorkerSessionReader } from './agent/worker-session-reader.ts'
 import { SourceReader } from './source/reader.ts'
+import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView, WorkerPeekView } from './views.ts'
 
-/**
- * One ticket as the outside world sees it.
- *
- * A projection rather than the record: the panel and the service methods must
- * not be able to hand out a mutable ticket, and the fields a reader needs are
- * fewer than the fields the board keeps.
- */
-export interface TicketView {
-  readonly id: string
-  readonly revision: number
-  readonly goal: string
-  readonly stage: string
-  readonly priority: Ticket['priority']
-  readonly status: Ticket['status']
-  readonly threads: readonly { key: string; channel: string; channelId: string; channelName?: string }[]
-  readonly latestReport?: { kind: string; text: string; at: number }
-  readonly heartbeatAt: number
-  readonly createdAt: number
-  readonly updatedAt: number
-  readonly ended?: { at: number; by: string; reason: string }
-}
-
-/** What one worker has been doing, projected for the model that has to say it. */
-export interface WorkerPeekView {
-  readonly ticketId: string
-  readonly goal: string
-  readonly stage: string
-  /** Whether the ticket's assignment is running right now. */
-  readonly running: boolean
-  /** Milliseconds since the ticket last heard anything from the worker. */
-  readonly quietMs: number
-  readonly latestReport?: { readonly kind: string; readonly text: string; readonly at: number }
-  /** Recent session events, oldest first, each already trimmed. Empty when unreadable. */
-  readonly recent: readonly string[]
-}
 
 /**
  * The only global tools the resident session may use.
@@ -155,27 +121,6 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
  * because denying the global layer wholesale would otherwise throw.
  */
 const RESERVED_RUN_CODE = 'run_code'
-
-/** What a deployment allows, as the panel edits it. */
-export interface GroupPolicyView {
-  /** Whether {@link GroupPolicyView.listen} admits or excludes. */
-  readonly listenMode: ListenMode
-  /** Conversations the list names, at either length of address. */
-  readonly listen: readonly string[]
-  readonly adminOnlyGroups: readonly string[]
-  readonly owners: readonly string[]
-}
-
-/** One live source's health, as the panel's card draws it. */
-export interface SourceHealthView {
-  readonly kind: string
-  readonly instance: string
-  /** Absent when the source keeps no self-description. */
-  readonly status?: SourceStatus
-}
-
-/** What happened to one inbound event. */
-export type IngestOutcome = 'woken' | 'fanned-out' | `dropped-${DropReason}`
 
 export interface OrchestratorOptions {
   readonly ctx: Context

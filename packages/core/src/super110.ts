@@ -18,7 +18,8 @@ import type { MessageRecord } from './journal/ledger.ts'
 import type { DeliverReceipt, InboundEvent, OutboundMessage, Source, SourceFactory, SourceInfo } from './source/contract.ts'
 import type { WorkerSpawner } from './dispatch/spawner.ts'
 
-import { Orchestrator, type GroupPolicyView, type IngestOutcome, type SourceHealthView, type TicketView } from './service.ts'
+import { Orchestrator } from './service.ts'
+import type { GroupPolicyView, IngestOutcome, SourceHealthView, TicketView } from './views.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

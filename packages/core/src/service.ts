@@ -1151,7 +1151,7 @@ export class Orchestrator {
         '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
         '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
       : milestone === 'pr_opened'
-        ? head + '开了 PR：' + text + '。它还在继续干；用 super110_reply 指定 ticket_id=' + ticket.id + ' 把 PR 链接告诉问你的人，已经说过就跳过。'
+        ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他，本轮还要发结论就写进结论里。'
         : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
     const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)

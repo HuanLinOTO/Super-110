@@ -234,7 +234,11 @@ export class Orchestrator {
    * back from another, where "the only conversation waiting" is a room that
    * asked nothing and the group that did is left reading silence.
    */
-  private turnThread: ThreadRef | undefined
+  private turnThreads: readonly ThreadRef[] = []
+
+  private get turnThread(): ThreadRef | undefined {
+    return this.turnThreads.length === 1 ? this.turnThreads[0] : undefined
+  }
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
   /** When the resident session's current turn was last woken. */
@@ -503,10 +507,18 @@ export class Orchestrator {
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
-  sourceForResident(kind: string, requireCurrentTurn = false): Source | undefined {
+  sourceForResident(kind: string, requireCurrentTurn = false, channel?: string): Source | undefined {
+    if (requireCurrentTurn) {
+      const first = this.turnThreads[0]
+      if (first === undefined || !this.turnThreads.every((thread) =>
+        thread.source === kind && thread.instance === first.instance && (channel === undefined || thread.channel === channel))) {
+        return undefined
+      }
+      return this.sources.get(kind, first.instance)
+    }
     const source = this.turnThread
     if (source?.source === kind) return this.sources.get(kind, source.instance)
-    return requireCurrentTurn ? undefined : this.onlySourceOfKind(kind)
+    return this.onlySourceOfKind(kind)
   }
 
   sourceForDetached(sessionId: SessionId, kind: string): Source | undefined {
@@ -1049,7 +1061,7 @@ export class Orchestrator {
     if (this.spawner.remote && trigger.thread.source === 'nearbot' && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }
-    this.turnThread = trigger.thread
+    this.turnThreads = [trigger.thread]
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
     this.lastWakeAt = Date.now()
     agent.followup(wake)
@@ -1132,7 +1144,7 @@ export class Orchestrator {
    */
   private nudgeSuper(tickets: readonly Ticket[]): void {
     const lines = tickets.map((ticket) => {
-      const targets = ticket.threads.filter(({ thread }) => thread.replyToMessageId !== undefined)
+      const targets = ticket.threads.filter(({ thread, contextOnly }) => !contextOnly && thread.replyToMessageId !== undefined)
         .map(({ thread }) => replyAddress(thread))
       return ticket.id + '（' + ticket.goal + '）' + (targets.length === 0 ? '' : ' reply_to: ' + targets.join('、'))
     }).join('、')
@@ -1142,14 +1154,15 @@ export class Orchestrator {
     // one of them to speak in.
     const threads = new Map<string, ThreadRef>()
     for (const ticket of tickets) {
-      for (const { thread } of ticket.threads) threads.set(replyAddress(thread), thread)
+      for (const { thread, contextOnly } of ticket.threads) {
+        if (!contextOnly) threads.set(replyAddress(thread), thread)
+      }
     }
-    const only = threads.size === 1 ? [...threads.values()][0] : undefined
-    this.notify(
+    this.notifyForThreads(
       '<notice>下属已经结束，结果还没交给人：' + lines +
         '。用 super110_status 看它的报告，用 super110_reply 指定 ticket_id 把结果回给问你的人；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
-      only,
+      [...threads.values()],
     )
   }
 
@@ -1324,12 +1337,16 @@ export class Orchestrator {
    * the default empty, which is the only honest answer for "say it somewhere".
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
-    if (thread?.botId !== undefined && thread.botId !== this.botId) {
+    this.notifyForThreads(text, summary, thread === undefined ? [] : [thread])
+  }
+
+  private notifyForThreads(text: string, summary: string | undefined, threads: readonly ThreadRef[]): void {
+    if (threads.some((thread) => thread.botId !== undefined && thread.botId !== this.botId)) {
       throw new Error('super110: notice belongs to another Bot')
     }
     const agent = this.superSession.peek()
     if (agent === undefined) return
-    this.turnThread = thread
+    this.turnThreads = threads
     // A notice starts a turn too, so the watchdog's clock for "how long has
     // this turn been running" starts here rather than inheriting the age of the
     // turn that finished before it.
@@ -1519,7 +1536,7 @@ export class Orchestrator {
     this.outgoingReplies.clear()
     this.lastAttachments = []
     this.lastThread = undefined
-    this.turnThread = undefined
+    this.turnThreads = []
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -1794,8 +1811,8 @@ export class Orchestrator {
     if (kind !== 'conclusion') return
     this.awaitingReply.delete(address)
     this.dispatchRequests.delete(address)
-    if (this.turnThread !== undefined && replyAddress(this.turnThread) === address) {
-      this.turnThread = undefined
+    if (this.turnThreads.every((target) => replyAddress(target) === address || this.settledReplies.has(replyAddress(target)))) {
+      this.turnThreads = []
     }
     this.closeDelivered(thread)
   }
@@ -2217,9 +2234,9 @@ export class Super110 extends Service {
     return undefined
   }
 
-  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false } = {}): Source | undefined {
+  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false, channel }: { requireCurrentTurn?: boolean; channel?: string } = {}): Source | undefined {
     for (const { core } of this.entries.values()) {
-      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn)
+      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn, channel)
       if (!requireCurrentTurn && core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
     }
     if (requireCurrentTurn) return undefined

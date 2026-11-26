@@ -209,6 +209,7 @@ export const ticketSchema = z.object({
     }),
   ),
   originTriggerId: z.string().min(1),
+  originCommandId: z.string().optional(),
   originalRequest: z.string().optional(),
   announcement: z.string().optional(),
   title: z.string().optional(),

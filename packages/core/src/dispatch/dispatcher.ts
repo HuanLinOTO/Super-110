@@ -37,11 +37,9 @@ export type DispatchResult =
   | { readonly ok: false; readonly ticket: Ticket; readonly reason: 'queued' }
 
 function workerPresentation(ticket: Ticket): Pick<WorkerJob, 'title' | 'commandId'> {
-  const commandId = ticket.threads.find(({ thread, contextOnly }) =>
-    !contextOnly && thread.source === 'nearbot' && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
   return {
     ...(ticket.title === undefined ? {} : { title: ticket.title }),
-    ...(commandId === undefined ? {} : { commandId }),
+    ...(ticket.originCommandId === undefined ? {} : { commandId: ticket.originCommandId }),
   }
 }
 
@@ -126,6 +124,8 @@ export class Dispatcher {
     const { board, pool, spawner } = this.deps
     const id = board.nextId()
     const task = buildWorkerTask({ ...request, id }, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
+    const originCommandId = request.threads.find(({ thread, contextOnly }) =>
+      !contextOnly && thread.source === 'nearbot' && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
 
     const ticket = board.create(
       {
@@ -137,6 +137,7 @@ export class Dispatcher {
         ...(request.deadline === undefined ? {} : { deadline: request.deadline }),
         threads: request.threads,
         originTriggerId: request.originTriggerId,
+        ...(originCommandId === undefined ? {} : { originCommandId }),
         ...(request.originalRequest === undefined ? {} : { originalRequest: request.originalRequest }),
         ...(request.announcement === undefined ? {} : { announcement: request.announcement }),
         ...(request.title === undefined ? {} : { title: request.title }),

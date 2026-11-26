@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ThreadRef } from '../src/domain/model.ts'
+import { threadKey, ticketSchema, type ThreadRef } from '../src/domain/model.ts'
 import { Dispatcher } from '../src/dispatch/dispatcher.ts'
 import { WorkerPool } from '../src/dispatch/pool.ts'
 import { TicketBoard } from '../src/dispatch/tickets.ts'
@@ -395,6 +395,38 @@ describe('Dispatcher settlement', () => {
 })
 
 describe('Dispatcher retry', () => {
+  it('keeps the original NearBot command for Worker creation after a clarification, restart, and retry', async () => {
+    const board = new TicketBoard()
+    const spawner = { ...fakeSpawner(), remote: true as const }
+    const dispatcher = new Dispatcher({ board, pool: new WorkerPool(1), spawner, now: clock })
+    const original: ThreadRef = { source: 'nearbot', instance: 'bot', channel: 'session', channelId: 'chat', replyToMessageId: 'request' }
+    const answer = { ...original, replyToMessageId: 'answer' }
+    const { ticket } = await dispatcher.dispatch(request({ title: 'Short title', threads: [{ key: threadKey(original), thread: original }] }))
+    const { id, workerSessionId } = ticket
+    const requestId = id + ':1'
+    expect(spawner.jobs[0]).toMatchObject({ requestId, commandId: 'request', title: 'Short title' })
+
+    const question = { kind: 'blocked', text: 'Which version?', at: NOW } as const
+    expect(dispatcher.receiveRemoteResult(requestId, workerSessionId!, 'question', 'blocked', question.text, () => {
+      board.expectFollowup(original, { id, question })
+    })).toBe(true)
+    expect(await dispatcher.tell(id, 'Version 2', answer)).toMatchObject({ ok: true })
+    expect(board.get(id)?.threads[0]?.thread).toEqual(answer)
+    dispatcher.detachRemoteWorkers()
+
+    const restoredBoard = new TicketBoard()
+    restoredBoard.hydrate([ticketSchema.parse(JSON.parse(JSON.stringify(board.get(id))))])
+    const restored = new Dispatcher({ board: restoredBoard, pool: new WorkerPool(1), spawner, now: clock })
+    await restored.retry(id, 'restart', true)
+    expect(spawner.jobs[1]).toMatchObject({ requestId, existingSessionId: workerSessionId, commandId: 'request', title: 'Short title' })
+
+    expect(restored.receiveRemoteResult(requestId, workerSessionId!, 'failure', 'failed', 'Retry needed', () => {})).toBe(true)
+    expect(restoredBoard.replyCandidates(answer, true).map((entry) => entry.id)).toEqual([id])
+    expect(restoredBoard.replyCandidates(original, true)).toEqual([])
+    await restored.retry(id)
+    expect(spawner.jobs[2]).toMatchObject({ requestId: id + ':2', commandId: 'request', title: 'Short title' })
+  })
+
   it('runs the same task again after a worker failed to start', async () => {
     const h = harness()
     h.spawner.failNext = true

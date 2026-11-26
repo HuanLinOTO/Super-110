@@ -507,6 +507,7 @@ export class Dispatcher {
       start = spawner.spawn({
         ticketId,
         ...(spawner.remote ? { requestId: remoteRequestId(running) } : {}),
+        ...(running.workerSessionId === undefined ? {} : { existingSessionId: running.workerSessionId }),
         goal: ticket.goal,
         ...(ticket.announcement === undefined ? {} : { announcement: ticket.announcement }),
         ...(ticket.originalRequest === undefined ? {} : { originalRequest: ticket.originalRequest }),

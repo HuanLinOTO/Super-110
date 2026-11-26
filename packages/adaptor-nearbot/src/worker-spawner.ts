@@ -21,7 +21,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   ) {}
 
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
-    return this.create(job, true)
+    return this.create(job, job.existingSessionId === undefined)
   }
 
   private async create(job: WorkerJob, announce: boolean): Promise<WorkerHandle> {

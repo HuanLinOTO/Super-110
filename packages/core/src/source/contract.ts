@@ -35,6 +35,7 @@ export type OutboundAttachmentRef = string | OutboundAttachment
 
 /** One chunk of a reply on the way out. */
 export interface OutboundMessage {
+  readonly workerVerification?: 'verified' | 'unverified'
   /** Whether a correlated reply is an update rather than the final answer. */
   progress?: boolean
   /** Prose for people. Empty when the reply is attachments only. */
@@ -135,6 +136,7 @@ export interface Source {
    * code-review default. For a platform whose replies have rules of their own.
    */
   readonly channelStyle?: string
+  readonly replyByteLimit?: number
   /** Begin listening. Rejecting here must leave no listener behind. */
   start(): Promise<void>
   /** Stop listening and release resources. Idempotent. */

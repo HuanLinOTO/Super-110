@@ -581,7 +581,7 @@ describe('reportFromWorker', () => {
   it('files progress on the ticket and still wakes Super', async () => {
     const h = await working()
     const before = h.record.followups.length
-    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '读完了三个文件', needReply: false })
+    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '读完了三个文件', milestone: 'progress' })
     expect(outcome).toEqual({ ok: true, ticketId: 'tk-1', kind: 'progress' })
     expect(h.service.listTicketReports('tk-1').at(-1)).toMatchObject({ kind: 'progress', text: '读完了三个文件' })
     // A worker that says something to nobody is a worker talking to itself.
@@ -591,15 +591,25 @@ describe('reportFromWorker', () => {
   it('wakes Super when the worker says it is waiting', async () => {
     const h = await working()
     const before = h.record.followups.length
-    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '要删库还是重建', needReply: true })
+    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: '要删库还是重建', milestone: 'decision' })
     expect(outcome).toEqual({ ok: true, ticketId: 'tk-1', kind: 'blocked' })
     expect(h.service.listTicketReports('tk-1').at(-1)?.kind).toBe('blocked')
     expect(h.record.followups).toHaveLength(before + 1)
   })
 
+  it('files an opened PR as a milestone the worker keeps working past', async () => {
+    const h = await working()
+    const before = h.record.followups.length
+    const outcome = h.service.reportFromWorker({ sessionId: 'worker-1', text: 'https://github.com/o/r/pull/9', milestone: 'pr_opened' })
+    expect(outcome).toEqual({ ok: true, ticketId: 'tk-1', kind: 'progress' })
+    expect(h.service.listTicketReports('tk-1').at(-1)).toMatchObject({ kind: 'progress', milestone: 'pr_opened' })
+    expect(h.record.followups).toHaveLength(before + 1)
+    expect(JSON.stringify(h.record.followups.at(-1))).toContain('开了 PR')
+  })
+
   it('ignores a session that is nobody worker', async () => {
     const h = await working()
-    expect(h.service.reportFromWorker({ sessionId: 'ghost', text: 'hi', needReply: true })).toEqual({
+    expect(h.service.reportFromWorker({ sessionId: 'ghost', text: 'hi', milestone: 'decision' })).toEqual({
       ok: false,
       reason: 'no-ticket',
     })

@@ -186,7 +186,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
     const dispatch = h.definitions.get('super110_dispatch')!
     const id = String((await dispatch.execute({ goal: '等澄清' }))['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     initialTurn.resolve({ stopReason: 'completed', output: [] })
     expect((await h.reply.execute({ text: '要哪种格式？', ticket_id: id }))['ok']).toBe(true)
     await h.service.ingest('mem', 'default', event(groupB))
@@ -207,7 +207,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
     const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
     const id = String(dispatch['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     worker.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '要哪种格式？' }] })
     await vi.waitFor(() => expect(h.service.getTicket(id)?.stage).not.toBe('working'))
     expect((await h.reply.execute({ text: '要哪种格式？', ticket_id: id }))['ok']).toBe(true)
@@ -221,7 +221,7 @@ describe('reply routing when several conversations wait', () => {
     const dispatch = h.definitions.get('super110_dispatch')!
     const id = String((await dispatch.execute({ goal: '等澄清' }))['ticket_id'])
     const question = '要哪种格式？'
-    expect(h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true }))
+    expect(h.service.reportFromWorker({ sessionId: 'w', text: question, milestone: 'decision' }))
       .toMatchObject({ ok: true, ticketId: id, kind: 'blocked' })
 
     expect(await h.reply.execute({ text: question, ticket_id: id })).toMatchObject({ ok: true })
@@ -235,7 +235,7 @@ describe('reply routing when several conversations wait', () => {
     const h = await readyWith({}, worker.promise)
     await h.service.ingest('mem', 'default', event(groupA))
     const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     expect(await h.reply.execute({ text: '今天是星期五' })).toMatchObject({ ok: true })
     expect(h.delivered).toEqual([{ thread: groupA, message: { text: '今天是星期五' } }])
 
@@ -255,7 +255,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('onebot', 'default', event(thread))
     const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
     const question = '要哪种格式？'
-    h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: question, milestone: 'decision' })
     expect(await h.reply.execute({ text: question, ticket_id: id })).toMatchObject({ ok: true })
     expect(h.delivered).toEqual([{ thread, message: { text: question } }])
     const answer = '用纯文本'
@@ -314,7 +314,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'one' }, { eventId: 'one' }))
     const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
     const id = String(dispatch['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     expect((await h.reply.execute({ text: '要哪种格式？', ticket_id: id }))['ok']).toBe(true)
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'other' }, { eventId: 'other', text: '今天星期几？' }))
     expect(h.workerMessages).toEqual([])
@@ -331,7 +331,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest(source, 'default', event(initial, { eventId: 'one' }))
     const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
     const question = '要哪种格式？'
-    h.service.reportFromWorker({ sessionId: 'w', text: question, needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: question, milestone: 'decision' })
     worker.resolve({ stopReason: 'completed', output: [] })
     await vi.waitFor(() => expect(h.service.getTicket(id)?.stage).not.toBe('working'))
     expect(await h.reply.execute({ text: question, ticket_id: id })).toMatchObject({ ok: true })
@@ -355,14 +355,14 @@ describe('reply routing when several conversations wait', () => {
     const answer = { ...groupA, replyToMessageId: 'two' }
     await h.service.ingest('mem', 'default', event(initial, { eventId: 'one' }))
     const id = String((await h.definitions.get('super110_dispatch')!.execute({ goal: '等澄清' }))['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     expect(await h.reply.execute({ text: '要哪种格式？', ticket_id: id })).toMatchObject({ ok: true })
     first.resolve({ stopReason: 'completed', output: [] })
     await vi.waitFor(async () => {
       await h.service.retryTicket(id)
       expect(turns).toHaveLength(0)
     })
-    h.service.reportFromWorker({ sessionId: 'w', text: '要用哪种语言？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要用哪种语言？', milestone: 'decision' })
     await h.service.ingest('mem', 'default', event(answer, { eventId: 'two', text: '用纯文本' }))
     expect(await h.definitions.get('super110_tell')!.execute({
       ticket_id: id, message: '用纯文本', reply_to: 'mem:default:group:100#reply=two',
@@ -379,7 +379,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event({ ...groupA, replyToMessageId: 'shared' }, { eventId: 'shared' }))
     const dispatch = h.definitions.get('super110_dispatch')!
     const questionId = String((await dispatch.execute({ goal: '需要澄清' }))['ticket_id'])
-    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })
+    h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })
     const resultId = String((await dispatch.execute({ goal: '给出结果' }))['ticket_id'])
     resultTurn.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '已完成' }] })
     await vi.waitFor(() => expect(h.service.getTicket(resultId)?.latestReport?.kind).toBe('ready'))
@@ -408,7 +408,7 @@ describe('reply routing when several conversations wait', () => {
     await h.service.ingest('mem', 'default', event(initial, { eventId: 'one' }))
     const dispatch = await h.definitions.get('super110_dispatch')!.execute({ goal: '一个需要澄清的任务' })
     const id = String(dispatch['ticket_id'])
-    expect(h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', needReply: true })).toMatchObject({ ok: true, ticketId: id })
+    expect(h.service.reportFromWorker({ sessionId: 'w', text: '要哪种格式？', milestone: 'decision' })).toMatchObject({ ok: true, ticketId: id })
     expect((await h.reply.execute({ text: '要哪种格式？', ticket_id: id }))['ok']).toBe(true)
     expect(h.service.getTicket(id)?.status).toBe('open')
     await h.service.ingest('mem', 'default', event(followup, { eventId: 'two', text: '用纯文本' }))

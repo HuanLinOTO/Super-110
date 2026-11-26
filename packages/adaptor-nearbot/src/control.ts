@@ -23,7 +23,7 @@ export class NearBotControl {
     private readonly credentials: Credentials,
     private readonly warn: (message: string) => void,
   ) {
-    this.bridge = new NearBotBridge(credentials)
+    this.bridge = new NearBotBridge(credentials, true)
     this.statePath = join(service.stateDir, 'nearbot-bots.json')
   }
 

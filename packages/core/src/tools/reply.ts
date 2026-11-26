@@ -85,7 +85,7 @@ export function replyTool(options: ReplyToolOptions) {
       verified_evidence: {
         type: 'array',
         items: { type: 'string' },
-        description: '你实际查验过的 Worker 证据。文本填 super110_status 显示的准确文件名，上传文件填 ID。远程 Worker 要标 verified 必须引用至少一项。',
+        description: '你实际查验过的 Worker 证据。文本填 super110_status 显示的准确文件名（用 ticket_ids 合并交付时写成 票号:文件名），上传文件填 ID。远程 Worker 要标 verified 必须引用至少一项。',
       },
       attachments: {
         type: 'array',

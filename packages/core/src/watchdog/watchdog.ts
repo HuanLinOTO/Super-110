@@ -208,11 +208,13 @@ export class Watchdog {
     if (ticket.clarificationDelivery !== undefined) return undefined
 
     // 3. A ticket that ran out of the budget it was given. Reaching a limit is
-    //    not a failure of the worker; it demotes to a person, who decides.
+    //    not a failure of the worker; it demotes to a person, who decides. A
+    //    finished result already awaits that person and stays the one delivered.
+    const latest = ticket.reports.at(-1)
+    if (latest?.kind === 'ready') return undefined
     const reason = ticketBudgetExhaustion(ticket, now)
     if (reason !== undefined) {
-      const latest = ticket.reports.at(-1)
-      const produced = latest !== undefined && (latest.kind === 'ready' || latest.kind === 'progress')
+      const produced = latest?.kind === 'progress'
       return { kind: 'demote', ticketId: ticket.id, to: produced ? 'review' : 'dropped', reason }
     }
 

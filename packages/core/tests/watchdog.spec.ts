@@ -249,6 +249,15 @@ describe('Watchdog budget', () => {
     expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('ready')
   })
 
+  it('keeps a finished result awaiting delivery after the budget runs out', async () => {
+    const h = harness()
+    h.board.create(draft({ budget: { maxTurns: 30, wallMs: 1000 } }), T0)
+    h.board.report('tk-1', { kind: 'ready', text: '结果已整理好', at: T0 + 500 }, T0 + 500)
+    h.advance(2000)
+    expect(await h.watchdog.sweep()).not.toContainEqual(expect.objectContaining({ kind: 'demote' }))
+    expect(h.board.get('tk-1')?.reports.at(-1)).toMatchObject({ kind: 'ready', text: '结果已整理好' })
+  })
+
   it('drops a ticket that produced nothing', async () => {
     const h = harness()
     h.board.create(draft({ budget: { maxTurns: 30, wallMs: 1000 } }), T0)

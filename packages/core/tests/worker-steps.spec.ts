@@ -19,8 +19,8 @@ it('turns reasoning and finished tool calls into timed steps', () => {
   recorder.observe(event('tool/result', 10_400, { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c2', content: [] } }))
   expect(steps).toEqual([
     { kind: 'thought', title: '', body: 'Check the tests first.', status: 'completed', startedAt: 1_000, durationMs: 9_000 },
-    { kind: 'tool', title: 'Ran pnpm test', body: '{\n  "command": "pnpm test\\n--run"\n}\n\n3 passed', status: 'completed', startedAt: 10_000, durationMs: 4_200 },
-    { kind: 'tool', title: 'Read README.md', body: '{\n  "path": "README.md"\n}', status: 'failed', startedAt: 10_000, durationMs: 300 },
+    { kind: 'tool', title: 'Ran pnpm test', body: '$ pnpm test\n--run\n\n3 passed', status: 'completed', startedAt: 10_000, durationMs: 4_200 },
+    { kind: 'tool', title: 'Read README.md', body: '', status: 'failed', startedAt: 10_000, durationMs: 300 },
   ])
 })
 
@@ -29,4 +29,9 @@ it('names tool calls the way a reader would', () => {
   expect(toolTitle('edit_file', '{"file_path":"a.ts","old":"x"}')).toBe('Edited a.ts')
   expect(toolTitle('super110_nearbot_artifact', '{"name":"report.md"}')).toBe('super110_nearbot_artifact report.md')
   expect(toolTitle('todo', 'not json')).toBe('todo')
+  const steps: WorkerStep[] = []
+  const recorder = new WorkerSteps((step) => steps.push(step))
+  recorder.observe(event('tool/call', 0, { turn: 1, step: 1, callId: 'c', name: 'grep', arguments: '{"pattern":"TODO","path":"src"}' }))
+  recorder.observe(event('tool/result', 5, { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c', content: [{ type: 'text', text: 'src/a.ts:1' }] } }))
+  expect(steps[0]!.body).toBe('{\n  "path": "src"\n}\n\nsrc/a.ts:1')
 })

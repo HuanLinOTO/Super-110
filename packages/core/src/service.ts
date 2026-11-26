@@ -366,7 +366,13 @@ export class Orchestrator {
         }
         agentCtx.tools.register(dispatchTool(shared))
         agentCtx.tools.register(statusTool(shared))
-        agentCtx.tools.register(peekTool({ peek: (id) => this.peekWorker(id) }))
+        agentCtx.tools.register(peekTool({ peek: (id, signal) => {
+          const thread = this.turnThread
+          if (this.spawner.remote && (thread === undefined || !this.board.get(id)?.threads.some(
+            (entry) => !entry.contextOnly && entry.key === threadKey(thread),
+          ))) return Promise.resolve(undefined)
+          return this.peekWorker(id, 10, signal)
+        } }))
         agentCtx.tools.register(cancelTool(shared))
         agentCtx.tools.register(tellTool({
           dispatcher: {
@@ -1136,18 +1142,33 @@ export class Orchestrator {
    * @param limit - how many recent session events to describe.
    * @returns the view, or undefined when there is no such ticket.
    */
-  async peekWorker(id: string, limit = 10): Promise<WorkerPeekView | undefined> {
+  async peekWorker(id: string, limit = 10, signal?: AbortSignal): Promise<WorkerPeekView | undefined> {
     const ticket = this.board.get(id)
     if (ticket === undefined) return undefined
     const latest = ticket.reports.at(-1)
+    let running = ticket.assignment?.status === 'running'
+    let lastActivity = ticket.heartbeatAt
+    let recent: readonly string[] = []
+    if (!this.spawner.remote) {
+      recent = await this.workerSessions.lastEvents(ticket.workerSessionId, limit)
+    } else if (ticket.workerSessionId !== undefined && this.spawner.peek !== undefined) {
+      try {
+        const activity = await this.spawner.peek(ticket.workerSessionId, Math.max(1, Math.min(limit, 10)), signal)
+        running = activity.running
+        lastActivity = Math.max(lastActivity, ...activity.steps.map(({ recordedAt }) => recordedAt))
+        recent = activity.steps.map(({ title, status }) => status + ': ' + title.replace(/\s+/gu, ' ').trim())
+      } catch (error) {
+        if (!signal?.aborted) this.hostLog('warn', 'could not read remote Worker activity: ' + errorMessage(error))
+      }
+    }
     return {
       ticketId: ticket.id,
       goal: ticket.goal,
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
-      running: ticket.assignment?.status === 'running',
-      quietMs: Math.max(0, Date.now() - ticket.heartbeatAt),
+      running,
+      quietMs: Math.max(0, Date.now() - lastActivity),
       ...(latest === undefined ? {} : { latestReport: { kind: latest.kind, text: latest.text, at: latest.at } }),
-      recent: await this.workerSessions.lastEvents(ticket.workerSessionId, limit),
+      recent,
     }
   }
 

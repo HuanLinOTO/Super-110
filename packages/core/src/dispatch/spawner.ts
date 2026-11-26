@@ -55,11 +55,22 @@ export interface WorkerHandle {
 
 export class WorkerCreateSkippedError extends Error {}
 
+export interface WorkerActivity {
+  readonly running: boolean
+  readonly steps: readonly {
+    readonly title: string
+    readonly status: 'completed' | 'failed'
+    readonly recordedAt: number
+  }[]
+}
+
 export interface WorkerSpawner {
   /** A durable worker reports settlement through the bridge and survives a Bot process restart. */
   readonly remote?: true
   readonly taskByteLimit?: number
   spawn(job: WorkerJob): Promise<WorkerHandle>
+  /** Read recent recorded activity without sending a command to the worker. */
+  peek?(sessionId: string, limit: number, signal?: AbortSignal): Promise<WorkerActivity>
   cancelAttempt?(job: WorkerJob, sessionId?: string): Promise<string>
   /**
    * Deliver a follow-up message to a running or idle worker.

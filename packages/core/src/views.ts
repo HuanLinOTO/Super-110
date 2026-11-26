@@ -22,6 +22,7 @@ export interface TicketView {
   readonly stage: string
   readonly priority: Ticket['priority']
   readonly status: Ticket['status']
+  readonly workerSessionId?: string
   readonly threads: readonly { key: string; channel: string; channelId: string; channelName?: string }[]
   readonly latestReport?: { kind: string; text: string; at: number }
   readonly heartbeatAt: number

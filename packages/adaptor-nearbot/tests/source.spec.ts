@@ -87,6 +87,8 @@ async function wire() {
     events.push(event)
     if (event.type === 'bot.message.send') {
       res.writeHead(201).end(JSON.stringify({ id: 'outbound-message', threadId: event.replyToId ?? 'new-thread' }))
+    } else if (event.type === 'worker.task.update') {
+      res.writeHead(204).end()
     } else if (event.type === 'worker.session.announce') {
       await beforeWorkerAnnouncementReply
       res.writeHead(workerAnnouncementStatus).end()
@@ -467,6 +469,11 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   cleanup.push(() => worker.stop())
   void worker.start()
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/blocked'))
+  const taskStatus = (status: string) => expect.objectContaining({
+    type: 'worker.task.update', botId: create.botId,
+    workerTask: expect.objectContaining({ ticketId, goal: 'Keep working on this ticket', sessionId, status }),
+  })
+  await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('person/blocked')), { timeout: 2400 })
   await vi.waitFor(() => expect(f.events).toContainEqual({
     type: 'command.ack', commandId: sessionId + '-task-result', leaseId: 'result-lease', ok: true,
   }))
@@ -503,6 +510,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   })
   expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })
   expect(f.events).toContainEqual({ type: 'session.reply', commandId: 'clarification', leaseId: 'r-answer', body: 'The report is ready.' })
+  await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('ended')), { timeout: 2400 })
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id

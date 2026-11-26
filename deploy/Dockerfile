@@ -118,6 +118,32 @@ ARG PLAYWRIGHT_VERSION=1.65.0
 RUN npm install -g playwright@${PLAYWRIGHT_VERSION} \
  && PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}" playwright install --with-deps chromium
 
+# Worker 桌面（computer_use 与桌面串流）：Xvfb 1600x900x24、openbox、只监听回环
+# 的 x11vnc，以及 xdotool（输入）和 scrot（截屏）。浏览器复用上面 Playwright 装的
+# 完整版 Chromium，不再装 Debian 的 chromium 包。
+#
+# 版本钉死。xvfb 走 bookworm-security，安全更新发布后旧版本会从镜像上消失，这时
+# 构建会报版本找不到：用 apt-cache policy xvfb 查到新版本后改这里的默认值。
+ARG XVFB_VERSION=2:21.1.7-3+deb12u13
+ARG X11VNC_VERSION=0.9.16-9
+ARG OPENBOX_VERSION=3.6.1-10
+ARG XDOTOOL_VERSION=1:3.20160805.1-5
+ARG SCROT_VERSION=1.8.1-1
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      xvfb=${XVFB_VERSION} x11vnc=${X11VNC_VERSION} openbox=${OPENBOX_VERSION} \
+      xdotool=${XDOTOOL_VERSION} scrot=${SCROT_VERSION}; \
+    rm -rf /var/lib/apt/lists/*; \
+    chrome="$(ls -d /opt/ms-playwright/chromium-*/chrome-linux*/chrome | head -n 1)"; \
+    test -x "$chrome"; \
+    ln -s "$(dirname "$chrome")" /opt/chromium
+
+COPY deploy/desktop.sh /usr/local/bin/super110-desktop
+COPY deploy/chromium.sh /usr/local/bin/chromium
+RUN sed -i 's/\r$//' /usr/local/bin/super110-desktop /usr/local/bin/chromium \
+ && chmod 0755 /usr/local/bin/super110-desktop /usr/local/bin/chromium
+
 # 源码放最后：它是唯一每次提交都变的东西，前面每一层都应该命中缓存。
 COPY --from=builder /opt/super-110 /opt/super-110
 COPY --from=builder /opt/profile-seed /opt/profile-seed

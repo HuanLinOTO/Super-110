@@ -175,6 +175,7 @@ export class NearBotBridge {
 
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
+  readonly channelStyle = '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()

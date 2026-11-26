@@ -125,8 +125,9 @@ export class Dispatcher {
     const { board, pool, spawner } = this.deps
     const id = board.nextId()
     const task = buildWorkerTask({ ...request, id }, request.trigger, request.originalRequest, spawner.taskByteLimit, request.continuation)
-    const originCommandId = request.threads.find(({ thread, contextOnly }) =>
-      !contextOnly && thread.source === 'nearbot' && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
+    const originCommandId = spawner.remote
+      ? request.threads.find(({ thread, contextOnly }) => !contextOnly && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
+      : undefined
 
     const ticket = board.create(
       {

@@ -130,6 +130,11 @@ export interface SourceStatus {
 export interface Source {
   readonly kind: string
   readonly instance: string
+  /**
+   * How to speak in this source's conversations, replacing the core's chat or
+   * code-review default. For a platform whose replies have rules of their own.
+   */
+  readonly channelStyle?: string
   /** Begin listening. Rejecting here must leave no listener behind. */
   start(): Promise<void>
   /** Stop listening and release resources. Idempotent. */

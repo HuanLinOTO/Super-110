@@ -10,10 +10,9 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { Ticket } from '../domain/model.ts'
+import { threadKey, type ThreadRef, type Ticket } from '../domain/model.ts'
 import type { DispatchRequest, Dispatcher } from '../dispatch/dispatcher.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
-import type { ThreadRef } from '../domain/model.ts'
 
 export interface DispatchToolOptions {
   readonly dispatcher: Pick<Dispatcher, 'dispatch' | 'retry' | 'cancel'>
@@ -80,15 +79,15 @@ export function dispatchTool(options: DispatchToolOptions) {
       if (goal === '') return { ok: false, reason: 'empty-goal', message: 'goal 不能为空。' }
       const context = args.context?.trim() ?? ''
       const priorId = args.continue_ticket_id?.trim()
-      const announcement = thread.source === 'nearbot' ? args.announcement?.trim() : undefined
-      const title = thread.source === 'nearbot' ? args.title?.trim() : undefined
+      const announcement = args.announcement?.trim()
+      const title = args.title?.trim()
       const continuation = priorId ? options.continuation?.(thread, priorId) : undefined
       if (priorId && continuation === undefined) {
         return { ok: false, reason: 'invalid-continuation', message: '指定的已完成 Worker 票据不在当前聊天中。' }
       }
       const result = await options.dispatcher.dispatch({
         goal,
-        threads: [{ key: `${thread.source}/${thread.instance}/${thread.channel}:${thread.channelId}`, thread }],
+        threads: [{ key: threadKey(thread), thread }],
         originTriggerId: 'super110/tool',
         fromPerson: true,
         ...(args.priority === undefined ? {} : { priority: args.priority }),

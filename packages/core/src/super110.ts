@@ -72,6 +72,7 @@ export class Super110 extends Service {
   readonly bots = {
     list: (): readonly string[] => [...this.entries.keys()],
     get: (id: string): Orchestrator | undefined => this.entries.get(id)?.core,
+    name: (id: string): string | undefined => this.entries.get(id)?.config.name,
     create: (input: BotConfig, workerSpawner?: WorkerSpawner): Promise<Orchestrator> => this.mutate(async () => {
       const config = BotConfig(input)
       if (this.entries.has(config.id)) throw new Error('super110: duplicate Bot id: ' + config.id)
@@ -95,9 +96,9 @@ export class Super110 extends Service {
       await entry.core.session.updateProfile({
         botName: config.name,
         persona: config.persona ?? this.options.config.persona,
-        model: config.model ?? entry.config.model,
+        model: config.model,
       })
-      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model ?? entry.config.model })
+      Object.assign(entry.config, { name: config.name, persona: config.persona, model: config.model })
       return entry.core
     }),
     remove: (id: string, preserveRemoteWorkers = false): Promise<boolean> => this.mutate(async () => {
@@ -197,15 +198,16 @@ export class Super110 extends Service {
     return undefined
   }
 
-  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false, channel }: { requireCurrentTurn?: boolean; channel?: string } = {}): Source | undefined {
+  sourceForSession(sessionId: string, kind: string, { requireCurrentTurn = false, channel, allowRepliedTurn = false }:
+    { requireCurrentTurn?: boolean; channel?: string; allowRepliedTurn?: boolean } = {}): Source | undefined {
     for (const { core } of this.entries.values()) {
-      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn, channel)
+      if (sessionId === core.session.sessionId) return core.sourceForResident(kind, requireCurrentTurn, channel, allowRepliedTurn)
       if (!requireCurrentTurn && core.ownsWorker(sessionId)) return core.sourceForWorker(sessionId, kind)
     }
     if (requireCurrentTurn) return undefined
     const id = brandString<SessionId>(sessionId)
     for (const { core } of this.entries.values()) {
-      const source = core.sourceForDetached(id, kind)
+      const source = core.sourceForOwnedChild(id, kind)
       if (source !== undefined) return source
     }
     return undefined

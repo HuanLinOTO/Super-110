@@ -160,6 +160,8 @@ export const reportSchema = z.object({
   text: z.string(),
   at: z.number().int().nonnegative(),
   questioned: z.boolean().optional(),
+  /** What a worker's own report marked: an opened PR, a blocker, a decision it waits on. */
+  milestone: z.enum(['progress', 'pr_opened', 'blocked', 'decision']).optional(),
 })
 
 export type Report = z.infer<typeof reportSchema>

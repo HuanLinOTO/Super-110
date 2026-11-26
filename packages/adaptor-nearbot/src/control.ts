@@ -127,6 +127,14 @@ export class NearBotControl {
       await this.ack(command)
       return
     }
+    if (command.type === 'worker.milestone') {
+      const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
+      if (bot === undefined || !await bot.acceptWorkerMilestone(command)) {
+        this.warn('NearBot Worker milestone has no active ticket; dropping it')
+      }
+      await this.ack(command)
+      return
+    }
     const { botId } = command
     if (command.type === 'session.message' || command.type === 'bot.message') {
       const bot = this.managed.has(botId) ? this.service.bots.get(botId) : undefined

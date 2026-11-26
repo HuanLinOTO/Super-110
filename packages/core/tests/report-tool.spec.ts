@@ -27,8 +27,16 @@ describe('super110_report', () => {
   it('reports as the agent that called it, not as whoever is reading', async () => {
     const h = harness()
     const result = await h.tool.execute({ text: '卡在 CI 上了' }, exec)
-    expect(h.seen).toEqual([{ sessionId: 'worker-7', text: '卡在 CI 上了', needReply: false }])
+    expect(h.seen).toEqual([{ sessionId: 'worker-7', text: '卡在 CI 上了', milestone: 'progress' }])
     expect(result['ok']).toBe(true)
+  })
+
+  it('passes the milestone the worker named, progress when it named none', async () => {
+    const h = harness()
+    await h.tool.execute({ text: 'https://github.com/o/r/pull/9', milestone: 'pr_opened' }, exec)
+    await h.tool.execute({ text: '要删库还是重建', milestone: 'decision' }, exec)
+    await h.tool.execute({ text: '在跑' }, exec)
+    expect(h.seen.map(({ milestone }) => milestone)).toEqual(['pr_opened', 'decision', 'progress'])
   })
 
   it('says so when no ticket claims this session', async () => {

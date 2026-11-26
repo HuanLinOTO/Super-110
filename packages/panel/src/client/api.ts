@@ -10,6 +10,7 @@
  */
 
 import type { PanelBot } from '../contract.ts'
+import { errorMessage } from './error.ts'
 
 /** Mount point of the server half; keep in step with its `Config.path`. */
 export const BASE = '/super110'
@@ -289,7 +290,7 @@ export async function saveSettings(
       body: JSON.stringify({ patch, revision }),
     })
   } catch (cause: unknown) {
-    return { ok: false, conflict: false, message: cause instanceof Error ? cause.message : String(cause) }
+    return { ok: false, conflict: false, message: errorMessage(cause) }
   }
   if (response.ok) {
     const body = (await response.json()) as { revision?: unknown }

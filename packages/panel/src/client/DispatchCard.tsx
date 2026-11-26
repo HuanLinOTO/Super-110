@@ -16,6 +16,7 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { argsOf, clockOf, ContentDialog, Fact, resultOf, worthOpening, type Opened, type ToolCall } from './card-parts.tsx'
 import { CARD_STYLES } from './styles.ts'
+import { errorMessage } from './error.ts'
 
 /** What the tool was asked to do. */
 interface DispatchArgs {
@@ -54,7 +55,7 @@ export function DispatchCard(props: ToolCall & { readonly block?: ToolCall }): R
         <style>{CARD_STYLES}</style>
         <section className="s110-card-shell">
           <div className="s110-card-body">
-            <div className="s110-card-empty">这次调用读不出来：{error instanceof Error ? error.message : String(error)}</div>
+            <div className="s110-card-empty">这次调用读不出来：{errorMessage(error)}</div>
           </div>
         </section>
       </article>

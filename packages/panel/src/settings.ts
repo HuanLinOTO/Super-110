@@ -16,6 +16,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { errorMessage } from '@super110/core'
 import type {
   AgentPresetService,
   ConfigEditorService,
@@ -487,7 +488,7 @@ export async function describeModels(llm: LlmService): Promise<ModelCatalog> {
     if ('error' in row) {
       failures.push({
         provider: row.provider.id,
-        message: row.error instanceof Error ? row.error.message : String(row.error),
+        message: errorMessage(row.error),
       })
       continue
     }

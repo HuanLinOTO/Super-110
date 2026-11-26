@@ -18,6 +18,7 @@ import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { Chevron, clockOf, ContentDialog, Fact, worthOpening, type Opened } from './card-parts.tsx'
 import { CARD_STYLES } from './styles.ts'
+import { errorMessage } from './error.ts'
 
 /** What a trigger node carries; every field is optional because any producer may wake the agent. */
 interface TriggerData {
@@ -141,7 +142,7 @@ export function TriggerCard(props: { readonly node?: { readonly data?: TriggerDa
         <style>{CARD_STYLES}</style>
         <section className="s110-card-shell">
           <div className="s110-card-body">
-            <div className="s110-card-empty">这条唤醒读不出来：{error instanceof Error ? error.message : String(error)}</div>
+            <div className="s110-card-empty">这条唤醒读不出来：{errorMessage(error)}</div>
           </div>
         </section>
       </article>

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { BotChooser } from './BotChooser.tsx'
 import { fetchFlow, type FlowDispatchView, type FlowEntryView } from './api.ts'
+import { errorMessage } from './error.ts'
 import { FLOW_STYLES } from './styles.ts'
 
 /** How often the flow re-reads, in milliseconds. */
@@ -250,7 +251,7 @@ function BotFlowView({ botId }: { botId: string }): ReactElement {
         setEntries(next)
         setError(undefined)
       } catch (cause: unknown) {
-        if (live) setError(cause instanceof Error ? cause.message : String(cause))
+        if (live) setError(errorMessage(cause))
       }
     }
     void load()

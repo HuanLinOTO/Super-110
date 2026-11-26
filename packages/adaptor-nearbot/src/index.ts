@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection, errorMessage } from '@super110/core'
-import { NearBotControl } from './control.ts'
+import { BUNDLED_ADAPTORS, NearBotControl, type CatalogAdaptor } from './control.ts'
 import { installMemory, installOwnedWorkerMemory } from './memory.ts'
 import { dshHome, presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, presentationSource, sessionSource, type Credentials } from './source.ts'
@@ -15,6 +15,8 @@ export const inject = ['super110', 'tools', 'agents']
 export interface Config {
   instances: (Credentials & { id: string; botId: string })[]
   nearbot?: Credentials | undefined
+  /** Adaptors reported to NearBot Control in the runtime catalog. */
+  adaptors: CatalogAdaptor[]
 }
 
 const url = Schema.string().description('NearBot URL').required()
@@ -28,6 +30,10 @@ export const Config: Schema<Config> = Schema.object({
     token,
   })).default([]),
   nearbot: Schema.union([Schema.const(undefined), Schema.object({ url, token })]),
+  adaptors: Schema.array(Schema.object({
+    id: Schema.string().pattern(/^[a-z][a-z0-9-]*$/).required(),
+    name: Schema.string().required(),
+  })).default(BUNDLED_ADAPTORS.map((adaptor) => ({ ...adaptor }))).description('运行时目录中上报给 NearBot Control 的适配器'),
 })
 
 export function apply(ctx: Context, config: Config): void {
@@ -135,7 +141,7 @@ export function apply(ctx: Context, config: Config): void {
   if (credentials !== undefined) {
     ctx.effect(() => {
       const warn = (message: string) => console.warn('[super110/nearbot/control]', message)
-      const control = new NearBotControl(ctx.super110, credentials, warn)
+      const control = new NearBotControl(ctx.super110, credentials, warn, config.adaptors)
       void control.start().catch(() => warn('could not restore lifecycle state'))
       return () => control.stop()
     })

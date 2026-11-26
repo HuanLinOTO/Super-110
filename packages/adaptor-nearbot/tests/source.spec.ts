@@ -36,6 +36,7 @@ async function wire() {
   const inbound: InboundEvent[] = []
   const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
+  const catalogs: unknown[] = []
   const requests: string[] = []
   const auth: (string | undefined)[] = []
   const peerAuth: (string | undefined)[] = []
@@ -89,6 +90,11 @@ async function wire() {
       return
     }
     const event = JSON.parse(bytes.toString())
+    if (event.type === 'runtime.catalog') {
+      catalogs.push(event)
+      res.writeHead(204).end()
+      return
+    }
     if (event.type === 'worker.tasks.list' || event.type === 'worker.task.remove') {
       const tickets = taskBoards.get(event.botId)
       if (event.type === 'worker.tasks.list') res.writeHead(200).end(JSON.stringify([...(tickets ?? [])]))
@@ -187,7 +193,7 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, modelClearCapabilities, token, logs, acknowledged, credentials,
+  return { source: connect(), connect, queue, requests, inbound, events, catalogs, auth, peerAuth, modelClearCapabilities, token, logs, acknowledged, credentials,
     sessions, taskBoards, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
@@ -464,6 +470,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
   expect(f.modelClearCapabilities[0]).toBe('1')
+  await vi.waitFor(() => expect(f.catalogs.at(-1)).toMatchObject({
+    type: 'runtime.catalog', commands: [], skills: [],
+    adaptors: expect.arrayContaining([{ id: 'nearbot', name: 'NearBot', enabled: true }, { id: 'telegram', name: 'Telegram', enabled: false }]),
+  }))
   expect(dispatchRequired.get(firstSession)).toContain('title')
   expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
   expect(f.events).toEqual([

@@ -116,6 +116,13 @@ async function wire() {
         ? { type: 'worker.followup', id: event.sessionId + '-followup', leaseId: 'followup-lease', sessionId: event.sessionId, body: event.body }
         : { type: 'worker.cancel', id: event.sessionId + '-cancel', leaseId: 'cancel-lease', sessionId: event.sessionId })
       res.writeHead(204).end()
+    } else if (event.type === 'worker.session.peek') {
+      const session = [...sessions.values()].find(({ id, botId }) => id === event.sessionId && botId === event.botId)
+      if (session === undefined) res.writeHead(404).end()
+      else res.writeHead(200).end(JSON.stringify({ status: 'running', steps: [
+        { title: 'Read README.md', status: 'completed', recordedAt: new Date().toISOString() },
+        { title: 'Ran tests', status: 'failed', recordedAt: new Date().toISOString() },
+      ] }))
     } else if (event.type === 'worker.session.result') {
       for (const [requestId, session] of sessions) {
         if (!String(event.commandId).startsWith(session.id + '-')) continue
@@ -286,6 +293,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   type DispatchArgs = { goal: string; continue_ticket_id?: string; announcement?: string; title?: string }
   const dispatches = new Map<string, (args: DispatchArgs) => Promise<{ ticket_id: string }>>()
   const dispatchRequired = new Map<string, string[] | undefined>()
+  const peeks = new Map<string, (args: { ticket_id: string }) => Promise<unknown>>()
   const replies = new Map<string, (args: {
     text: string; ticket_id: string; to: string; verification_verdict?: 'verified' | 'unverified'
     verification_notes?: string; verified_evidence?: string[]
@@ -317,6 +325,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
             }
             if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
             if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
+            if (tool.name === 'super110_peek') peeks.set(id, tool.execute as never)
             if (tool.name === 'super110_status') statuses.set(id, tool.execute as never)
           },
           restrict: () => () => {},
@@ -410,6 +419,16 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     }),
   ])
   expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
+  const beforePeek = f.events.length
+  expect(await peeks.get(firstSession)!({ ticket_id: ticketId })).toMatchObject({
+    ok: true, running: true, recent: ['completed: Read README.md', 'failed: Ran tests'],
+  })
+  expect(await peeks.get(secondSession)!({ ticket_id: ticketId })).toMatchObject({ ok: false, reason: 'not-found' })
+  expect(f.events.slice(beforePeek)).toEqual([{
+    type: 'worker.session.peek', botId: create.botId, sessionId: f.sessions.get(ticketId + ':1')?.id, limit: 10,
+  }])
+  expect(original.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
+  expect(workersDisposed).toBe(0)
   expect(personas.get(firstSession)?.()).toBe('Helpful')
   f.replyWith(404)
   f.queue.push(update)

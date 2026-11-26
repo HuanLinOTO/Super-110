@@ -203,6 +203,19 @@ describe('Dispatcher.tell', () => {
     expect(h.sends).toHaveLength(1)
   })
 
+  it('can route one chat message to two explicitly escalated questions', async () => {
+    const h = harness()
+    const first = await clarification(h, 'request-one')
+    const second = await clarification(h, 'request-two')
+    for (const id of [first, second]) {
+      h.board.update(id, (ticket) => ({ ...ticket, workerQuestionResultId: id, workerResultId: id }))
+    }
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(first, 'Plain text', answer)).toMatchObject({ ok: true, woken: true })
+    expect(await h.dispatcher.tell(second, 'Markdown', answer)).toMatchObject({ ok: true, woken: true })
+    expect(h.sends.map(({ sessionId }) => sessionId)).toEqual(['worker-' + first, 'worker-' + second])
+  })
+
   it('does not return the stale question from wait after queueing its answer', async () => {
     const h = harness(1)
     const id = await clarification(h, 'request')
@@ -312,6 +325,18 @@ describe('Dispatcher.tell', () => {
     const wait = waitTool({ board: h.board, stageOf: id => h.dispatcher.stageOf(id) })
     expect(await wait.execute({ ticket_id: id }, { signal: AbortSignal.abort() } as never))
       .toMatchObject({ outcome: 'cancelled' })
+  })
+
+  it('does not forward a chat answer for an expired escalated question before the watchdog sweeps', async () => {
+    const h = harness()
+    const id = await clarification(h, 'request')
+    h.board.update(id, (ticket) => ({
+      ...ticket, createdAt: NOW - ticket.budget.wallMs - 1,
+      workerQuestionResultId: 'question', workerResultId: 'question',
+    }))
+    const answer = { ...thread, source: 'nearbot', replyToMessageId: 'user-answer' }
+    expect(await h.dispatcher.tell(id, 'Too late.', answer)).toEqual({ ok: false, reason: 'not-awaiting-answer' })
+    expect(h.sends).toEqual([])
   })
 
   it('says unresumable when the worker session cannot be woken at all', async () => {

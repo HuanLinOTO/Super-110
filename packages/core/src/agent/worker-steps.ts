@@ -34,7 +34,7 @@ export class WorkerSteps {
       this.record({
         kind: 'tool',
         title: toolTitle(call.name, call.arguments),
-        body: [prettyArguments(call.arguments), output].filter((part) => part !== '').join('\n\n'),
+        body: [toolInput(call.name, call.arguments), output].filter((part) => part !== '').join('\n\n'),
         status: error !== undefined || message.isError ? 'failed' : 'completed',
         startedAt: call.time,
         durationMs: event.time - call.time,
@@ -52,13 +52,26 @@ const verbs: [RegExp, string, readonly string[]][] = [
 ]
 
 export function toolTitle(name: string, raw: string): string {
-  const args = parseArguments(raw)
-  const strings = Object.values(args).filter((value): value is string => typeof value === 'string')
-  const [, verb, keys] = verbs.find(([pattern]) => pattern.test(name)) ?? [undefined, name, []]
-  const subject = keys.map((key) => args[key]).find((value): value is string => typeof value === 'string') ?? strings[0] ?? ''
-  const line = subject.trim().split('\n')[0]!.replace(/\s+/g, ' ')
+  const { verb, subject } = describe(name, parseArguments(raw))
+  const line = (subject ?? '').trim().split('\n')[0]!.replace(/\s+/g, ' ')
   const short = line.length > 120 ? line.slice(0, 119) + '…' : line
   return short === '' ? verb : verb + ' ' + short
+}
+
+/** What the reader needs beyond the title: the full command, or the arguments the title leaves out. */
+function toolInput(name: string, raw: string): string {
+  const args = parseArguments(raw)
+  const { verb, key, subject } = describe(name, args)
+  if (verb === 'Ran' && subject !== undefined) return '$ ' + subject.trim()
+  if (Object.keys(args).length === 0) return raw.trim() === '{}' ? '' : raw.trim()
+  const rest = Object.fromEntries(Object.entries(args).filter(([entry]) => entry !== key))
+  return Object.keys(rest).length === 0 ? '' : JSON.stringify(rest, null, 2)
+}
+
+function describe(name: string, args: Record<string, unknown>) {
+  const [, verb, keys] = verbs.find(([pattern]) => pattern.test(name)) ?? [undefined, name, []]
+  const key = [...keys, ...Object.keys(args)].find((entry) => typeof args[entry] === 'string')
+  return { verb, key, subject: key === undefined ? undefined : args[key] as string }
 }
 
 function parseArguments(raw: string): Record<string, unknown> {
@@ -67,13 +80,5 @@ function parseArguments(raw: string): Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
   } catch {
     return {}
-  }
-}
-
-function prettyArguments(raw: string): string {
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
-  } catch {
-    return raw.trim()
   }
 }

@@ -92,7 +92,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     try {
       await this.cancelSession(sessionId)
     } catch (error) {
-      this.warn(error instanceof Error ? error.message : 'NearBot Worker Session cancel failed')
+      this.warn(errorMessage(error))
     }
   }
 

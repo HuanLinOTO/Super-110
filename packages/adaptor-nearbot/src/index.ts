@@ -3,11 +3,12 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { BOT_ID_PATTERN, claimSettingsSection } from '@super110/core'
+import { BOT_ID_PATTERN, claimSettingsSection, errorMessage } from '@super110/core'
 import { NearBotControl } from './control.ts'
 import { installMemory, installOwnedWorkerMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
-import { NEARBOT_KIND, NearBotSource, nearBotFactory, type Credentials } from './source.ts'
+import { NEARBOT_KIND, NearBotSource, nearBotFactory, sessionSource, type Credentials } from './source.ts'
+import { jsonOutput } from './tool-output.ts'
 import { registerWakeTools } from './wake-tools.ts'
 
 export const name = 'super110-nearbot'
@@ -55,10 +56,8 @@ export function apply(ctx: Context, config: Config): void {
         return source instanceof NearBotSource ? source.memoryAccess : undefined
       })
     })
-    const stopWorkers = installOwnedWorkerMemory(ctx, () => bot.session.peek(), (agent) => {
-      const source = ctx.super110.sourceForSession(agent.id, NEARBOT_KIND)
-      return source instanceof NearBotSource ? source.memoryAccess : undefined
-    })
+    const stopWorkers = installOwnedWorkerMemory(ctx, () => bot.session.peek(),
+      (agent) => sessionSource(ctx.super110, agent.id)?.memoryAccess)
     return () => {
       stop()
       removeMemory?.()
@@ -66,26 +65,22 @@ export function apply(ctx: Context, config: Config): void {
     }
   }))
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
-    const source = ctx.super110.sourceForSession(sessionId, NEARBOT_KIND, { requireCurrentTurn: true, channel: 'session' })
-    if (!(source instanceof NearBotSource)) throw new Error('A current NearBot turn is required to present a file to the Bot chat')
+    const source = sessionSource(ctx.super110, sessionId, { requireCurrentTurn: true, channel: 'session' })
+    if (source === undefined) throw new Error('A current NearBot turn is required to present a file to the Bot chat')
     return source.presentFile(input, process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), signal)
   })))
-  const peerOutput = {
-    schema: { type: 'json' } as const,
-    render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }],
-  }
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'super110_nearbot_list_peers',
     description: 'List the other Bots in this NearBot workspace and their IDs.',
     parameters: {},
-    output: peerOutput,
+    output: jsonOutput,
     async execute(_args, exec) {
-      const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND)
-      if (!(source instanceof NearBotSource)) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
+      const source = sessionSource(ctx.super110, String(exec?.agent?.id ?? ''))
+      if (source === undefined) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
       try {
         return { ok: true, peers: await source.listPeers() }
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : 'NearBot peer list failed' }
+        return { ok: false, message: errorMessage(error) }
       }
     },
   })))
@@ -96,14 +91,14 @@ export function apply(ctx: Context, config: Config): void {
       toBotId: { type: 'string', required: true, description: 'ID of the recipient for a new request.' },
       body: { type: 'string', required: true },
     },
-    output: peerOutput,
+    output: jsonOutput,
     async execute({ toBotId, body }, exec) {
-      const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND)
-      if (!(source instanceof NearBotSource)) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
+      const source = sessionSource(ctx.super110, String(exec?.agent?.id ?? ''))
+      if (source === undefined) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
       try {
         return { ok: true, ...await source.sendPeer(String(body ?? ''), { toBotId: String(toBotId) }) }
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : 'NearBot peer message failed' }
+        return { ok: false, message: errorMessage(error) }
       }
     },
   })))
@@ -114,17 +109,14 @@ export function apply(ctx: Context, config: Config): void {
       title: { type: 'string', required: true, description: '审批标题' },
       body: { type: 'string', required: true, description: '拟进行的操作、原因和影响' },
     },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    output: jsonOutput,
     async execute({ title, body }, exec) {
-      const source = ctx.super110.sourceForSession(String(exec?.agent?.id ?? ''), NEARBOT_KIND)
-      if (!(source instanceof NearBotSource)) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
+      const source = sessionSource(ctx.super110, String(exec?.agent?.id ?? ''))
+      if (source === undefined) return { ok: false, message: 'No unambiguous NearBot connection for this session.' }
       try {
         return { ok: true, id: await source.requestApproval(String(title ?? ''), String(body ?? '')) }
       } catch (error: unknown) {
-        return { ok: false, message: error instanceof Error ? error.message : 'NearBot approval failed' }
+        return { ok: false, message: errorMessage(error) }
       }
     },
   })))

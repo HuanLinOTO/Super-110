@@ -2,10 +2,11 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { StandaloneWorkerAgent } from '@super110/core'
+import { errorMessage, StandaloneWorkerAgent } from '@super110/core'
 import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
 import { NearBotBridge } from './source.ts'
+import { jsonOutput } from './tool-output.ts'
 import { NearBotWorker } from './worker.ts'
 
 export const name = 'super110-nearbot-worker'
@@ -30,16 +31,13 @@ export function apply(ctx: Context): void {
         name: { type: 'string', required: true },
         body: { type: 'string', required: true },
       },
-      output: {
-        schema: { type: 'json' },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      },
+      output: jsonOutput,
       async execute({ name, body }) {
         try {
           await worker.artifact(name, body)
           return { ok: true }
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : 'Artifact upload failed' }
+          return { ok: false, error: errorMessage(error) }
         }
       },
     }))

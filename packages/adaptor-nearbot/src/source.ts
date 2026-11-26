@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { errorMessage, RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
 import { memoryResult, type MemoryAccess, type MemoryOperation, type MemoryResult } from './memory.ts'
 import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
@@ -242,7 +242,7 @@ export class NearBotBridge {
       } catch (error) {
         if (signal.aborted) break
         this.link = 'down'
-        this.detail = error instanceof Error ? error.message : 'NearBot poll failed'
+        this.detail = errorMessage(error)
         warn(this.detail)
         await delay(backoff, undefined, { signal }).catch(() => {})
         backoff = Math.min(backoff * 2, 30_000)
@@ -605,4 +605,12 @@ export class NearBotSource implements Source {
     return this.abort.signal
   }
 
+}
+
+/** The NearBot source serving one session, when exactly one does. */
+export function sessionSource(
+  service: Super110, sessionId: string, options?: Parameters<Super110['sourceForSession']>[2],
+): NearBotSource | undefined {
+  const source = service.sourceForSession(sessionId, NEARBOT_KIND, options)
+  return source instanceof NearBotSource ? source : undefined
 }

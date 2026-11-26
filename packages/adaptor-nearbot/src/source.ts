@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
 export const NEARBOT_KIND = 'nearbot'
 
@@ -27,6 +29,7 @@ export interface WorkerResultCommand {
   status: 'completed' | 'failed' | 'blocked'
   body: string
   artifacts?: WorkerArtifact[]
+  files?: FileReference[]
 }
 
 export type BridgeCommand = MessageCommand | WorkerResultCommand |
@@ -67,14 +70,17 @@ export function nearBotFactory(): SourceFactory {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, requestId, status, artifacts, files } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.result' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (status === 'completed' || status === 'failed' || status === 'blocked') && typeof body === 'string') {
     const envelope: WorkerResultCommand = { type, id, leaseId, botId, sessionId, requestId, status, body }
-    if (artifacts === undefined) return envelope
-    const parsed = workerArtifactSchema.array().safeParse(artifacts)
-    if (parsed.success) return { ...envelope, artifacts: parsed.data }
+    if (files === undefined || (Array.isArray(files) && files.every(isFileReference))) {
+      if (files !== undefined) envelope.files = files
+      if (artifacts === undefined) return envelope
+      const parsed = workerArtifactSchema.array().safeParse(artifacts)
+      if (parsed.success) return { ...envelope, artifacts: parsed.data }
+    }
   }
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }
@@ -166,19 +172,49 @@ export class NearBotBridge {
   }
 
   async post(path: 'commands' | 'events', signal: AbortSignal | undefined, timeout: number, event?: object): Promise<Response> {
+    return this.request(path, signal, timeout, event === undefined ? undefined : JSON.stringify(event), 'application/json')
+  }
+
+  async upload(
+    kind: 'bot.chat.file' | 'worker.session.file', target: { botId: string } | { sessionId: string },
+    file: Awaited<ReturnType<typeof readPresentableFile>>, signal: AbortSignal,
+  ): Promise<FileReference> {
+    const query = new URLSearchParams({ ...target, clientId: randomUUID(), name: file.name })
+    const path = 'files/' + kind + '?' + query
+    const send = () => this.request(path, signal, 20_000, file.content, 'application/octet-stream')
+    const response = await send().catch(async () => {
+      signal.throwIfAborted()
+      return send()
+    })
+    return this.fileReference(response)
+  }
+
+  async share(botId: string, fileId: string, signal: AbortSignal): Promise<FileReference> {
+    if (!validFileId(fileId)) throw new Error('Use the file ID from the Worker report')
+    return this.fileReference(await this.post('events', signal, 10_000, { type: 'bot.chat.file.present', botId, fileId }))
+  }
+
+  private async fileReference(response: Response): Promise<FileReference> {
+    if (response.status !== 201) await this.fail(response, 'file presentation')
+    const file: unknown = await response.json().catch(() => undefined)
+    if (!isFileReference(file)) throw new Error('NearBot returned invalid presented file metadata')
+    return file
+  }
+
+  private async request(path: string, signal: AbortSignal | undefined, timeout: number, body: BodyInit | undefined, contentType: string): Promise<Response> {
     try {
       return await fetch(`${this.origin}/api/bridge/${path}`, {
         method: 'POST',
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.config.token}`,
-          ...(event === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(body === undefined ? {} : { 'Content-Type': contentType }),
         },
-        ...(event === undefined ? {} : { body: JSON.stringify(event) }),
+        ...(body === undefined ? {} : { body }),
         signal: signal === undefined ? AbortSignal.timeout(timeout) : AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       })
     } catch {
-      throw new Error(`NearBot ${path} request failed`)
+      throw new Error(`NearBot ${path.split('/')[0]} request failed`)
     }
   }
 
@@ -190,7 +226,7 @@ export class NearBotBridge {
 
 export class NearBotSource implements Source {
   readonly kind = NEARBOT_KIND
-  readonly channelStyle = '【NearBot】一条用户消息只接受一条纯文本结论。不发进度或附件；用一次 super110_reply 发完整答复。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
+  readonly channelStyle = '【NearBot】用一次 super110_reply 发完整的纯文本结论；不要用它发进度或附件。要交给用户的文件，先用 super110_nearbot_present_file 发送文件卡（可用 Worker 报告中的 file_id），不要只贴沙盒路径。派 Worker 时，super110_dispatch 的 title 必须用用户的语言给任务取一个简短的名字，详细任务另写在 goal；用 announcement 告知即将开始的工作。用户在当前聊天里给进行中的 Worker 提建议或改方向时，用 super110_tell 转给对应的票据。'
   private readonly bridge: NearBotBridge
   private readonly inbound = new RecentTraffic()
   private readonly outbound = new RecentTraffic()
@@ -330,6 +366,20 @@ export class NearBotSource implements Source {
     const data = await res.json().catch(() => undefined) as { id?: unknown } | undefined
     if (typeof data?.id !== 'string') throw new Error('invalid NearBot approval response')
     return data.id
+  }
+
+  async presentFile({ path, fileId }: { path?: string; fileId?: string }, home: string, callSignal?: AbortSignal): Promise<FileReference> {
+    if ((path === undefined) === (fileId === undefined) || path?.trim() === '' || fileId?.trim() === '') {
+      throw new Error('Supply exactly one of path or file_id')
+    }
+    const botId = this.config.managedBotId ?? this.state.remoteBot
+    if (botId === undefined) throw new Error('No NearBot chat is bound to this agent')
+    const active = this.activeSignal()
+    const signal = callSignal === undefined ? active : AbortSignal.any([active, callSignal])
+    if (fileId !== undefined) return this.bridge.share(botId, fileId, signal)
+    if (path === undefined) throw new Error('A file path is required')
+    const file = await readPresentableFile(path, home, ['presented-files', 'super110/cards'], signal)
+    return this.bridge.upload('bot.chat.file', { botId }, file, signal)
   }
 
   private activeSignal(): AbortSignal {

@@ -1,4 +1,6 @@
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { readPresentableFile, type FileReference } from './present.ts'
 import { NearBotBridge, NEARBOT_TEXT_LIMIT, truncateUtf8 } from './source.ts'
 
 type Command = {
@@ -10,7 +12,8 @@ type Command = {
 }
 
 type Outcome = { status: 'completed' | 'failed' | 'blocked'; body: string }
-type Run = (body: string, publish: (text: string) => void, signal: AbortSignal) => Promise<Outcome>
+type Step = { kind: 'thought' | 'tool'; title: string; body: string; status: 'completed' | 'failed'; startedAt: number; durationMs: number }
+type Run = (body: string, publish: (text: string) => void, signal: AbortSignal, step: (step: Step) => void) => Promise<Outcome>
 
 function parse(raw: unknown): Command {
   const { type, id, leaseId, sessionId, body } = (raw ?? {}) as Record<string, unknown>
@@ -29,7 +32,7 @@ export class NearBotWorker {
     command: Command
     abort: AbortController
     done: Promise<void>
-    emit: (entry: Record<string, string>) => Promise<void>
+    emit: (entry: Record<string, string | number>) => Promise<void>
   } | undefined
   private loop: Promise<void> | undefined
 
@@ -59,6 +62,15 @@ export class NearBotWorker {
     await this.active.emit({ type: 'worker.session.artifact', name, body })
   }
 
+  async presentFile(path: string, home: string, callSignal?: AbortSignal): Promise<FileReference> {
+    if (this.active === undefined) throw new Error('No active Worker command')
+    if (path.trim() === '') throw new Error('A file path is required')
+    const active = this.active.abort.signal
+    const signal = callSignal === undefined ? active : AbortSignal.any([active, callSignal])
+    const file = await readPresentableFile(resolve(home, 'worker-workspace', path), home, ['worker-workspace'], signal)
+    return this.bridge.upload('worker.session.file', { sessionId: this.sessionId }, file, signal)
+  }
+
   private async accept(command: Command): Promise<void> {
     if (command.sessionId !== this.sessionId) throw new Error('NearBot Worker command is for another Session')
     if (this.active?.command.id === command.id) {
@@ -77,7 +89,7 @@ export class NearBotWorker {
     const abort = new AbortController()
     let serial = Promise.resolve()
     let sequence = 0
-    const emit = (entry: Record<string, string>) => {
+    const emit = (entry: Record<string, string | number>) => {
       const event = { ...entry, sessionId: this.sessionId, clientId: command.id + ':' + sequence++ }
       const sending = serial.then(() => this.publish(event, abort.signal))
       serial = sending.catch(() => {})
@@ -89,7 +101,13 @@ export class NearBotWorker {
         outcome = await this.run(command.body, (body) => {
           if (body.trim()) void emit({ type: 'worker.session.message', role: 'worker', body: truncateUtf8(body) })
             .catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker message') })
-        }, abort.signal)
+        }, abort.signal, (step) => {
+          void emit({
+            type: 'worker.session.step', kind: step.kind, status: step.status,
+            title: truncateUtf8(step.title, 200), body: truncateUtf8(step.body),
+            startedAt: new Date(step.startedAt).toISOString(), durationMs: Math.max(0, Math.round(step.durationMs)),
+          }).catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker step') })
+        })
       } catch {
         outcome = { status: 'failed', body: 'Worker turn failed.' }
       }

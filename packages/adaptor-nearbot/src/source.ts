@@ -18,6 +18,7 @@ export interface MessageCommand {
   botId: string
   sessionId: string
   body: string
+  question?: { resultId: string; workerSessionId: string }
 }
 
 type WakePayload =
@@ -131,7 +132,7 @@ function wakeText(wake: WakePayload): string {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake, resultId, workerSessionId } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -152,7 +153,11 @@ function readCommand(raw: unknown): BridgeCommand {
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }
     if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
-      return { ...envelope, type, sessionId, body }
+      const message = { ...envelope, type, sessionId, body } satisfies MessageCommand
+      if (resultId === undefined && workerSessionId === undefined) return message
+      if (typeof resultId === 'string' && resultId && typeof workerSessionId === 'string' && workerSessionId) {
+        return { ...message, question: { resultId, workerSessionId } }
+      }
     }
     if (type === 'bot.wake' && typeof sessionId === 'string' && sessionId) {
       const payload = readWake(wake)
@@ -378,7 +383,7 @@ export class NearBotSource implements Source {
     this.bridge.link = 'down'
   }
 
-  async accept(command: MessageCommand | WakeCommand, recover?: (thread: ThreadRef) => boolean): Promise<void> {
+  async accept(command: MessageCommand | WakeCommand, recover?: (thread: ThreadRef) => boolean | Promise<boolean>): Promise<void> {
     this.activeSignal()
     const remoteBot = this.config.managedBotId ?? this.state.remoteBot
     if (remoteBot !== undefined && remoteBot !== command.botId) {
@@ -405,7 +410,18 @@ export class NearBotSource implements Source {
       ...(this.config.managedBotId === undefined ? {} : { botId: this.config.managedBotId }),
       source: this.kind, instance: this.instance, channel: 'session', channelId: command.sessionId, replyToMessageId: command.id,
     }
-    if (recover?.(thread)) return
+    if (command.type === 'session.message' && command.question !== undefined) {
+      try {
+        if (!await recover?.(thread)) {
+          await this.deliver(thread, { text: 'This Worker is no longer waiting for this answer.' })
+        }
+      } catch (error) {
+        if (this.state.commands.get(command.id)?.reply === undefined) this.state.commands.delete(command.id)
+        throw error
+      }
+      return
+    }
+    if (await recover?.(thread)) return
     try {
       await this.host.ingest({
         eventId: command.id,

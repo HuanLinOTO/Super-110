@@ -50,6 +50,7 @@ import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
+import { askPersonTool } from './tools/ask-person.ts'
 import { waitsForReply, type WorkerMilestone } from './tools/report.ts'
 import { peekTool } from './tools/peek.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
@@ -227,7 +228,7 @@ export class Orchestrator {
   private readonly dispatchRequests = new Map<string, string>()
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
-  private readonly outgoingReplies = new Map<string, { id: string; report: Report } | null>()
+  private readonly outgoingReplies = new Map<string, readonly { id: string; report: Report }[]>()
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -396,6 +397,9 @@ export class Orchestrator {
           },
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
+        if (this.spawner.askPerson !== undefined) {
+          agentCtx.tools.register(askPersonTool((id, question) => this.askPerson(id, question)))
+        }
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         agentCtx.tools.register(historyTool({
@@ -612,16 +616,40 @@ export class Orchestrator {
   recoverWorkerReply(thread: ThreadRef): boolean {
     if (!this.spawner.remote) return false
     const address = replyAddress(thread)
-    const ticket = this.board.list({ status: 'open' }).find((ticket) =>
+    const candidates = this.board.list({ status: 'open' }).filter((ticket) =>
       ticket.threads.some((entry) => !entry.contextOnly && entry.awaitingFollowup === undefined &&
         replyAddress(entry.thread) === address))
-    if (ticket === undefined) return false
+    if (candidates.length === 0) return false
     this.remember(thread)
     this.awaitingReply.set(address, thread)
-    const report = ticket.reports.at(-1)
-    if (report?.kind === 'ready' || report?.kind === 'failed') this.nudgeSuper([ticket])
-    if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, report.milestone === 'decision' ? 'decision' : 'blocked')
+    const shared = thread.replyToMessageId === undefined ? [] : candidates.filter((ticket) =>
+      ticket.workerQuestionAnswerCommandId === thread.replyToMessageId)
+    const recovering = shared.length > 0 ? shared : candidates.slice(0, 1)
+    const finished = recovering.filter((ticket) => {
+      const report = ticket.reports.at(-1)
+      if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, report.milestone === 'decision' ? 'decision' : 'blocked')
+      return report?.kind === 'ready' || report?.kind === 'failed'
+    })
+    if (finished.length > 0) this.nudgeSuper(finished)
     return true
+  }
+
+  async answerWorkerQuestion(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<boolean> {
+    if (this.recoverWorkerReply(thread)) return true
+    const ticket = this.board.list({ status: 'open' }).find((entry) =>
+      entry.workerSessionId === sessionId && entry.workerQuestionResultId === resultId && entry.workerResultId === resultId)
+    if (ticket === undefined) return false
+    this.remember(thread)
+    const address = replyAddress(thread)
+    this.awaitingReply.set(address, thread)
+    const outcome = await this.dispatcher.tell(ticket.id, body, thread)
+    await this.persistence.flush()
+    if (outcome.ok) return true
+    this.awaitingReply.delete(address)
+    if (outcome.reason === 'no-worker' || outcome.reason === 'no-slot') {
+      throw new Error('Worker question answer is not ready to deliver')
+    }
+    return false
   }
 
   /**
@@ -1098,7 +1126,7 @@ export class Orchestrator {
     }
     this.notifyForThreads(
       '<notice>下属已经结束，结果还没交给人：' + lines +
-        '。用 super110_status 指定 ticket_id 查看报告与证据，核对后再用 super110_reply 指定 ticket_id 和查验结论；已经回过的跳过。</notice>',
+        '。用 super110_status 指定 ticket_id 查看报告与证据，核对后再用 super110_reply 指定 ticket_id 和查验结论。若同一条答复澄清了多张票，用 ticket_ids 一次交付全部结果；已经回过的跳过。</notice>',
       '下属完成 ' + tickets.map((ticket) => ticket.id).join('、'),
       [...threads.values()],
     )
@@ -1182,16 +1210,45 @@ export class Orchestrator {
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
     const head = '下属 ' + ticket.id + '（' + ticket.goal.slice(0, 40) + '）'
+    const askPerson = this.spawner.askPerson === undefined
+      ? '把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。'
+      : '只有用户本人能决定时，用 super110_ask_person 把这张票放进 Needs you，再用 super110_reply 给原消息一句交代。'
     const waiting = waitsForReply(milestone)
     const notice = waiting
       ? head + (milestone === 'decision' ? '停下来等人拍板：' : '卡住了，等答复：') + text +
-        '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
+        '。能代答就用 super110_tell；' + askPerson +
         '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。'
       : milestone === 'pr_opened'
         ? head + '开了 PR：' + text + '。它还在继续干，不必回它；问你的人还不知道的话，用 super110_reply（kind=progress）把 PR 链接告诉他；当前信道不让推送进度就跳过。'
         : head + '报了一句进展：' + text + '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。'
     const summary = { progress: '下属进展 ', pr_opened: '下属开了 PR ', blocked: '下属等答复 ', decision: '下属等拍板 ' }[milestone]
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
+  }
+
+  private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
+    const ticket = this.board.get(id)
+    const report = ticket?.reports.at(-1)
+    const owner = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
+      entry.thread.channel === 'session')
+    if (this.spawner.askPerson === undefined || !question || ticket?.status !== 'open' || report?.kind !== 'blocked' || owner === undefined ||
+        ticket.workerSessionId === undefined || ticket.workerResultId === undefined || ticket.clarificationDelivery !== undefined) {
+      return { ok: false, message: '这张票没有可转给用户的澄清问题。' }
+    }
+    if (this.spawner.taskByteLimit !== undefined && Buffer.byteLength(question) > this.spawner.taskByteLimit) {
+      return { ok: false, message: '问题太长，请缩短后再发。' }
+    }
+    const { workerSessionId, workerResultId } = ticket
+    const { thread } = owner
+    try {
+      if (ticket.workerQuestionResultId !== workerResultId || owner.awaitingFollowup === undefined) {
+        this.board.expectFollowup(thread, { id, question: { ...report, text: question }, resultId: workerResultId })
+      }
+      await this.persistence.flush()
+      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) }
+    }
   }
 
   /**
@@ -1573,54 +1630,83 @@ export class Orchestrator {
     return this.view(ended)
   }
 
-  private async sendReply(reply: ReplyInput, ticketId?: string) {
+  private async sendReply(reply: ReplyInput, selection?: string | readonly string[]) {
     if (reply.kind === 'progress') return this.replies.send(reply)
     const address = replyAddress(reply.thread)
     const pending = this.outgoingReplies.get(address)
-    if (pending !== undefined && ticketId !== undefined && pending?.id !== ticketId) {
+    const ticketIds = typeof selection === 'string' ? [selection] : selection
+    const sameTickets = (ids: readonly string[]) => ticketIds?.length === ids.length && ids.every((id) => ticketIds.includes(id))
+    if (pending !== undefined && ticketIds !== undefined && !sameTickets(pending.map(({ id }) => id))) {
       return { ok: false, reason: 'reply-pending', message: '这条用户消息已有待送达的回复。' } as const
     }
-    let ticket = pending == null ? undefined : this.board.get(pending.id)
+    let deliveries = pending ?? []
+    const ticketId = typeof selection === 'string' ? selection : undefined
     if (pending === undefined) {
       const source = this.sources.get(reply.thread.source, reply.thread.instance)
       const linkedWorker = ticketId === undefined ? undefined : source?.linkedWakeWorker?.(reply.thread)
       const candidates = this.board.replyCandidates(reply.thread, this.spawner.remote, linkedWorker)
-      const terminal = (entry: Ticket) => {
-        const kind = entry.reports.at(-1)?.kind
-        return kind === 'ready' || (this.spawner.remote && kind === 'failed')
+      const commandId = reply.thread.replyToMessageId
+      const shared = commandId === undefined ? [] : this.board.list({ status: 'open' }).filter((ticket) =>
+        (ticket.workerQuestionAnswerCommandId === commandId && ticket.reports.at(-1)?.kind !== 'dropped' &&
+          ticket.threads.some((entry) => !entry.contextOnly && replyAddress(entry.thread) === address)) ||
+        (ticket.workerQuestionResultId !== undefined && ticket.clarificationDelivery !== undefined &&
+          replyAddress(ticket.clarificationDelivery.thread) === address))
+      if (shared.length > 1) {
+        const ids = shared.map(({ id }) => id)
+        if (shared.some((ticket) => !candidates.includes(ticket))) {
+          return { ok: false, reason: 'shared-answer-in-progress', message: '这条澄清答复对应多张票，等全部可交付再合并回复：' + ids.join('、') } as const
+        }
+        if (!sameTickets(ids)) {
+          return { ok: false, reason: 'shared-answer-needs-all-tickets', message: '用 ticket_ids 交付这条澄清答复对应的全部票：' + ids.join('、') } as const
+        }
+        deliveries = shared.map((ticket) => ({ id: ticket.id, report: ticket.reports.at(-1)! }))
+      } else if (selection !== undefined && typeof selection !== 'string') {
+        return { ok: false, reason: 'invalid-ticket-selection', message: 'ticket_ids 只用于同一条澄清答复关联的多张票。' } as const
       }
-      const implicit = reply.thread.replyToMessageId !== undefined
-        ? candidates
-        : reply.verification === undefined ? [] : candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
-      if (ticketId === undefined && implicit.length > 1) {
-        return {
-          ok: false, reason: 'ambiguous-ticket',
-          message: '多张票正在回复这条消息，请指定 ticket_id：' + implicit.map(({ id }) => id).join('、'),
-        } as const
-      }
-      ticket = ticketId === undefined
-        ? implicit.find(terminal)
-        : candidates.find(({ id }) => id === ticketId)
-      if (ticketId !== undefined && ticket === undefined) {
-        return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
+      if (deliveries.length === 0) {
+        const terminal = (entry: Ticket) => {
+          const kind = entry.reports.at(-1)?.kind
+          return kind === 'ready' || (this.spawner.remote && kind === 'failed')
+        }
+        const implicit = reply.thread.replyToMessageId !== undefined
+          ? candidates
+          : reply.verification === undefined ? [] : candidates.filter((entry) => entry.reports.at(-1)?.kind === 'ready')
+        if (ticketId === undefined && implicit.length > 1) {
+          return {
+            ok: false, reason: 'ambiguous-ticket',
+            message: '多张票正在回复这条消息，请指定 ticket_id：' + implicit.map(({ id }) => id).join('、'),
+          } as const
+        }
+        const ticket = ticketId === undefined
+          ? implicit.find(terminal)
+          : candidates.find(({ id }) => id === ticketId)
+        if (ticketId !== undefined && ticket === undefined) {
+          return { ok: false, reason: 'unknown-ticket', message: '指定的票没有要发给这条消息的结果或澄清问题。' } as const
+        }
+        const report = ticket?.reports.at(-1)
+        if (ticket !== undefined && report !== undefined) deliveries = [{ id: ticket.id, report }]
       }
     }
-    const report = pending === undefined ? ticket?.reports.at(-1) : pending?.report
-    if (report?.kind === 'ready' && ticket !== undefined) {
+    const ready = deliveries.filter(({ report }) => report.kind === 'ready').flatMap(({ id }) => this.board.get(id) ?? [])
+    if (ready.length > 0) {
       const review = reply.verification
       if (!review?.notes || review.notes.length > 500) {
         return { ok: false, reason: 'verification-required', message: '先核对 Worker 报告：用 super110_status 查看证据；再填写 verification_verdict 和说明实际查验结果的 verification_notes（最多 500 字）。证据不足时填 unverified。' } as const
       }
-      const available = new Set([
-        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => name),
+      // Artifact names are local to one result, so a combined reply cites them as ticket_id:name.
+      const scope = (ticket: Ticket, name: string) => ready.length > 1 ? ticket.id + ':' + name : name
+      const evidenceByTicket = ready.map((ticket) => [
+        ...(ticket.workerArtifacts ?? []).filter(({ body }) => body.trim() !== '').map(({ name }) => scope(ticket, name)),
         ...(ticket.workerFiles ?? []).map(({ id }) => id),
       ])
+      const available = new Set(evidenceByTicket.flat())
       const cited = review.evidence ?? []
       if (cited.some((item) => !available.has(item)) ||
-          (ticket.workerResultId !== undefined && review.verdict === 'verified' && cited.length === 0)) {
+          (review.verdict === 'verified' && ready.some((ticket, index) =>
+            ticket.workerResultId !== undefined && !evidenceByTicket[index]!.some((item) => cited.includes(item))))) {
         return { ok: false, reason: 'verification-evidence', message: '引用必须来自这次 Worker 结果附带的证据；远程结果标 verified 至少需要一个可确认的引用。否则追问 Worker 或填写 unverified。' } as const
       }
-      const zh = /\p{Script=Han}/u.test(reply.text || ticket.originalRequest || ticket.goal)
+      const zh = /\p{Script=Han}/u.test(reply.text || ready[0]!.originalRequest || ready[0]!.goal)
       const label = zh
         ? review.verdict === 'verified' ? '已核验' : '未完全核验'
         : review.verdict === 'verified' ? 'Verified' : 'Not fully verified'
@@ -1634,7 +1720,7 @@ export class Orchestrator {
       reply = { ...reply, text, workerVerification: review.verdict }
     }
     if (pending === undefined) {
-      this.outgoingReplies.set(address, ticket !== undefined && report !== undefined ? { id: ticket.id, report } : null)
+      this.outgoingReplies.set(address, deliveries)
     }
     try {
       const result = await this.replies.send(reply)
@@ -1676,7 +1762,7 @@ export class Orchestrator {
    * mean "nobody will ever look at this", because the stage table had a row
    * for a result awaiting a person and no action that answered it.
    *
-   * Only the ticket identified when sending can settle or await a follow-up.
+   * Only the tickets identified when sending can settle or await a follow-up.
    *
    * @param thread - the conversation that just received a conclusion.
    */
@@ -1684,27 +1770,30 @@ export class Orchestrator {
     const address = replyAddress(thread)
     const delivered = this.outgoingReplies.get(address)
     this.outgoingReplies.delete(address)
-    if (delivered == null) return
-    if (delivered.report.kind === 'blocked') {
-      this.board.expectFollowup(thread, { id: delivered.id, question: delivered.report })
-      return
-    }
-    const ticket = this.board.get(delivered.id)
-    if (ticket?.status !== 'open' || ticket.reports.at(-1) !== delivered.report) return
     const source = this.sources.get(thread.source, thread.instance)
-    if (ticket.workerSessionId !== undefined && source?.linkedWakeWorker?.(thread) === ticket.workerSessionId) {
-      const key = threadKey(thread)
-      for (const entry of ticket.threads) {
-        const original = replyAddress(entry.thread)
-        if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
-            original !== address && this.awaitingReply.has(original)) {
-          this.settledReplies.add(original)
-          this.clearReplyDebt(original)
+    const key = threadKey(thread)
+    for (const { id, report } of delivered ?? []) {
+      const ticket = this.board.get(id)
+      if (ticket?.status !== 'open' || ticket.reports.at(-1) !== report) continue
+      if (report.kind === 'blocked') {
+        if (ticket.workerQuestionResultId === undefined || ticket.workerQuestionResultId !== ticket.workerResultId) {
+          this.board.expectFollowup(thread, { id, question: report })
         }
+      } else {
+        if (ticket.workerSessionId !== undefined && source?.linkedWakeWorker?.(thread) === ticket.workerSessionId) {
+          for (const entry of ticket.threads) {
+            const original = replyAddress(entry.thread)
+            if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
+                original !== address && this.awaitingReply.has(original)) {
+              this.settledReplies.add(original)
+              this.clearReplyDebt(original)
+            }
+          }
+        }
+        this.board.end(id, 'super', '结论已发出', Date.now())
+        this.hostLog('info', `closed ${id}: its result went out to ${threadLabel(thread)}`)
       }
     }
-    this.board.end(delivered.id, 'super', '结论已发出', Date.now())
-    this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }
 
   /**

@@ -891,6 +891,13 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   ])
   expect(await wakeTools.get('super110_nearbot_create_schedule')!({ kind: 'interval', expression: '1m', prompt: 'Check the report' }, exec))
     .toMatchObject({ ok: false })
+  const nextTurn = calls.length
+  f.queue.push({ ...command('after-promise', 'after-promise-lease'), botId: resetBotId })
+  await vi.waitFor(() => expect(calls).toHaveLength(nextTurn + 1))
+  expect(await replies.get(resetSession)!({ text: 'Another answer' })).not.toMatchObject({
+    reason: 'ambiguous-target',
+    candidates: expect.arrayContaining([{ reply_to: wakeTarget + 'promised-request' }]),
+  })
   f.queue.push({ ...remove, id: 'delete-reset-bot', botId: resetBotId })
   await vi.waitFor(() => expect(f.events.at(-1)).toEqual({
     type: 'command.ack', commandId: 'delete-reset-bot', leaseId: remove.leaseId, ok: true,

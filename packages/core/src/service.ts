@@ -1636,12 +1636,17 @@ export class Orchestrator {
     this.unhandledWakes.delete(address)
     this.hostLog('info', `sent ${kind} to ${threadLabel(thread)}`)
     if (kind !== 'conclusion') return
+    this.clearReplyDebt(address)
+    this.closeDelivered(thread)
+  }
+
+  private clearReplyDebt(address: string): void {
+    this.unhandledWakes.delete(address)
     this.awaitingReply.delete(address)
     this.dispatchRequests.delete(address)
     if (this.turnThreads.every((target) => replyAddress(target) === address || this.settledReplies.has(replyAddress(target)))) {
       this.turnReplied = true
     }
-    this.closeDelivered(thread)
   }
 
   /**
@@ -1667,6 +1672,18 @@ export class Orchestrator {
     }
     const ticket = this.board.get(delivered.id)
     if (ticket?.status !== 'open' || ticket.reports.at(-1) !== delivered.report) return
+    const source = this.sources.get(thread.source, thread.instance)
+    if (ticket.workerSessionId !== undefined && source?.linkedWakeWorker?.(thread) === ticket.workerSessionId) {
+      const key = threadKey(thread)
+      for (const entry of ticket.threads) {
+        const original = replyAddress(entry.thread)
+        if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
+            original !== address && this.awaitingReply.has(original)) {
+          this.settledReplies.add(original)
+          this.clearReplyDebt(original)
+        }
+      }
+    }
     this.board.end(delivered.id, 'super', '结论已发出', Date.now())
     this.hostLog('info', `closed ${delivered.id}: its result went out to ${threadLabel(thread)}`)
   }

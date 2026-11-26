@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOT_ID_PATTERN, BotConfig, type Super110 } from '@super110/core'
+import { workerFileReport } from './present.ts'
 import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Credentials } from './source.ts'
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
@@ -114,7 +115,7 @@ export class NearBotControl {
     if (command.type === 'worker.result') {
       if (!this.applied.has(command.id)) {
         const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
-        const accepted = await bot?.acceptWorkerResult(command)
+        const accepted = await bot?.acceptWorkerResult({ ...command, body: workerFileReport(command.body, command.files) })
         if (!accepted) {
           this.warn('NearBot Worker result has no active ticket; leaving the command to re-lease')
           return

@@ -1,4 +1,6 @@
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { readPresentableFile, type FileReference } from './present.ts'
 import { NearBotBridge } from './source.ts'
 
 type Command = {
@@ -69,6 +71,15 @@ export class NearBotWorker {
     }
     if (this.active === undefined) throw new Error('No active Worker command')
     await this.active.emit({ type: 'worker.session.artifact', name, body })
+  }
+
+  async presentFile(path: string, home: string, callSignal?: AbortSignal): Promise<FileReference> {
+    if (this.active === undefined) throw new Error('No active Worker command')
+    if (path.trim() === '') throw new Error('A file path is required')
+    const active = this.active.abort.signal
+    const signal = callSignal === undefined ? active : AbortSignal.any([active, callSignal])
+    const file = await readPresentableFile(resolve(home, 'worker-workspace', path), home, ['worker-workspace'], signal)
+    return this.bridge.upload('worker.session.file', { sessionId: this.sessionId }, file, signal)
   }
 
   private async accept(command: Command): Promise<void> {

@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -7,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Config, Super110, type InboundEvent, type ThreadRef } from '@super110/core'
 import { NearBotControl } from '../src/control.ts'
+import { maxPresentedBytes, type FileReference } from '../src/present.ts'
 import { NearBotBridge, NearBotSource, nearBotFactory, type BridgeCommand, type MessageCommand } from '../src/source.ts'
 import { NearBotWorker } from '../src/worker.ts'
 import { NearBotWorkerSpawner } from '../src/worker-spawner.ts'
@@ -27,6 +29,8 @@ async function wire() {
   const workerCommands: object[] = []
   const sessions = new Map<string, { id: string; botId: string }>()
   const artifacts = new Map<string, { name: string; body: string }[]>()
+  const files = new Map<string, FileReference[]>()
+  const uploads: { path: string; target: string; body: Buffer; file: FileReference; clientId: string | null }[] = []
   const inbound: InboundEvent[] = []
   const acknowledged: ThreadRef[] = []
   const events: unknown[] = []
@@ -55,7 +59,24 @@ async function wire() {
     }
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
-    const event = JSON.parse(Buffer.concat(chunks).toString())
+    const bytes = Buffer.concat(chunks)
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (url.pathname.startsWith('/api/bridge/files/')) {
+      const worker = url.pathname.endsWith('/worker.session.file')
+      const target = (worker ? url.searchParams.get('sessionId') : url.searchParams.get('botId')) ?? ''
+      const name = url.searchParams.get('name') ?? ''
+      if (req.headers['content-type'] !== 'application/octet-stream' ||
+          req.headers.authorization !== 'Bearer ' + (worker ? workerToken : token)) {
+        res.writeHead(403).end()
+        return
+      }
+      const file = { id: randomUUID(), name, size: bytes.length, mediaType: 'application/octet-stream' }
+      uploads.push({ path: url.pathname, target, body: bytes, file, clientId: url.searchParams.get('clientId') })
+      if (worker) files.set(target, [...(files.get(target) ?? []), file])
+      res.writeHead(201).end(JSON.stringify(file))
+      return
+    }
+    const event = JSON.parse(bytes.toString())
     events.push(event)
     if (event.type === 'worker.session.announce') {
       await beforeWorkerAnnouncementReply
@@ -90,7 +111,7 @@ async function wire() {
         if (!String(event.commandId).startsWith(session.id + '-')) continue
         queue.push({ type: 'worker.result', id: event.commandId + '-result', leaseId: 'result-lease',
           sessionId: session.id, botId: session.botId, requestId, status: event.status, body: event.body,
-          artifacts: [...(artifacts.get(session.id) ?? [])] })
+          artifacts: [...(artifacts.get(session.id) ?? [])], files: [...(files.get(session.id) ?? [])] })
       }
       res.writeHead(204).end()
     } else if (event.type === 'worker.session.message' || event.type === 'worker.session.artifact') {
@@ -98,6 +119,9 @@ async function wire() {
         artifacts.set(event.sessionId, [...(artifacts.get(event.sessionId) ?? []), { name: event.name, body: event.body }])
       }
       res.writeHead(201).end('{}')
+    } else if (event.type === 'bot.chat.file.present') {
+      const file = uploads.find(({ file }) => file.id === event.fileId)?.file
+      res.writeHead(file === undefined ? 404 : 201).end(JSON.stringify(file))
     } else if (event.type === 'approval.request') res.writeHead(201).end(JSON.stringify({ id: 'approval-1' }))
     else res.writeHead(replyStatus).end()
   })
@@ -121,7 +145,7 @@ async function wire() {
     return source
   }
   return { source: connect(), connect, queue, requests, inbound, events, auth, token, logs, acknowledged, credentials,
-    sessions, worker: { url: credentials.url, token: workerToken },
+    sessions, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
       beforeWorkerAnnouncementReply = gate.promise
@@ -137,6 +161,39 @@ async function wire() {
     workerCancelWith: (status: number) => { workerCancelStatus = status },
     replyWith: (status: number) => { replyStatus = status }, held: () => hold }
 }
+
+it('uploads Bot-local bytes without ending the chat turn and rejects unsafe paths', async () => {
+  const f = await wire()
+  const home = mkdtempSync(join(tmpdir(), 'super110-nearbot-files-'))
+  cleanup.push(async () => rmSync(home, { recursive: true, force: true }))
+  const exports = join(home, 'presented-files')
+  mkdirSync(exports)
+  const content = Buffer.from([0, 255, 10])
+  const local = join(exports, '报告.pdf')
+  writeFileSync(local, content)
+  const privatePath = join(home, 'private.yml')
+  writeFileSync(privatePath, 'private data')
+  symlinkSync(privatePath, join(exports, 'symlink.yml'))
+  const large = join(exports, 'large.pdf')
+  writeFileSync(large, '')
+  truncateSync(large, maxPresentedBytes + 1)
+  await f.source.start()
+  f.queue.push(command('file-turn', 'file-lease'))
+  await vi.waitFor(() => expect(f.inbound).toHaveLength(1))
+  for (const path of [privatePath, join(exports, 'symlink.yml'), exports, large]) {
+    await expect(f.source.presentFile({ path }, home)).rejects.toThrow()
+  }
+  await expect(f.source.presentFile({ path: local, fileId: randomUUID() }, home)).rejects.toThrow('exactly one')
+  expect(f.uploads).toHaveLength(0)
+  const result = await f.source.presentFile({ path: 'presented-files/报告.pdf' }, home)
+  expect(f.uploads).toEqual([{
+    path: '/api/bridge/files/bot.chat.file', target: 'remote-bot', body: content, file: result, clientId: expect.any(String),
+  }])
+  expect(result).toMatchObject({ name: '报告.pdf', size: 3 })
+  expect(f.events).toEqual([])
+  await f.source.deliver(f.inbound[0]!.thread, { text: 'Attached.' })
+  expect(f.events).toEqual([{ type: 'session.reply', commandId: 'file-turn', leaseId: 'file-lease', body: 'Attached.' }])
+})
 
 it('awaits the Worker announcement and does not create a Session when it fails', async () => {
   const f = await wire()
@@ -324,8 +381,15 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     type: 'worker.session.announce', requestId: ticketId + ':1',
   }))
   const sessionId = f.sessions.get(ticketId + ':1')!.id
+  const workerHome = join(stateDir, 'worker-home')
+  const html = '<h1>About Shiling</h1>'
+  mkdirSync(join(workerHome, 'worker-workspace'), { recursive: true })
+  writeFileSync(join(workerHome, 'worker-workspace', 'about-shiling.html'), html)
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
-    if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
+    if (body.includes('Clarification — Q:')) {
+      await worker.presentFile('about-shiling.html', workerHome)
+      return { status: 'completed', body: 'The report is ready.' }
+    }
     expect(body).toContain('Keep working on this ticket')
     expect(body).toContain('【用户原话】\n' + originalRequest)
     publish('正在检查'.repeat(2000))
@@ -348,10 +412,18 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const answerTarget = 'nearbot:control-remote-bot:session:session-1#reply=clarification'
   await vi.waitFor(async () => expect(await tells.get(firstSession)!({ message: 'Version 2', ticket_id: ticketId, reply_to: answerTarget })).toMatchObject({ ok: true }))
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
+  const upload = f.uploads[0]!
+  expect(upload).toMatchObject({ path: '/api/bridge/files/worker.session.file', target: sessionId, body: Buffer.from(html) })
+  const fileId = upload.file.id
+  const modelId = resumedBot.session.sessionId!
+  const nearBot = restarted.core.sourceForSession(modelId, 'nearbot') as NearBotSource
+  await expect(nearBot.presentFile({ fileId }, workerHome)).resolves.toEqual(upload.file)
+  expect(f.events).toContainEqual({ type: 'bot.chat.file.present', botId: create.botId, fileId })
   await vi.waitFor(() => {
     const stored = [...domains.values()].flatMap((domain) => [...domain.table().entries()])
     expect(stored).toContainEqual([ticketId, expect.objectContaining({
       workerArtifacts: [{ name: 'findings.md', body: '# Findings' }, { name: '明细.md', body: '# 明细\n梨 ✓' }],
+      reports: expect.arrayContaining([expect.objectContaining({ kind: 'ready', text: expect.stringContaining('file_id=' + fileId + ' "about-shiling.html"') })]),
     })])
   })
   expect(await replies.get(firstSession)!({ text: 'The report is ready.', ticket_id: ticketId, to: answerTarget })).toMatchObject({ ok: true })

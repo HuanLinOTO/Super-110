@@ -298,6 +298,9 @@ export class Dispatcher {
           remoteWorkerCreateSkipped: undefined,
           workerSessionId: undefined,
           workerResultId: undefined,
+          workerQuestionResultId: undefined,
+          threads: current.workerQuestionResultId === undefined
+            ? current.threads : current.threads.map((entry) => ({ ...entry, awaitingFollowup: undefined })),
           workerArtifacts: undefined,
           reports: [...current.reports, { kind: 'progress', text: note, at: this.now }],
         }), undefined, this.now)
@@ -379,8 +382,9 @@ export class Dispatcher {
     if (live !== undefined) {
       const before = ticket.reports.length
       try {
-        await this.deps.spawner.send(sessionId, message, live.signal)
-      } catch {
+        await this.deps.spawner.send(sessionId, message, live.signal, this.questionAnswer(ticket, answer))
+      } catch (error) {
+        if (this.questionUnavailable(error)) return { ok: false, reason: 'not-awaiting-answer' }
         return { ok: false, reason: 'no-worker' }
       }
       // Written down, and it moves the heartbeat: somebody is steering this
@@ -398,10 +402,23 @@ export class Dispatcher {
       board.update(id, (current) => ({ ...current, assignment: { status: 'queued', slot: false } }), undefined, this.now)
       return { ok: true, woken: false, queued: true }
     }
-    return this.resume(id, sessionId, message, ticket.reports.length, answer)
+    return this.resume(ticket, sessionId, message, answer)
   }
 
-  private async resume(id: string, sessionId: string, message: string, before: number, answer?: ThreadRef): Promise<TellOutcome> {
+  private questionAnswer(ticket: Ticket, answer?: ThreadRef) {
+    const resultId = ticket.workerQuestionResultId
+    const commandId = answer?.replyToMessageId
+    return resultId !== undefined && resultId === ticket.workerResultId && commandId !== undefined
+      ? { resultId, commandId } : undefined
+  }
+
+  private questionUnavailable(error: unknown): boolean {
+    return (error as { code?: unknown } | null)?.code === 'WORKER_QUESTION_UNAVAILABLE'
+  }
+
+  private async resume(ticket: Ticket, sessionId: string, message: string, answer?: ThreadRef): Promise<TellOutcome> {
+    const { id } = ticket
+    const before = ticket.reports.length
     const { board } = this.deps
     const { spawner } = this.deps
     const controller = new AbortController()
@@ -411,10 +428,15 @@ export class Dispatcher {
         sessionId,
         '上级让它接着干：' + message + (spawner.remote ? '' : '\n（干完用 super110_report 写一句结果，然后可以继续待命。）'),
         controller.signal,
+        this.questionAnswer(ticket, answer),
       )
     } catch (error: unknown) {
       if (this.controllers.get(id) !== controller) return { ok: false, reason: 'closed' }
       this.controllers.delete(id)
+      if (this.questionUnavailable(error)) {
+        this.release(id)
+        return { ok: false, reason: 'not-awaiting-answer' }
+      }
       const canResume = resumable(error)
       if (canResume || answer === undefined) this.release(id)
       return { ok: false, reason: canResume ? 'no-worker' : 'unresumable' }
@@ -623,6 +645,9 @@ export class Dispatcher {
     const settled = board.update(id, (current) => ({
       ...current,
       workerResultId: resultId,
+      workerQuestionResultId: undefined,
+      threads: current.workerQuestionResultId === undefined || current.clarificationDelivery !== undefined
+        ? current.threads : current.threads.map((entry) => ({ ...entry, awaitingFollowup: undefined })),
       workerArtifacts: artifacts,
       assignment: { status: 'ended', endedAt: now, slot: false },
       reports: [...current.reports, { kind, text: body, at: now }],
@@ -717,6 +742,18 @@ export class Dispatcher {
     const message = (ticket.plan ?? '').slice(clarificationDelivery.planOffset)
     const outcome = await this.send(ticket, workerSessionId, message, clarificationDelivery.thread)
     if (outcome.ok || board.get(id)?.status !== 'open' || this.controllers.has(id)) return outcome
+    if (outcome.reason === 'not-awaiting-answer') {
+      board.update(id, (current) => ({
+        ...current,
+        plan: (current.plan ?? '').slice(0, clarificationDelivery.planOffset),
+        firstClarificationOffset: current.firstClarificationOffset === clarificationDelivery.planOffset
+          ? undefined : current.firstClarificationOffset,
+        clarificationDelivery: undefined,
+        assignment: { status: 'ended', endedAt: this.now, slot: false },
+      }), undefined, this.now)
+      if (notifyFailure) this.deps.onQueuedAnswerFailed?.(id, clarificationDelivery.thread)
+      return outcome
+    }
     if (outcome.reason === 'unresumable') {
       const replacement = board.update(id, (current) => ({ ...current, workerSessionId: undefined }), undefined, this.now)
       return this.deliverClarification(replacement, notifyFailure)

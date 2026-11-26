@@ -50,6 +50,7 @@ import { Watchdog } from './watchdog/watchdog.ts'
 import { forwardTool, historyTool } from './tools/history.ts'
 import { replyTool } from './tools/reply.ts'
 import { tellTool } from './tools/tell.ts'
+import { askPersonTool } from './tools/ask-person.ts'
 import { peekTool } from './tools/peek.ts'
 import { BoardPersistence } from './persistence/board-store.ts'
 import { errorMessage } from './error.ts'
@@ -372,6 +373,9 @@ export class Orchestrator {
           },
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
+        if (this.spawner.askPerson !== undefined) {
+          agentCtx.tools.register(askPersonTool((id, question) => this.askPerson(id, question)))
+        }
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
         agentCtx.tools.register(historyTool({
@@ -576,6 +580,24 @@ export class Orchestrator {
     if (report?.kind === 'ready' || report?.kind === 'failed') this.nudgeSuper([ticket])
     if (report?.kind === 'blocked') this.notifyWorkerReport(ticket, report.text, true)
     return true
+  }
+
+  async answerWorkerQuestion(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<boolean> {
+    if (this.recoverWorkerReply(thread)) return true
+    const ticket = this.board.list({ status: 'open' }).find((entry) =>
+      entry.workerSessionId === sessionId && entry.workerQuestionResultId === resultId && entry.workerResultId === resultId)
+    if (ticket === undefined) return false
+    this.remember(thread)
+    const address = replyAddress(thread)
+    this.awaitingReply.set(address, thread)
+    const outcome = await this.dispatcher.tell(ticket.id, body, thread)
+    await this.persistence.flush()
+    if (outcome.ok) return true
+    this.awaitingReply.delete(address)
+    if (outcome.reason === 'no-worker' || outcome.reason === 'no-slot') {
+      throw new Error('Worker question answer is not ready to deliver')
+    }
+    return false
   }
 
   /**
@@ -1099,16 +1121,45 @@ export class Orchestrator {
     // default target; several, and the wake names no room at all.
     const only = ticket.threads.length === 1 ? ticket.threads[0]?.thread : undefined
     const head = '下属 ' + ticket.id + '（' + ticket.goal.slice(0, 40) + '）'
+    const askPerson = this.spawner.askPerson === undefined
+      ? '把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。'
+      : '只有用户本人能决定时，用 super110_ask_person 把这张票放进 Needs you，再用 super110_reply 给原消息一句交代。'
     this.notify(
       needReply
         ? '<notice>' + head + '停下来等答复：' + text +
-          '。要回它就 super110_tell；把问题发给人用 super110_reply，ticket_id=' + ticket.id + '。' +
+          '。能代答就用 super110_tell；' + askPerson +
           '收到用户对澄清问题的答复后，用 super110_tell，并把该消息的 reply_to 传给它。无关消息不要转作答复。</notice>'
         : '<notice>' + head + '报了一句进展：' + text +
           '。这是进展，不必回话；只有用户该知道的事才用 super110_reply 说出去。</notice>',
       (needReply ? '下属等答复 ' : '下属进展 ') + ticket.id,
       only,
     )
+  }
+
+  private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
+    const ticket = this.board.get(id)
+    const report = ticket?.reports.at(-1)
+    const thread = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
+      entry.thread.channel === 'session')?.thread
+    if (this.spawner.askPerson === undefined || !question || ticket?.status !== 'open' || report?.kind !== 'blocked' || thread === undefined ||
+        ticket.workerSessionId === undefined || ticket.workerResultId === undefined || ticket.clarificationDelivery !== undefined) {
+      return { ok: false, message: '这张票没有可转给用户的澄清问题。' }
+    }
+    if (this.spawner.taskByteLimit !== undefined && Buffer.byteLength(question) > this.spawner.taskByteLimit) {
+      return { ok: false, message: '问题太长，请缩短后再发。' }
+    }
+    const { workerSessionId, workerResultId } = ticket
+    try {
+      if (ticket.workerQuestionResultId !== workerResultId) {
+        this.board.update(id, (current) => ({ ...current, workerQuestionResultId: workerResultId }))
+        this.board.expectFollowup(thread, { id, question: { ...report, text: question } })
+        await this.persistence.flush()
+      }
+      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: errorMessage(error) }
+    }
   }
 
   /**
@@ -1542,7 +1593,10 @@ export class Orchestrator {
     this.outgoingReplies.delete(address)
     if (delivered == null) return
     if (delivered.report.kind === 'blocked') {
-      this.board.expectFollowup(thread, { id: delivered.id, question: delivered.report })
+      const ticket = this.board.get(delivered.id)
+      if (ticket?.workerQuestionResultId === undefined || ticket.workerQuestionResultId !== ticket.workerResultId) {
+        this.board.expectFollowup(thread, { id: delivered.id, question: delivered.report })
+      }
       return
     }
     const ticket = this.board.get(delivered.id)

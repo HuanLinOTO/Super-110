@@ -90,6 +90,8 @@ async function wire() {
     } else if (event.type === 'worker.session.announce') {
       await beforeWorkerAnnouncementReply
       res.writeHead(workerAnnouncementStatus).end()
+    } else if (event.type === 'worker.session.question') {
+      res.writeHead(204).end()
     } else if (event.type === 'worker.session.create') {
       let session = sessions.get(event.requestId)
       if (session === undefined) {
@@ -283,6 +285,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const dispatchRequired = new Map<string, string[] | undefined>()
   const replies = new Map<string, (args: { text: string; ticket_id: string; to: string }) => Promise<unknown>>()
   const tells = new Map<string, (args: { message: string; ticket_id: string; reply_to: string }) => Promise<unknown>>()
+  const asks = new Map<string, (args: { ticket_id: string; question: string }) => Promise<unknown>>()
   const domains = new Map<string, { table: () => { size: number; entries: () => IterableIterator<[string, unknown]>; put: (key: string, value: unknown) => void }; close: () => void }>()
   let workersDisposed = 0
   async function mount(configuredBotId?: string) {
@@ -308,6 +311,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
             }
             if (tool.name === 'super110_reply') replies.set(id, tool.execute as never)
             if (tool.name === 'super110_tell') tells.set(id, tool.execute as never)
+            if (tool.name === 'super110_ask_person') asks.set(id, tool.execute as never)
           },
           restrict: () => () => {},
         },
@@ -477,11 +481,19 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(Buffer.byteLength(step.title as string)).toBeLessThanOrEqual(200)
   expect(Buffer.byteLength(step.body as string)).toBeLessThanOrEqual(16_000)
   const originalTarget = 'nearbot:control-remote-bot:session:session-1#reply=worker-request'
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'worker.session.question' }))
+  await expect(asks.get(firstSession)!({ ticket_id: ticketId, question: 'Which version?' })).resolves.toEqual({ ok: true })
+  expect(f.events).toContainEqual({
+    type: 'worker.session.question', sessionId, resultId: sessionId + '-task-result', body: 'Which version?',
+  })
   f.queue.push(command('worker-request', 'r-question'))
   await vi.waitFor(async () => expect(await replies.get(firstSession)!({ text: 'Which version?', ticket_id: ticketId, to: originalTarget })).toMatchObject({ ok: true }))
   f.queue.push(command('clarification', 'r-answer'))
   const answerTarget = 'nearbot:control-remote-bot:session:session-1#reply=clarification'
   await vi.waitFor(async () => expect(await tells.get(firstSession)!({ message: 'Version 2', ticket_id: ticketId, reply_to: answerTarget })).toMatchObject({ ok: true }))
+  expect(f.events).toContainEqual(expect.objectContaining({
+    type: 'worker.session.followup', sessionId, resultId: sessionId + '-task-result', commandId: 'clarification',
+  }))
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/review'))
   const upload = f.uploads[0]!
   expect(upload).toMatchObject({ path: '/api/bridge/files/worker.session.file', target: sessionId, body: Buffer.from(html) })
@@ -642,6 +654,23 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const replacementIndex = f.events.findIndex((event) => (event as { type?: string }).type === 'worker.session.create' &&
     (event as { requestId?: string }).requestId === blocked + ':2')
   expect(replacementIndex).toBeGreaterThan(retirementIndex)
+  await resumedBot.cancelTicket(blocked, 'Free a Worker slot for the owner-question case')
+  await resumedBot.cancelTicket(ambiguous, 'Free a normal Worker slot for the clarification answer')
+  const beforeNeedsYou = calls.length
+  f.queue.push(command('needs-you-task', 'needs-you-lease'))
+  await vi.waitFor(() => expect(calls.length).toBeGreaterThan(beforeNeedsYou))
+  const { ticket_id: needsYou } = await dispatches.get(firstSession)!({ goal: 'Ask the owner before publishing', title: 'Publish' })
+  const needsYouSession = f.sessions.get(needsYou + ':1')!.id
+  f.queue.push({ ...failedAttempt, id: 'needs-you-blocked', requestId: needsYou + ':1', sessionId: needsYouSession,
+    status: 'blocked', body: 'Where should it go?' })
+  await vi.waitFor(() => expect(resumedBot.getTicket(needsYou)?.stage).toBe('person/blocked'))
+  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?' })).resolves.toEqual({ ok: true })
+  f.queue.push({ ...command('needs-you-answer', 'answer-lease'), resultId: 'needs-you-blocked',
+    workerSessionId: needsYouSession, body: 'The public changelog.' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({
+    type: 'worker.session.followup', sessionId: needsYouSession, resultId: 'needs-you-blocked',
+    commandId: 'needs-you-answer', body: expect.stringContaining('Clarification — Q: Where should it go?\nA: The public changelog.'),
+  }))
   const resetBotId = 'reset-bot'
   const resetBotSession = 'super110-bot-' + resetBotId
   f.queue.push({ ...create, id: 'create-reset-bot', botId: resetBotId },

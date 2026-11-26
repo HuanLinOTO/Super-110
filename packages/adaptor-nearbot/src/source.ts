@@ -93,12 +93,27 @@ function readCommand(raw: unknown): BridgeCommand {
   throw new Error('invalid NearBot command')
 }
 
-export function validateText(text: string, field: string, limit: number): string {
+/** The most UTF-8 bytes NearBot accepts in one message, task or report body. */
+export const NEARBOT_TEXT_LIMIT = 16_000
+
+export function validateText(text: string, field: string, limit = NEARBOT_TEXT_LIMIT): string {
   text = text.trim()
   if (!text || Buffer.byteLength(text, 'utf8') > limit) {
     throw new Error(`NearBot ${field} must contain 1–${limit} UTF-8 bytes`)
   }
   return text
+}
+
+export function truncateUtf8(text: string, limit = NEARBOT_TEXT_LIMIT): string {
+  if (Buffer.byteLength(text) <= limit) return text
+  let bytes = 0
+  let end = 0
+  for (const char of text) {
+    bytes += Buffer.byteLength(char)
+    if (bytes > limit) break
+    end += char.length
+  }
+  return text.slice(0, end)
 }
 
 export class NearBotBridge {
@@ -150,7 +165,7 @@ export class NearBotBridge {
     }
   }
 
-  async post(path: 'commands' | 'events', signal: AbortSignal, timeout: number, event?: object): Promise<Response> {
+  async post(path: 'commands' | 'events', signal: AbortSignal | undefined, timeout: number, event?: object): Promise<Response> {
     try {
       return await fetch(`${this.origin}/api/bridge/${path}`, {
         method: 'POST',
@@ -160,7 +175,7 @@ export class NearBotBridge {
           ...(event === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(event === undefined ? {} : { body: JSON.stringify(event) }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+        signal: signal === undefined ? AbortSignal.timeout(timeout) : AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       })
     } catch {
       throw new Error(`NearBot ${path} request failed`)
@@ -271,7 +286,7 @@ export class NearBotSource implements Source {
     if (message.progress || (message.attachments?.length ?? 0) > 0) {
       throw new Error('NearBot accepts one plain-text conclusion per command, without progress or attachments')
     }
-    const body = validateText(message.text ?? '', 'reply', 16_000)
+    const body = validateText(message.text ?? '', 'reply')
     if (command.reply !== undefined && command.reply.body !== body) {
       throw new Error('a different NearBot reply is already pending for this command')
     }
@@ -309,7 +324,7 @@ export class NearBotSource implements Source {
     if (this.config.managedBotId !== undefined) throw new Error('NearBot approvals require a Bot-scoped token')
     const res = await this.bridge.post('events', this.activeSignal(), 10_000, {
       type: 'approval.request', title: validateText(title, 'approval title', 200),
-      body: validateText(body, 'approval body', 16_000),
+      body: validateText(body, 'approval body'),
     })
     if (res.status !== 201) await this.bridge.fail(res, 'approval')
     const data = await res.json().catch(() => undefined) as { id?: unknown } | undefined

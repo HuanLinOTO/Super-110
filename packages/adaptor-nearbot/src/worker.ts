@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { NearBotBridge } from './source.ts'
+import { NearBotBridge, NEARBOT_TEXT_LIMIT, truncateUtf8 } from './source.ts'
 
 type Command = {
   type: 'worker.task' | 'worker.followup' | 'worker.cancel'
@@ -11,18 +11,6 @@ type Command = {
 
 type Outcome = { status: 'completed' | 'failed' | 'blocked'; body: string }
 type Run = (body: string, publish: (text: string) => void, signal: AbortSignal) => Promise<Outcome>
-
-export function truncateUtf8(text: string, limit: number): string {
-  if (Buffer.byteLength(text) <= limit) return text
-  let bytes = 0
-  let end = 0
-  for (const char of text) {
-    bytes += Buffer.byteLength(char)
-    if (bytes > limit) break
-    end += char.length
-  }
-  return text.slice(0, end)
-}
 
 function parse(raw: unknown): Command {
   const { type, id, leaseId, sessionId, body } = (raw ?? {}) as Record<string, unknown>
@@ -64,7 +52,7 @@ export class NearBotWorker {
   }
 
   async artifact(name: string, body: string): Promise<void> {
-    if (!name.trim() || !body.trim() || Buffer.byteLength(name) > 200 || Buffer.byteLength(body) > 16_000) {
+    if (!name.trim() || !body.trim() || Buffer.byteLength(name) > 200 || Buffer.byteLength(body) > NEARBOT_TEXT_LIMIT) {
       throw new Error('Worker artifacts require a name of 1–200 UTF-8 bytes and body of 1–16000 UTF-8 bytes')
     }
     if (this.active === undefined) throw new Error('No active Worker command')
@@ -99,7 +87,7 @@ export class NearBotWorker {
       let outcome: Outcome
       try {
         outcome = await this.run(command.body, (body) => {
-          if (body.trim()) void emit({ type: 'worker.session.message', role: 'worker', body: truncateUtf8(body, 16_000) })
+          if (body.trim()) void emit({ type: 'worker.session.message', role: 'worker', body: truncateUtf8(body) })
             .catch(() => { if (!abort.signal.aborted) this.warn('Could not publish Worker message') })
         }, abort.signal)
       } catch {
@@ -135,7 +123,7 @@ export class NearBotWorker {
   private async result(command: Command, outcome: Outcome): Promise<void> {
     const response = await this.bridge.post('events', this.abort.signal, 10_000, {
       type: 'worker.session.result', commandId: command.id, leaseId: command.leaseId,
-      status: outcome.status, body: truncateUtf8(outcome.body, 16_000),
+      status: outcome.status, body: truncateUtf8(outcome.body),
     })
     if (response.status !== 204) await this.bridge.fail(response, 'Worker result')
   }

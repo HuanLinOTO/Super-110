@@ -1,7 +1,5 @@
-import { WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner } from '@super110/core'
-import { validateText, type NearBotBridge } from './source.ts'
-import { truncateUtf8 } from './worker.ts'
-import { errorMessage } from '@super110/core'
+import { errorMessage, WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner } from '@super110/core'
+import { NEARBOT_TEXT_LIMIT, truncateUtf8, validateText, type NearBotBridge } from './source.ts'
 
 function workerTitle(job: WorkerJob): string {
   const fallback = job.originalRequest?.trim() || job.goal.trim()
@@ -13,7 +11,7 @@ function workerTitle(job: WorkerJob): string {
 
 export class NearBotWorkerSpawner implements WorkerSpawner {
   readonly remote = true
-  readonly taskByteLimit = 16_000
+  readonly taskByteLimit = NEARBOT_TEXT_LIMIT
 
   constructor(
     private readonly bridge: NearBotBridge,
@@ -26,7 +24,6 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   }
 
   private async create(job: WorkerJob, announce: boolean): Promise<WorkerHandle> {
-    const signal = new AbortController().signal
     const title = workerTitle(job)
     const taskDescription = truncateUtf8(job.goal.trim(), this.taskByteLimit)
     const task = validateText(job.task, 'Worker task', this.taskByteLimit)
@@ -36,9 +33,9 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
         ? `我会请 Worker 处理这个任务：${title}`
         : `I’ll start a Worker on this task: ${title}`
       const text = job.announcement?.trim()
-      const body = text && Buffer.byteLength(text, 'utf8') <= 16_000 ? text : fallback
+      const body = text && Buffer.byteLength(text, 'utf8') <= NEARBOT_TEXT_LIMIT ? text : fallback
       try {
-        const notice = await this.bridge.post('events', signal, 10_000, {
+        const notice = await this.bridge.post('events', undefined, 10_000, {
           type: 'worker.session.announce', botId: this.botId, body, requestId,
         })
         if (notice.status !== 204) await this.bridge.fail(notice, 'Worker Session announcement')
@@ -46,7 +43,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
         throw new WorkerCreateSkippedError(errorMessage(error), { cause: error })
       }
     }
-    const response = await this.bridge.post('events', signal, 10_000, {
+    const response = await this.bridge.post('events', undefined, 10_000, {
       type: 'worker.session.create', botId: this.botId, title, task, taskDescription, requestId,
       ...(job.commandId === undefined ? {} : { commandId: job.commandId }),
     })
@@ -64,7 +61,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
 
   async send(sessionId: string, body: string, signal: AbortSignal): Promise<void> {
     const response = await this.bridge.post('events', signal, 10_000, {
-      type: 'worker.session.followup', sessionId, body: validateText(body, 'Worker follow-up', 16_000),
+      type: 'worker.session.followup', sessionId, body: validateText(body, 'Worker follow-up'),
     })
     if (!response.ok) await this.bridge.fail(response, 'Worker Session follow-up')
     await response.body?.cancel()
@@ -79,7 +76,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
   }
 
   private async cancelSession(sessionId: string): Promise<void> {
-    const response = await this.bridge.post('events', new AbortController().signal, 10_000, {
+    const response = await this.bridge.post('events', undefined, 10_000, {
       type: 'worker.session.cancel', sessionId,
     })
     if (!response.ok) await this.bridge.fail(response, 'Worker Session cancel')

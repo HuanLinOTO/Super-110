@@ -18,14 +18,14 @@ describe('Bot-scoped routes', () => {
     const bots = new Map([['alpha', alpha], ['beta', beta]])
     const panel = createBotPanel(
       { base: BASE, endedLimit: 20, sseIntervalMs: 2000 },
-      { list: () => [...bots.keys()], get: (id) => bots.get(id) },
+      { list: () => [...bots.keys()], get: (id) => bots.get(id), name: (id) => id === 'alpha' ? 'Alpha Bot' : 'Beta Bot' },
       (req, id) => req.headers['authorization'] !== 'operator' ? 401 : id === 'beta' ? 403 : undefined,
     )
     const hit = (path: string, init = {}) => call(panel.handler, {
       url: BASE + path, headers: { authorization: 'operator' }, ...init,
     })
     try {
-      expect((await hit('/api/bots')).json).toEqual({ bots: ['alpha'] })
+      expect((await hit('/api/bots')).json).toEqual({ bots: [{ id: 'alpha', name: 'Alpha Bot' }] })
       expect((await hit('/api/tickets')).response.status).toBe(400)
       expect((await hit('/api/tickets?botId=alpha&botId=beta')).response.status).toBe(400)
       expect((await hit('/api/tickets?botId=beta')).response.status).toBe(403)

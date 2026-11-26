@@ -233,9 +233,11 @@ export class SuperSession {
   async updateProfile(profile: Pick<SuperSessionOptions, 'botName' | 'persona' | 'model'>): Promise<void> {
     const agent = (this.handle ?? await this.opening)?.agent
     if (agent !== undefined) {
-      const model = profile.model
-      if (model !== undefined && (model.provider !== this.profile.model?.provider || model.model !== this.profile.model?.model)) {
-        await agent.model.select(model)
+      if (profile.model?.provider !== this.profile.model?.provider || profile.model?.model !== this.profile.model?.model) {
+        const model = profile.model ?? defaultRoute(this.options.ctx)
+        if (model?.provider === undefined || model.model === undefined) throw new Error('super110: no default model is configured')
+        const reasoningEffort = 'reasoningEffort' in model ? model.reasoningEffort : undefined
+        await agent.model.select({ provider: model.provider, model: model.model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) })
       }
       if (profile.botName !== this.profile.botName) {
         this.options.ctx.sessionTitle.rename(agent.session, profile.botName?.trim() || superTitle(agent.session.header.createdAt))

@@ -38,6 +38,7 @@ async function wire() {
   const requests: string[] = []
   const auth: (string | undefined)[] = []
   const peerAuth: (string | undefined)[] = []
+  const modelClearCapabilities: (string | string[] | undefined)[] = []
   const logs: string[] = []
   let replyStatus = 204
   let legacyReplies = false
@@ -57,6 +58,7 @@ async function wire() {
       return
     }
     if (req.url === '/api/bridge/commands') {
+      modelClearCapabilities.push(req.headers['nearbot-model-clear'])
       const current = req.headers.authorization === 'Bearer ' + workerToken ? workerCommands.shift() : queue.shift()
       if (current === undefined) {
         hold = res
@@ -178,7 +180,7 @@ async function wire() {
     cleanup.push(() => source.stop())
     return source
   }
-  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, token, logs, acknowledged, credentials,
+  return { source: connect(), connect, queue, requests, inbound, events, auth, peerAuth, modelClearCapabilities, token, logs, acknowledged, credentials,
     sessions, taskBoards, uploads, worker: { url: credentials.url, token: workerToken },
     holdWorkerAnnouncement: () => {
       const gate = Promise.withResolvers<void>()
@@ -391,7 +393,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
           }), close: async () => {} })
         }
         return domains.get(name)
-      } } : undefined,
+      } } : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'default-provider', model: 'default-model' }) } : undefined,
     } as unknown as Context
     const core = new Super110(ctx, { stateDir, config: Config({
       listenMode: 'denylist', listen: [], watchdogIntervalMs: 500, maxWorkers: 2,
@@ -420,6 +422,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   const h = await mount()
   f.queue.push(command('unready', 'l0'), create, command('unready', 'l2'), second, { ...command('other', 'l5'), botId: second.botId })
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession]))
+  expect(f.modelClearCapabilities[0]).toBe('1')
   expect(dispatchRequired.get(firstSession)).toContain('title')
   expect(f.logs).toContain('NearBot message has no active managed Bot; leaving the command to re-lease')
   expect(f.events).toEqual([
@@ -594,6 +597,11 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     body: 'The report is ready.\n\nVerified: I checked the item in 明细.md against the request.',
   })
   await vi.waitFor(() => expect(f.events).toContainEqual(taskStatus('ended')), { timeout: 2400 })
+  f.queue.push({ type: 'bot.update', id: 'clear-model', leaseId: 'clear-lease', botId: create.botId, name: 'Updated', persona: 'Careful', clearModel: true })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'clear-model', leaseId: 'clear-lease', ok: true }))
+  expect(routes.get(firstSession)).toEqual({ provider: 'default-provider', model: 'default-model' })
+  expect(restarted.core.bots.get(create.botId)).toBe(resumedBot)
+  expect(JSON.parse(readFileSync(manifest, 'utf8')).bots.find((bot: { id: string }) => bot.id === create.botId)).not.toHaveProperty('model')
   await worker.stop()
   const { ticket_id: cancelled } = await dispatches.get(firstSession)!({ goal: 'Cancel this worker', title: 'Cancel worker' })
   const cancelledSession = f.sessions.get(cancelled + ':1')!.id
@@ -691,9 +699,27 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
     kind: 'progress', milestone: 'pr_opened', text: 'Opened https://github.com/o/r/pull/9',
   })
   expect(resumedBot.getTicket(retried)?.status).toBe('open')
+  const reportsAfterPr = resumedBot.listTicketReports(retried).length
+  f.queue.push({ type: 'worker.milestone', id: 'early-pr', leaseId: 'early-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: 'session-not-saved-yet', milestone: 'progress', body: 'Started' })
+  f.queue.push({ type: 'worker.milestone', id: 'second-pr', leaseId: 'pr-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'pr_opened', body: 'Opened https://github.com/o/r/pull/9' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'second-pr', leaseId: 'pr-relet', ok: true }))
+  expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'command.ack', commandId: 'early-pr' }))
+  expect(resumedBot.listTicketReports(retried)).toHaveLength(reportsAfterPr)
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-lease', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-lease', ok: true }))
+  f.queue.push({ type: 'worker.milestone', id: 'overtaken', leaseId: 'overtaken-relet', botId: create.botId,
+    requestId: retried + ':2', sessionId: secondAttempt, milestone: 'progress', body: 'Checks running' })
+  await vi.waitFor(() => expect(f.events).toContainEqual({ type: 'command.ack', commandId: 'overtaken', leaseId: 'overtaken-relet', ok: true }))
+  const settledReports = resumedBot.listTicketReports(retried)
+  expect(settledReports.filter((report) => report.text === 'Checks running')).toHaveLength(1)
+  expect(settledReports.at(-1)).toMatchObject({ kind: 'ready', text: 'Second attempt finished' })
+  expect(resumedBot.getTicket(retried)?.stage).toBe('person/review')
   f.workerAnnouncementWith(503)
   const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement', title: 'Cancel rejected Worker' })
   expect(resumedBot.getTicket(cancelledBeforeCreate)?.stage).toBe('person/failed')

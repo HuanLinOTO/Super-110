@@ -139,7 +139,7 @@ export const triggerSchema = z.object({
    */
   replyTo: z.string().min(1).optional(),
   /**
-   * `bot` is self-traffic; `peer` is an authenticated message from a different Bot; `wake` is a NearBot Control wake.
+   * `bot` is self-traffic; `peer` is an authenticated message from a different Bot; `wake` is a scheduled wake raised by the source itself.
    */
   origin: z.enum(['person', 'bot', 'peer', 'wake']),
 })

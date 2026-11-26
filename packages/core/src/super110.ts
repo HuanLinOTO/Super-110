@@ -288,7 +288,7 @@ export class Super110 extends Service {
    * prompt or tool list. See {@link SuperSession.useAgent}.
    *
    * @param hook - receives the resident agent's scoped context.
-   * @returns a disposer for a hook that has not fired yet.
+   * @returns a disposer that stops the hook from running on later scopes.
    */
   useSuperAgent(hook: (agentCtx: Context) => void): () => void {
     return this.core.session.useAgent(hook)

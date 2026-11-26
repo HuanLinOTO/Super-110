@@ -483,9 +483,7 @@ export class Orchestrator {
   }
 
   private sourceForTicket(ticket: Ticket, kind: string): Source | undefined {
-    const instances = new Set(ticket.threads.map(({ thread }) => thread).filter((thread) => thread.source === kind).map((thread) => thread.instance))
-    const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
-    return candidates.length === 1 ? candidates[0] : undefined
+    return this.onlySourceOfKind(kind, new Set(ticket.threads.flatMap(({ thread }) => thread.source === kind ? [thread.instance] : [])))
   }
 
   sourceForResident(kind: string, requireCurrentTurn = false, channel?: string, allowRepliedTurn = false): Source | undefined {
@@ -514,8 +512,9 @@ export class Orchestrator {
     return this.onlySourceOfKind(kind)
   }
 
-  private onlySourceOfKind(kind: string): Source | undefined {
-    const candidates = this.sources.live().filter((source) => source.kind === kind)
+  /** The one live source of a kind, among the given instances when there are any. */
+  private onlySourceOfKind(kind: string, instances: ReadonlySet<string> = new Set()): Source | undefined {
+    const candidates = this.sources.live().filter((source) => source.kind === kind && (instances.size === 0 || instances.has(source.instance)))
     return candidates.length === 1 ? candidates[0] : undefined
   }
 
@@ -938,19 +937,12 @@ export class Orchestrator {
 
     this.seen.add(trigger.id)
     this.remember(trigger.thread)
-    // Pictures are stored here, before either consumer sees them: the model is
-    // the only one that can read one, and it reads them by path.
-    const attachments = await this.reader.land(trigger.attachments)
+    // Read once here, before either consumer — the worker it fans out to and
+    // the router that answers it — is built: both need the same words.
+    const { attachments, quoted, context } = await this.reader.around(trigger, event.eventId)
     // "The picture they just sent" is the most common reference a person means,
     // and asking them for a path instead would be a bot pretending not to see.
     this.lastAttachments = attachments.flatMap((entry) => (entry.path === undefined ? [] : [entry.path]))
-    // A quote is a pointer, and both consumers of this message — the worker it
-    // fans out to and the router that answers it — need the same resolved
-    // words. Resolved once here, before either of them is built.
-    const quoted = await this.reader.resolveQuote(trigger)
-    // The lead-up is fetched rather than remembered: only the messages that
-    // get here are worth the round trip, and ambient traffic never does.
-    const context = await this.reader.readLeadUp(trigger, event.eventId)
 
     // A ticket already following this thread owns the message: it goes to that
     // worker instead of waking Super, which is what keeps a long job in one
@@ -1006,7 +998,7 @@ export class Orchestrator {
 
     const peer = trigger.origin === 'peer'
     const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
-    const notice = scheduled ? '<notice>Authenticated NearBot wake; not a new message from the user.</notice>\n'
+    const notice = scheduled ? '<notice>Authenticated scheduled wake from the source; not a new message from the user.</notice>\n'
       : !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
       : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
@@ -1772,6 +1764,10 @@ export class Orchestrator {
     this.outgoingReplies.delete(address)
     const source = this.sources.get(thread.source, thread.instance)
     const key = threadKey(thread)
+    // A sibling ticket dispatched from the same request still answers there,
+    // so the original address stays owed until the last of them delivers.
+    const ending = new Set((delivered ?? []).flatMap(({ id, report }) => report.kind === 'blocked' ? [] : [id]))
+    const siblings = this.board.list({ status: 'open', thread }).filter((other) => !ending.has(other.id))
     for (const { id, report } of delivered ?? []) {
       const ticket = this.board.get(id)
       if (ticket?.status !== 'open' || ticket.reports.at(-1) !== report) continue
@@ -1784,7 +1780,8 @@ export class Orchestrator {
           for (const entry of ticket.threads) {
             const original = replyAddress(entry.thread)
             if (!entry.contextOnly && entry.key === key && entry.thread.replyToMessageId !== undefined &&
-                original !== address && this.awaitingReply.has(original)) {
+                original !== address && this.awaitingReply.has(original) &&
+                !siblings.some((other) => other.threads.some((it) => !it.contextOnly && replyAddress(it.thread) === original))) {
               this.settledReplies.add(original)
               this.clearReplyDebt(original)
             }

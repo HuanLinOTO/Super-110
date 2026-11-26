@@ -34,6 +34,7 @@ import {
   type SourceHealth,
   type SourceKind,
 } from './api.ts'
+import { errorMessage } from './error.ts'
 import { choiceFrom, effortsOf, modelLabel, modelOf, providerLabel } from './model-choice.ts'
 import { CORE_NS, MODEL_NS } from './names.ts'
 import { SettingsPage } from './SettingsPage.tsx'
@@ -301,7 +302,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
       setSnapshot((await response.json()) as Snapshot)
       setError(undefined)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -311,7 +312,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
       setConfirmingDelete(false)
       await refreshTickets()
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId, refreshTickets])
 
@@ -319,7 +320,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
     try {
       setSettings(await fetchSettings(botId))
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -327,7 +328,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
     try {
       setCatalog(await fetchModels(botId))
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -335,7 +336,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
     try {
       setChoices(await fetchChoices(botId))
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -345,7 +346,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
       setSources(report.sources)
       setKinds(report.kinds)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -356,7 +357,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
       setDebug(await fetchDebug(botId))
       setError(undefined)
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(errorMessage(cause))
     }
   }, [botId])
 
@@ -371,7 +372,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
         setDream(result)
         return refreshDebug()
       })
-      .catch((cause: unknown) => setDreamError(cause instanceof Error ? cause.message : String(cause)))
+      .catch((cause: unknown) => setDreamError(errorMessage(cause)))
       .finally(() => setDreaming(false))
   }, [botId, refreshDebug])
 
@@ -385,7 +386,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
         await refreshSources()
         setError(undefined)
       } catch (cause: unknown) {
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setError(errorMessage(cause))
       }
     })()
   }, [botId, refreshSources])
@@ -393,7 +394,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
   const onAct = useCallback((id: string, action: 'cancel' | 'retry'): void => {
     void postTicketAction(id, action, action === 'cancel' ? { reason: 'panel' } : {}, botId)
       .then(() => refreshTickets())
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .catch((cause: unknown) => setError(errorMessage(cause)))
   }, [botId, refreshTickets])
 
   useEffect(() => {

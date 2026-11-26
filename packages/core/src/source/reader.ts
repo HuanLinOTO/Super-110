@@ -26,6 +26,30 @@ export class SourceReader {
   constructor(private readonly options: SourceReaderOptions) {}
 
   /**
+   * Everything that surrounds one admitted message: its pictures, the message
+   * it quotes, and the lead-up before it.
+   *
+   * @param trigger - the admitted event; its thread names the source.
+   * @param eventId - platform id of the trigger itself, excluded from the lead-up.
+   * @returns landed attachments, the resolved quote, and the earlier messages.
+   */
+  async around(trigger: Trigger, eventId: string): Promise<{
+    readonly attachments: readonly AttachmentRef[]
+    readonly quoted: QuotedMessage | 'unavailable' | undefined
+    readonly context: readonly ContextMessage[]
+  }> {
+    // Pictures are stored before anyone sees them: the model is the only one
+    // that can read one, and it reads them by path.
+    const attachments = await this.land(trigger.attachments)
+    // A quote is a pointer; resolving it is the only way its words arrive.
+    const quoted = await this.resolveQuote(trigger)
+    // The lead-up is fetched rather than remembered: only the messages that
+    // get here are worth the round trip, and ambient traffic never does.
+    const context = await this.readLeadUp(trigger, eventId)
+    return { attachments, quoted, context }
+  }
+
+  /**
    * Land every picture of one message on disk, in one place.
    *
    * Two callers need it — the message being answered and the message it quotes —
@@ -35,7 +59,7 @@ export class SourceReader {
    * @param attachments - what the source delivered.
    * @returns one entry per input; anything that could not be fetched is unchanged.
    */
-  async land(attachments: readonly AttachmentRef[]): Promise<readonly AttachmentRef[]> {
+  private async land(attachments: readonly AttachmentRef[]): Promise<readonly AttachmentRef[]> {
     if (attachments.length === 0) return []
     return landImages(attachments, { dir: join(this.options.stateDir, 'inbox') })
   }
@@ -51,7 +75,7 @@ export class SourceReader {
    * @param trigger - the inbound event; its thread names the source.
    * @returns the quoted message, `'unavailable'`, or undefined for no quote.
    */
-  async resolveQuote(trigger: Trigger): Promise<QuotedMessage | 'unavailable' | undefined> {
+  private async resolveQuote(trigger: Trigger): Promise<QuotedMessage | 'unavailable' | undefined> {
     if (trigger.replyTo === undefined) return undefined
     const source = this.options.sources.get(trigger.thread.source, trigger.thread.instance)
     if (source?.message === undefined) return 'unavailable'
@@ -79,7 +103,7 @@ export class SourceReader {
    * @param eventId - platform id of the trigger itself, excluded from the answer.
    * @returns earlier messages, oldest first; empty when nothing is available.
    */
-  async readLeadUp(trigger: Trigger, eventId: string): Promise<readonly ContextMessage[]> {
+  private async readLeadUp(trigger: Trigger, eventId: string): Promise<readonly ContextMessage[]> {
     const window = this.options.leadUpCount() ?? 0
     if (window <= 0) return []
     // One row more than the window, so this message can be recognized and dropped.

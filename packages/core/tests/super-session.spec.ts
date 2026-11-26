@@ -337,6 +337,24 @@ describe('SuperSession', () => {
     expect(h.createdIds[0]).not.toBe(String(s.sessionId))
   })
 
+  it('reinstalls a hook registered on a live session after a reset, until it is withdrawn', async () => {
+    const h = harness()
+    const s = session(h)
+    await s.ensure()
+    let installs = 0
+    const stop = s.useAgent(() => {
+      installs += 1
+    })
+    expect(installs).toBe(1)
+    await s.reset()
+    await s.ensure()
+    expect(installs).toBe(2)
+    stop()
+    await s.reset()
+    await s.ensure()
+    expect(installs).toBe(2)
+  })
+
   it('hands callers the same live session afterwards', async () => {
     const h = harness()
     const s = session(h)

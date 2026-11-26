@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { errorMessage } from '@super110/core'
+import { jsonOutput } from './tool-output.ts'
 
 export const MEMORY_INDEX = 'MEMORY.md'
 const MEMORY_CONTEXT = 'super110:nearbot-memory'
@@ -34,10 +36,7 @@ function memoryTool(resolve: () => MemoryAccess | undefined) {
       body: { type: 'string', description: 'Full Markdown contents, required for write.' },
       revision: { type: 'number', description: 'Revision from read, or 0 to create a file. Required for write.' },
     },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    output: jsonOutput,
     async execute({ operation, name, body, revision }, exec) {
       const access = resolve()
       if (access === undefined) return { ok: false, error: 'No unambiguous NearBot connection for this Bot.' }
@@ -50,7 +49,7 @@ function memoryTool(resolve: () => MemoryAccess | undefined) {
         }
         return { ok: false, error: 'Read requires a name; write also requires a body and a non-negative integer revision.' }
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : 'NearBot memory request failed' }
+        return { ok: false, error: errorMessage(error) }
       }
     },
   })

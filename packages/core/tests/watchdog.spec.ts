@@ -257,6 +257,22 @@ describe('Watchdog budget', () => {
     expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('dropped')
   })
 
+  it('clears the owner question when the waiting Worker exhausts its budget', async () => {
+    const h = harness()
+    const thread = { source: 'nearbot', instance: 'default', channel: 'session', channelId: 'chat', replyToMessageId: 'request' }
+    const question = { kind: 'blocked', text: 'Which version?', at: T0 } as const
+    h.board.create(draft({
+      budget: { maxTurns: 30, wallMs: 1000 },
+      workerResultId: 'result', workerQuestionResultId: 'result',
+      threads: [{ key: 'nearbot/default/session:chat', thread, awaitingFollowup: question }],
+      reports: [question],
+    }), T0)
+    h.advance(2000)
+    expect(await h.watchdog.sweep()).toContainEqual(expect.objectContaining({ kind: 'demote', to: 'dropped' }))
+    expect(h.board.get('tk-1')?.workerQuestionResultId).toBeUndefined()
+    expect(h.board.awaitsFollowup('tk-1')).toBe(false)
+  })
+
   it('demotes on a passed deadline even when the time budget is generous', async () => {
     const h = harness()
     h.board.create(draft({ deadline: T0 + 500 }), T0)

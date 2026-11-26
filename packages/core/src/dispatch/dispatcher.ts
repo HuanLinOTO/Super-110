@@ -17,6 +17,7 @@ import { WorkerPool } from './pool.ts'
 import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
 import { TicketBoard } from './tickets.ts'
 import { errorMessage } from '../error.ts'
+import { ticketBudgetExhaustion } from '../watchdog/watchdog.ts'
 
 export interface DispatchRequest {
   readonly goal: string
@@ -352,6 +353,8 @@ export class Dispatcher {
     if (ticket === undefined) return { ok: false, reason: 'not-found' }
     if (ticket.status !== 'open') return { ok: false, reason: 'closed' }
     if (this.remoteStops.has(remoteRequestId(ticket)) || this.remoteCancellations.has(id)) return { ok: false, reason: 'no-worker' }
+    if (this.questionAnswer(ticket, answer) !== undefined && ticket.clarificationDelivery === undefined &&
+        ticketBudgetExhaustion(ticket, this.now) !== undefined) return { ok: false, reason: 'not-awaiting-answer' }
     if (answer !== undefined && !board.awaitsFollowup(id, answer)) return { ok: false, reason: 'not-awaiting-answer' }
     if (ticket.clarificationDelivery !== undefined) {
       if (answer === undefined || replyAddress(ticket.clarificationDelivery.thread) !== replyAddress(answer) ||
@@ -757,7 +760,11 @@ export class Dispatcher {
       return current.clarificationDelivery === undefined ? { ok: true, woken: true } : { ok: false, reason: 'no-worker' }
     }
     const message = (ticket.plan ?? '').slice(clarificationDelivery.planOffset)
-    const outcome = await this.send(ticket, workerSessionId, message, clarificationDelivery.thread)
+    const expired = this.questionAnswer(ticket, clarificationDelivery.thread) !== undefined &&
+      ticketBudgetExhaustion(ticket, this.now) !== undefined
+    const outcome: TellOutcome = expired
+      ? { ok: false, reason: 'not-awaiting-answer' }
+      : await this.send(ticket, workerSessionId, message, clarificationDelivery.thread)
     if (outcome.ok || board.get(id)?.status !== 'open' || this.controllers.has(id)) return outcome
     if (outcome.reason === 'not-awaiting-answer') {
       board.update(id, (current) => ({
@@ -766,8 +773,13 @@ export class Dispatcher {
         firstClarificationOffset: current.firstClarificationOffset === clarificationDelivery.planOffset
           ? undefined : current.firstClarificationOffset,
         clarificationDelivery: undefined,
+        ...(expired ? {
+          workerQuestionResultId: undefined,
+          threads: current.threads.map((entry) => ({ ...entry, awaitingFollowup: undefined })),
+        } : {}),
         assignment: { status: 'ended', endedAt: this.now, slot: false },
       }), undefined, this.now)
+      if (expired) this.release(id)
       if (notifyFailure) this.deps.onQueuedAnswerFailed?.(id, clarificationDelivery.thread)
       return outcome
     }

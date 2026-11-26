@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
-import { AgentRegistry } from '@deepseek-ai/dsh-agent'
+import { AgentRegistry, type Agent } from '@deepseek-ai/dsh-agent'
 import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, LlmAdapter, LlmRuntime, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -10,7 +10,7 @@ import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { renderContextSnapshot, SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { ToolsService, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
-import { installMemory, type MemoryFile, type MemoryOperation } from '../src/memory.ts'
+import { installMemory, installOwnedWorkerMemory, type MemoryFile, type MemoryOperation } from '../src/memory.ts'
 import { NearBotBridge, NearBotSource } from '../src/source.ts'
 
 it('includes the current memory index in the actual Bot and Worker model requests', async () => {
@@ -43,10 +43,11 @@ it('includes the current memory index in the actual Bot and Worker model request
   try {
     for (const fiber of runtime) await fiber.await()
     await driver.await()
-    const create = (id: string, memory: boolean) => driver.ctx.agents.create({
+    const create = (id: string, memory: boolean, parentAgent?: Agent) => driver.ctx.agents.create({
       sessionId: brandString<SessionId>(id),
       meta: { cwd: process.cwd() },
       agentOptions: { provider: 'test', model: 'test' },
+      ...(parentAgent === undefined ? {} : { parentAgent }),
       ...(memory ? { setup: (scope: Context) => {
         installMemory(scope, () => async () => ({ name: 'MEMORY.md', revision: 1, body }))
       } } : {}),
@@ -54,6 +55,13 @@ it('includes the current memory index in the actual Bot and Worker model request
     const bot = await create('bot', true)
     const worker = await create('worker', true)
     const unrelated = await create('unrelated', false)
+    const removeLocalMemory = installOwnedWorkerMemory(driver.ctx, () => bot.agent, () => async () => ({
+      name: 'MEMORY.md', body, revision: 1,
+    }))
+    const localWorker = await create('local-worker', false, bot.agent)
+    const unrelatedWorker = await create('unrelated-worker', false, unrelated.agent)
+    expect(ctx.tools.get('super110_nearbot_memory', localWorker.agent)).toBeDefined()
+    expect(ctx.tools.get('super110_nearbot_memory', unrelatedWorker.agent)).toBeUndefined()
     const turn = async ({ agent }: typeof bot) => {
       agent.followup(createUserMessage({
         content: [{ type: 'text', text: 'Work on the release notes.' }],
@@ -65,11 +73,17 @@ it('includes the current memory index in the actual Bot and Worker model request
     body = updated
     await turn(worker)
     await turn(unrelated)
-    expect(requests).toHaveLength(3)
+    await turn(localWorker)
+    await turn(unrelatedWorker)
+    expect(requests).toHaveLength(5)
     expect(JSON.stringify(requests[0]?.messages)).toContain(initial)
     expect(JSON.stringify(requests[1]?.messages)).toContain(updated)
     expect(JSON.stringify(requests[1]?.messages)).not.toContain(initial)
     expect(JSON.stringify(requests[2]?.messages)).not.toContain('Shared Bot memory')
+    expect(JSON.stringify(requests[3]?.messages)).toContain(updated)
+    expect(JSON.stringify(requests[4]?.messages)).not.toContain('Shared Bot memory')
+    removeLocalMemory()
+    expect(ctx.tools.get('super110_nearbot_memory', localWorker.agent)).toBeUndefined()
   } finally {
     await driver.dispose()
     for (const fiber of runtime.reverse()) await fiber.dispose()

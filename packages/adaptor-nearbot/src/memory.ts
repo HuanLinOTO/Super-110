@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 export const MEMORY_INDEX = 'MEMORY.md'
@@ -74,5 +75,27 @@ export function installMemory(scope: Context, resolve: () => MemoryAccess | unde
   return () => {
     removePrompt()
     removeTool()
+  }
+}
+
+export function installOwnedWorkerMemory(
+  ctx: Context,
+  parent: () => Agent | undefined,
+  resolve: (worker: Agent) => MemoryAccess | undefined,
+): () => void {
+  const installed = new Map<Agent, () => void>()
+  const install = (agent: Agent): undefined => {
+    const owner = parent()
+    if (owner === undefined || !ctx.agents.isOwnedBy(agent.id, owner) || installed.has(agent)) return
+    installed.set(agent, installMemory(agent.ctx, () => resolve(agent)))
+  }
+  const stopCreated = ctx.on('agent/created', ({ agent }) => install(agent))
+  const stopDisposed = ctx.on('agent/disposed', ({ agent }) => { installed.delete(agent) })
+  for (const agent of ctx.agents.list()) install(agent)
+  return () => {
+    stopCreated()
+    stopDisposed()
+    for (const dispose of installed.values()) dispose()
+    installed.clear()
   }
 }

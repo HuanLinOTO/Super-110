@@ -42,6 +42,7 @@
       "@super110/adaptor-wecom": ["./packages/adaptor-wecom/src"],
       "@super110/adaptor-qqbot": ["./packages/adaptor-qqbot/src"],
       "@super110/tool-md2img": ["./packages/tool-md2img/src"],
+      "@super110/computer-use": ["./packages/computer-use/src"],
       "@super110/panel": ["./packages/panel/src"]
     }
   }

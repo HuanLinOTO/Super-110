@@ -11,7 +11,7 @@
  * @module @super110/core/dispatch/dispatcher
  */
 
-import { replyAddress, type ThreadRef, type Ticket, type WorkerArtifact } from '../domain/model.ts'
+import { replyAddress, type ThreadRef, type Ticket, type WorkerArtifact, type WorkerFile } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
 import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
@@ -299,6 +299,7 @@ export class Dispatcher {
           workerSessionId: undefined,
           workerResultId: undefined,
           workerArtifacts: undefined,
+          workerFiles: undefined,
           reports: [...current.reports, { kind: 'progress', text: note, at: this.now }],
         }), undefined, this.now)
       }
@@ -603,6 +604,7 @@ export class Dispatcher {
     requestId: string, sessionId: string, resultId: string, status: 'completed' | 'failed' | 'blocked', body: string,
     onBlocked: (ticket: Ticket) => void,
     artifacts?: WorkerArtifact[],
+    files?: WorkerFile[],
   ): boolean {
     const { board, spawner } = this.deps
     if (!spawner.remote) return false
@@ -624,6 +626,7 @@ export class Dispatcher {
       ...current,
       workerResultId: resultId,
       workerArtifacts: artifacts,
+      workerFiles: files,
       assignment: { status: 'ended', endedAt: now, slot: false },
       reports: [...current.reports, { kind, text: body, at: now }],
       heartbeatAt: now,

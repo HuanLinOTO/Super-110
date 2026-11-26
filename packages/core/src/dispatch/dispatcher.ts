@@ -14,7 +14,7 @@
 import { replyAddress, type ThreadRef, type Ticket, type WorkerArtifact } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
-import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
+import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
 import { TicketBoard } from './tickets.ts'
 
 export interface DispatchRequest {
@@ -28,12 +28,22 @@ export interface DispatchRequest {
   readonly trigger?: { text: string; sender: string }
   readonly originalRequest?: string
   readonly announcement?: string
+  readonly title?: string
   readonly continuation?: WorkerTaskContinuation
 }
 
 export type DispatchResult =
   | { readonly ok: true; readonly ticket: Ticket; readonly slot: 'normal' | 'reserved' }
   | { readonly ok: false; readonly ticket: Ticket; readonly reason: 'queued' }
+
+function workerPresentation(ticket: Ticket): Pick<WorkerJob, 'title' | 'commandId'> {
+  const commandId = ticket.threads.find(({ thread, contextOnly }) =>
+    !contextOnly && thread.source === 'nearbot' && thread.replyToMessageId !== undefined)?.thread.replyToMessageId
+  return {
+    ...(ticket.title === undefined ? {} : { title: ticket.title }),
+    ...(commandId === undefined ? {} : { commandId }),
+  }
+}
 
 /** What one {@link Dispatcher.tell} did. */
 export type TellOutcome =
@@ -129,6 +139,7 @@ export class Dispatcher {
         originTriggerId: request.originTriggerId,
         ...(request.originalRequest === undefined ? {} : { originalRequest: request.originalRequest }),
         ...(request.announcement === undefined ? {} : { announcement: request.announcement }),
+        ...(request.title === undefined ? {} : { title: request.title }),
         plan: task,
       },
       this.now,
@@ -241,6 +252,7 @@ export class Dispatcher {
         started?.createSkipped)) return undefined
     return this.deps.spawner.cancelAttempt?.({
       ticketId: id, requestId, goal: ticket.goal,
+      ...workerPresentation(ticket),
       task: ticket.plan ?? buildWorkerTask(ticket), signal: new AbortController().signal,
     }, sessionId)
   }
@@ -515,6 +527,7 @@ export class Dispatcher {
         ...(spawner.remote ? { requestId: remoteRequestId(running) } : {}),
         ...(running.workerSessionId === undefined ? {} : { existingSessionId: running.workerSessionId }),
         goal: ticket.goal,
+        ...workerPresentation(ticket),
         ...(ticket.announcement === undefined ? {} : { announcement: ticket.announcement }),
         ...(ticket.originalRequest === undefined ? {} : { originalRequest: ticket.originalRequest }),
         task: ticket.plan ?? buildWorkerTask(ticket),

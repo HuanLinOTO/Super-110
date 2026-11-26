@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,6 +23,7 @@ async function control() {
   const events: Record<string, unknown>[] = []
   const uploads: string[] = []
   const status = new Map<string, number>()
+  const files = new Map<string, Buffer>()
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
@@ -33,6 +34,12 @@ async function control() {
         await delay(20)
         res.writeHead(204).end()
       } else res.writeHead(200).end(JSON.stringify(next))
+      return
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/api/bridge/uploads/')) {
+      const file = req.headers.authorization === 'Bearer ' + 'a'.repeat(64) ? files.get(url.pathname.slice('/api/bridge/uploads/'.length)) : undefined
+      if (file === undefined) res.writeHead(404).end()
+      else res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(file)
       return
     }
     if (url.pathname === '/api/bridge/files/bot.chat.file') {
@@ -53,7 +60,7 @@ async function control() {
   }))
   const address = server.address()
   if (typeof address !== 'object' || address === null) throw new Error('fake Control has no port')
-  return { credentials: { url: 'http://127.0.0.1:' + address.port, token: 'a'.repeat(64) }, queue, events, uploads, status }
+  return { credentials: { url: 'http://127.0.0.1:' + address.port, token: 'a'.repeat(64) }, queue, events, uploads, status, files }
 }
 
 /** One configured Bot whose resident session is a recording stand-in. */
@@ -171,4 +178,42 @@ it('sends no drafts for progress replies or peer threads and stops after Control
     await delay(200)
   }
   expect(nearbot.events).toEqual([{ type: 'session.reply.draft', commandId: 'turn-1', leaseId: 'lease-turn-1', body: 'First' }])
+})
+
+it('saves uploaded attachments under DSH_HOME/inbound and hands them to the model', async () => {
+  const nearbot = await control()
+  const home = mkdtempSync(join(tmpdir(), 'super110-nearbot-home-'))
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }))
+  vi.stubEnv('DSH_HOME', home)
+  cleanup.push(() => { vi.unstubAllEnvs() })
+  const bot = await resident(nearbot.credentials)
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+  const pdf = Buffer.from('%PDF-1.7 quarterly figures')
+  const image = { id: randomUUID(), name: 'screenshot.png', mediaType: 'image/png', size: png.length }
+  const document = { id: randomUUID(), name: 'report.pdf', mediaType: 'application/pdf', size: pdf.length }
+  const absent = { id: randomUUID(), name: 'notes.txt', mediaType: 'text/plain', size: 5 }
+  const traversal = { id: randomUUID(), name: '..', mediaType: 'text/plain', size: pdf.length }
+  nearbot.files.set(image.id, png)
+  nearbot.files.set(document.id, pdf)
+  nearbot.files.set(traversal.id, pdf)
+  nearbot.queue.push(message('upload-turn', { body: 'Summarize these.', attachments: [image, document, absent, traversal] }))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(1))
+  const inbound = join(home, 'inbound', 'upload-turn')
+  expect(readFileSync(join(inbound, 'screenshot.png'))).toEqual(png)
+  expect(readFileSync(join(inbound, 'report.pdf'))).toEqual(pdf)
+  expect(readFileSync(join(inbound, traversal.id))).toEqual(pdf)
+  const wake = bot.followups[0] as { content: { text: string }[]; source: { attachments: number; text: string } }
+  expect(wake.source.attachments).toBe(3)
+  expect(wake.source.text).toBe('Summarize these.\n[附件未能获取：notes.txt]')
+  expect(wake.content[0]!.text).toContain(`<image path="${join(inbound, 'screenshot.png')}" name="screenshot.png"/>`)
+  expect(wake.content[0]!.text).toContain(`<file path="${join(inbound, 'report.pdf')}" name="report.pdf"/>`)
+})
+
+it('rejects a message command with more than five attachments', async () => {
+  const nearbot = await control()
+  const bot = await resident(nearbot.credentials)
+  const file = { id: randomUUID(), name: 'a.txt', mediaType: 'text/plain', size: 1 }
+  nearbot.queue.push(message('too-many', { attachments: Array.from({ length: 6 }, () => file) }), message('next'))
+  await vi.waitFor(() => expect(bot.followups).toHaveLength(1), { timeout: 3_000 })
+  expect((bot.followups[0] as { source: { text: string } }).source.text).toBe('Prepare the report.')
 })

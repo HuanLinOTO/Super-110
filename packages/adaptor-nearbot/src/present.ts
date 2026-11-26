@@ -1,11 +1,17 @@
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { errorMessage } from '@super110/core'
 import { jsonOutput } from './tool-output.ts'
 
 export const maxPresentedBytes = 8 << 20
+
+/** The DSH home of this process: where presented files are read and inbound uploads land. */
+export function dshHome(): string {
+  return process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
+}
 const fileIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 
 export interface FileReference {

@@ -1,12 +1,10 @@
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { BOT_ID_PATTERN, claimSettingsSection, errorMessage } from '@super110/core'
 import { NearBotControl } from './control.ts'
 import { installMemory, installOwnedWorkerMemory } from './memory.ts'
-import { presentFileTool } from './present.ts'
+import { dshHome, presentFileTool } from './present.ts'
 import { NEARBOT_KIND, NearBotSource, nearBotFactory, presentationSource, sessionSource, type Credentials } from './source.ts'
 import { jsonOutput } from './tool-output.ts'
 import { registerWakeTools } from './wake-tools.ts'
@@ -67,7 +65,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.tools.register(presentFileTool(async (input, sessionId, signal) => {
     const source = presentationSource(ctx.super110, sessionId)
     if (source === undefined) throw new Error('A current NearBot turn is required to present a file to the Bot chat')
-    return source.presentFile(input, process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), signal)
+    return source.presentFile(input, dshHome(), signal)
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'super110_nearbot_list_peers',

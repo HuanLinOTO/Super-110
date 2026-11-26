@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { errorMessage, RecentTraffic, workerArtifactSchema, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
+import { errorMessage, RecentTraffic, workerArtifactSchema, type AttachmentRef, type DeliverReceipt, type OutboundMessage, type Source, type SourceFactory, type SourceHost, type SourceStatus, type Super110, type ThreadRef, type WorkerArtifact } from '@super110/core'
 import { DraftPacer } from './draft.ts'
 import { memoryResult, type MemoryAccess, type MemoryOperation, type MemoryResult } from './memory.ts'
-import { isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
+import { dshHome, isFileReference, readPresentableFile, validFileId, type FileReference } from './present.ts'
 
 export const NEARBOT_KIND = 'nearbot'
 
@@ -20,7 +22,12 @@ export interface MessageCommand {
   sessionId: string
   body: string
   question?: { resultId: string; workerSessionId: string }
+  /** Files the user uploaded with this message, fetched from `GET /api/bridge/uploads/{id}`. */
+  attachments?: FileReference[]
 }
+
+/** The most uploads one chat message carries. */
+export const MAX_MESSAGE_ATTACHMENTS = 5
 
 type WakePayload =
   | { reason: 'schedule'; scheduleId: string; prompt: string; scheduledAt: string }
@@ -137,7 +144,7 @@ function wakeText(wake: WakePayload): string {
 }
 
 function readCommand(raw: unknown): BridgeCommand {
-  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake, resultId, workerSessionId } = (raw ?? {}) as Record<string, unknown>
+  const { type, id, leaseId, botId, sessionId, body, name, persona, model, clearModel, requestId, status, milestone, artifacts, files, fromBotId, fromBotName, threadId, replyToId, peerToken, wake, resultId, workerSessionId, attachments } = (raw ?? {}) as Record<string, unknown>
   if (type === 'worker.milestone' && typeof id === 'string' && id && typeof leaseId === 'string' && leaseId &&
       typeof botId === 'string' && botId && typeof sessionId === 'string' && sessionId && typeof requestId === 'string' && requestId &&
       (milestone === 'progress' || milestone === 'pr_opened') && typeof body === 'string' && body.trim()) {
@@ -157,8 +164,10 @@ function readCommand(raw: unknown): BridgeCommand {
   }
   if (typeof id === 'string' && id && typeof leaseId === 'string' && leaseId && typeof botId === 'string' && botId) {
     const envelope = { id, leaseId, botId }
-    if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string') {
-      const message = { ...envelope, type, sessionId, body } satisfies MessageCommand
+    const uploads = attachments === undefined ? [] : Array.isArray(attachments) &&
+      attachments.length <= MAX_MESSAGE_ATTACHMENTS && attachments.every(isFileReference) ? attachments : undefined
+    if (type === 'session.message' && typeof sessionId === 'string' && sessionId && typeof body === 'string' && uploads !== undefined) {
+      const message: MessageCommand = { ...envelope, type, sessionId, body, ...(uploads.length === 0 ? {} : { attachments: uploads }) }
       if (resultId === undefined && workerSessionId === undefined) return message
       if (typeof resultId === 'string' && resultId && typeof workerSessionId === 'string' && workerSessionId) {
         return { ...message, question: { resultId, workerSessionId } }
@@ -292,6 +301,27 @@ export class NearBotBridge {
       return send()
     })
     return this.fileReference(response)
+  }
+
+  /**
+   * Save one chat upload as `<dir>/<name>`.
+   *
+   * @returns the absolute path of the saved file.
+   */
+  async download(file: FileReference, dir: string, name: string, signal: AbortSignal): Promise<string> {
+    const response = await this.request('uploads/' + file.id, 'GET', signal, 30_000)
+    if (response.status !== 200) await this.fail(response, 'upload download')
+    const declared = Number(response.headers.get('content-length') ?? file.size)
+    if (declared !== file.size) {
+      await response.body?.cancel()
+      throw new Error('NearBot upload ' + file.id + ' does not match its recorded size')
+    }
+    const content = Buffer.from(await response.arrayBuffer())
+    if (content.length !== file.size) throw new Error('NearBot upload ' + file.id + ' does not match its recorded size')
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const path = join(dir, name)
+    await writeFile(path, content, { mode: 0o600 })
+    return path
   }
 
   async share(botId: string, fileId: string, signal: AbortSignal): Promise<FileReference> {
@@ -432,12 +462,16 @@ export class NearBotSource implements Source {
     }
     if (await recover?.(thread)) return
     try {
+      const { attachments, missing } = command.type === 'session.message'
+        ? await this.receiveAttachments(command)
+        : { attachments: [], missing: [] }
+      const text = command.type === 'bot.wake' ? wakeText(command.wake) : command.body
       await this.host.ingest({
         eventId: command.id,
         thread,
         sender: command.type === 'bot.wake' ? { id: 'nearbot-control', name: 'NearBot scheduler' } : { id: command.sessionId, name: 'NearBot user' },
-        text: command.type === 'bot.wake' ? wakeText(command.wake) : command.body,
-        attachments: [],
+        text: [text, ...missing.map((name) => `[附件未能获取：${name}]`)].filter(Boolean).join('\n'),
+        attachments,
         addressed: true,
         origin: command.type === 'bot.wake' ? 'wake' : 'person',
       })
@@ -445,6 +479,44 @@ export class NearBotSource implements Source {
       this.state.commands.delete(command.id)
       throw error
     }
+  }
+
+  /**
+   * Save the uploads of one chat message under `DSH_HOME/inbound/<commandId>/`.
+   *
+   * An upload that cannot be fetched does not cost the user the message: it
+   * is reported by name so the model can ask for it again.
+   */
+  private async receiveAttachments(command: MessageCommand): Promise<{ attachments: AttachmentRef[]; missing: string[] }> {
+    const files = command.attachments ?? []
+    if (files.length === 0) return { attachments: [], missing: [] }
+    if (!/^[\w-]+$/.test(command.id)) throw new Error('NearBot command ID cannot name an inbound directory')
+    const dir = join(dshHome(), 'inbound', command.id)
+    const signal = this.activeSignal()
+    const used = new Set<string>()
+    const attachments: AttachmentRef[] = []
+    const missing: string[] = []
+    const saved = await Promise.all(files.map((file) => {
+      let name = /^\.{1,2}$|[/\\\p{Cc}]/u.test(file.name) ? file.id : file.name
+      if (used.has(name)) name = file.id + '-' + name
+      used.add(name)
+      return this.bridge.download(file, dir, name, signal).catch((error: unknown) => {
+        this.host.log('warn', 'NearBot upload ' + file.id + ' was not received: ' + errorMessage(error))
+        return undefined
+      })
+    }))
+    files.forEach((file, index) => {
+      const path = saved[index]
+      if (path === undefined) {
+        missing.push(file.name)
+        return
+      }
+      attachments.push({
+        kind: /^image\/(?:png|jpeg|gif|webp)$/.test(file.mediaType) ? 'image' : 'file',
+        path, name: file.name, mediaType: file.mediaType, bytes: file.size,
+      })
+    })
+    return { attachments, missing }
   }
 
   linkedWakeWorker(thread: ThreadRef): string | undefined {

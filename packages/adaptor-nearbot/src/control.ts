@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOT_ID_PATTERN, BotConfig, type Super110 } from '@super110/core'
+import { setTimeout as delay } from 'node:timers/promises'
+import { BOT_ID_PATTERN, BotConfig, errorMessage, type Super110 } from '@super110/core'
 import { workerFileReport } from './present.ts'
-import { NEARBOT_KIND, NearBotBridge, NearBotSource, type BridgeCommand, type Credentials } from './source.ts'
+import { NEARBOT_KIND, NearBotBridge, NearBotSource, truncateUtf8, type BridgeCommand, type Credentials } from './source.ts'
 import { NearBotWorkerSpawner } from './worker-spawner.ts'
 
 type ManagedBot = Pick<BotConfig, 'id' | 'model'> & { name: string; persona: string; peerToken?: string }
@@ -16,6 +17,7 @@ export class NearBotControl {
   private readonly managed = new Map<string, ManagedBot>()
   private readonly shadowed = new Map<string, ManagedBot>()
   private readonly applied = new Set<string>()
+  private readonly publishedTasks = new Map<string, Map<string, number>>()
   private run: Promise<void> | undefined
 
   constructor(
@@ -63,7 +65,75 @@ export class NearBotControl {
       }
       for (const id of applied) this.applied.add(id)
     }
-    await this.bridge.poll(this.abort.signal, (command) => this.accept(command), this.warn)
+    await Promise.all([
+      this.bridge.poll(this.abort.signal, (command) => this.accept(command), this.warn),
+      this.publishTasks(),
+    ])
+  }
+
+  private async publishTasks(): Promise<void> {
+    const { signal } = this.abort
+    while (!signal.aborted) {
+      for (const botId of this.managed.keys()) {
+        const bot = this.service.bots.get(botId)
+        if (bot === undefined || signal.aborted) continue
+        let revisions = this.publishedTasks.get(botId)
+        if (revisions === undefined) {
+          try {
+            const ids = bot.ticketBoardDurable ? await this.listPublishedTasks(botId, signal) : []
+            if (signal.aborted || !this.managed.has(botId)) continue
+            revisions = new Map(ids.map(id => [id, 0]))
+            this.publishedTasks.set(botId, revisions)
+          } catch (error) {
+            if (!signal.aborted) this.warn(errorMessage(error))
+            continue
+          }
+        }
+        const tickets = new Map(bot.listTickets().map(ticket => [ticket.id, ticket]))
+        for (const id of revisions.keys()) {
+          if (signal.aborted || !this.managed.has(botId)) break
+          if (tickets.has(id)) continue
+          try {
+            const result = await this.bridge.post('events', signal, 10_000, { type: 'worker.task.remove', botId, ticketId: id })
+            if (result.status !== 204) await this.bridge.fail(result, 'Worker task removal')
+            revisions.delete(id)
+          } catch (error) {
+            if (!signal.aborted) this.warn(errorMessage(error))
+          }
+        }
+        for (const ticket of tickets.values()) {
+          if (signal.aborted || !this.managed.has(botId)) break
+          const revision = revisions.get(ticket.id) ?? 0
+          if (revision >= ticket.revision) continue
+          revisions.set(ticket.id, revision)
+          try {
+            const result = await this.bridge.post('events', signal, 10_000, {
+              type: 'worker.task.update', botId,
+              workerTask: {
+                ticketId: ticket.id, revision: ticket.revision, goal: truncateUtf8(ticket.goal),
+                status: ticket.status === 'ended' ? 'ended' : ticket.stage,
+                createdAt: new Date(ticket.createdAt).toISOString(),
+                updatedAt: new Date(ticket.updatedAt).toISOString(),
+                ...(ticket.workerSessionId === undefined ? {} : { sessionId: ticket.workerSessionId }),
+              },
+            })
+            if (result.status !== 204) await this.bridge.fail(result, 'Worker task update')
+            revisions.set(ticket.id, ticket.revision)
+          } catch (error) {
+            if (!signal.aborted) this.warn(errorMessage(error))
+          }
+        }
+      }
+      await delay(1000, undefined, { signal }).catch(() => {})
+    }
+  }
+
+  private async listPublishedTasks(botId: string, signal: AbortSignal): Promise<string[]> {
+    const result = await this.bridge.post('events', signal, 10_000, { type: 'worker.tasks.list', botId })
+    if (result.status !== 200) await this.bridge.fail(result, 'Worker task inventory')
+    const ids: unknown = await result.json()
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) throw new Error('Invalid NearBot Worker task inventory')
+    return ids
   }
 
   private instance(id: string): string {
@@ -98,6 +168,7 @@ export class NearBotControl {
     await this.service.stopSource(NEARBOT_KIND, this.instance(id))
     await this.service.bots.remove(id, preserveRemoteWorkers)
     this.managed.delete(id)
+    this.publishedTasks.delete(id)
   }
 
   private async persist(commandId: string): Promise<void> {
@@ -123,6 +194,14 @@ export class NearBotControl {
           return
         }
         await this.persist(command.id)
+      }
+      await this.ack(command)
+      return
+    }
+    if (command.type === 'worker.milestone') {
+      const bot = this.managed.has(command.botId) ? this.service.bots.get(command.botId) : undefined
+      if (bot === undefined || !await bot.acceptWorkerMilestone(command)) {
+        this.warn('NearBot Worker milestone has no active ticket; dropping it')
       }
       await this.ack(command)
       return

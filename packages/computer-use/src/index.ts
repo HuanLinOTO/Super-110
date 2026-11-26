@@ -45,6 +45,8 @@ export interface Config {
   timeoutMs: number
   requestTimeoutMs: number
   display: string
+  /** The XWD file Xvfb maps the screen to. */
+  framebuffer: string
   width: number
   height: number
   browser: string
@@ -90,6 +92,10 @@ export const Config: Schema<Config> = Schema.object({
   display: Schema.string()
     .description('X 显示')
     .default(':99'),
+  framebuffer: Schema.string()
+    .description('帧缓冲文件')
+    .comment('Xvfb -fbdir 映射出的 XWD 文件，截图从这里读')
+    .default('/dev/shm/super110-desktop/Xvfb_screen0'),
   width: Schema.natural()
     .min(320)
     .description('屏幕宽度')
@@ -140,6 +146,7 @@ export function computerUseTool(config: Config, host: ComputerUseHost): ToolDefi
   const transport = host.transport ?? httpTransport({ baseURL: baseURL!, credential: credential!, timeoutMs: config.requestTimeoutMs })
   const desktop = host.desktop ?? new X11Desktop({
     display: config.display,
+    framebuffer: config.framebuffer,
     screen: { width: config.width, height: config.height },
     browser: config.browser,
   })

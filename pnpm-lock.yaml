@@ -362,6 +362,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.19.0
         version: 3.19.0
+      '@super110/computer-use':
+        specifier: workspace:^
+        version: link:../computer-use
       '@super110/core':
         specifier: workspace:^
         version: link:../core

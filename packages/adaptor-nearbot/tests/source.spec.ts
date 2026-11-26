@@ -300,7 +300,10 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await h.stop()
   expect(disposed).toContain(firstSession)
 
+  const beforeRestart = f.events.length
+  f.workerAnnouncementWith(503)
   const restarted = await mount()
+  f.workerAnnouncementWith(204)
   f.replyWith(204)
   f.queue.push({ ...create, leaseId: 'replay-old' }, { ...update, leaseId: 'replay-update' }, command('restored', 'r1'))
   await vi.waitFor(() => expect(calls.map(({ session }) => session)).toEqual([firstSession, secondSession, firstSession, firstSession]))
@@ -311,6 +314,9 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   expect(resumedBot.getTicket(ticketId)).toMatchObject({ status: 'open', stage: 'working' })
   expect(f.sessions.size).toBe(1)
   expect(f.events.filter((event) => (event as { type: string }).type === 'worker.session.create')).toHaveLength(2)
+  expect(f.events.slice(beforeRestart)).not.toContainEqual(expect.objectContaining({
+    type: 'worker.session.announce', requestId: ticketId + ':1',
+  }))
   const sessionId = f.sessions.get(ticketId + ':1')!.id
   const worker = new NearBotWorker(new NearBotBridge(f.worker), sessionId, async (body, publish) => {
     if (body.includes('Clarification — Q:')) return { status: 'completed', body: 'The report is ready.' }
@@ -324,6 +330,9 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   cleanup.push(() => worker.stop())
   void worker.start()
   await vi.waitFor(() => expect(resumedBot.getTicket(ticketId)?.stage).toBe('person/blocked'))
+  await vi.waitFor(() => expect(f.events).toContainEqual({
+    type: 'command.ack', commandId: sessionId + '-task-result', leaseId: 'result-lease', ok: true,
+  }))
   expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.message', sessionId, role: 'worker', body: expect.not.stringContaining('\uFFFD') }))
   expect(f.events).toContainEqual(expect.objectContaining({ type: 'worker.session.artifact', sessionId, name: 'findings.md', body: '# Findings' }))
   const originalTarget = 'nearbot:control-remote-bot:session:session-1#reply=worker-request'

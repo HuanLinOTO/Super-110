@@ -21,6 +21,7 @@ import type { Ticket, WorkerArtifact } from '../domain/model.ts'
 export interface WorkerJob {
   readonly ticketId: string
   readonly requestId?: string
+  readonly existingSessionId?: string
   /** The terminal state the work should reach. */
   readonly goal: string
   readonly announcement?: string

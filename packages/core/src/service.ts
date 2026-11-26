@@ -986,9 +986,10 @@ export class Orchestrator {
     }
 
     const peer = trigger.origin === 'peer'
-    const peerNotice = !peer ? '' : trigger.thread.replyToMessageId === undefined
+    const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
+    const peerNotice = !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
-      : `<notice>Peer Bot request. To reply in this thread, give super110_nearbot_send_peer replyToId=${JSON.stringify(trigger.thread.replyToMessageId)}.</notice>\n`
+      : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
     const wake = createUserMessage(
       {
         content: [
@@ -1044,7 +1045,7 @@ export class Orchestrator {
     // derived from it: what is owed and what this turn is about are two facts,
     // and reading the second off the first is how one group's answer landed in
     // another's chat.
-    if (!peer) this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
+    if (!peer || peerRequest) this.awaitingReply.set(replyAddress(trigger.thread), trigger.thread)
     if (this.spawner.remote && trigger.thread.source === 'nearbot' && trigger.thread.channel === 'session') {
       this.dispatchRequests.set(replyAddress(trigger.thread), trigger.text)
     }

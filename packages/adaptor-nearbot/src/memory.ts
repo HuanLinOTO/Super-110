@@ -55,9 +55,9 @@ function memoryTool(resolve: () => MemoryAccess | undefined) {
   })
 }
 
-export function installMemory(scope: Context, resolve: () => MemoryAccess | undefined): void {
-  scope.tools.register(memoryTool(resolve), { when: () => resolve() !== undefined })
-  scope.on('system-prompt/assemble', async (_assembly, { signal }, next) => {
+export function installMemory(scope: Context, resolve: () => MemoryAccess | undefined): () => void {
+  const removeTool = scope.tools.register(memoryTool(resolve), { when: () => resolve() !== undefined })
+  const removePrompt = scope.on('system-prompt/assemble', async (_assembly, { signal }, next) => {
     const assembly = await next()
     const access = resolve()
     if (access === undefined) return assembly
@@ -71,4 +71,8 @@ export function installMemory(scope: Context, resolve: () => MemoryAccess | unde
     }
     return { ...assembly, contexts: [...assembly.contexts, { name: MEMORY_CONTEXT, text, interpolate: false }] }
   })
+  return () => {
+    removePrompt()
+    removeTool()
+  }
 }

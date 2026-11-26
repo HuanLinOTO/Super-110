@@ -438,6 +438,26 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   f.queue.push({ ...failedAttempt, id: 'second-result', requestId: retried + ':2', sessionId: secondAttempt,
     status: 'completed', body: 'Second attempt finished' })
   await vi.waitFor(() => expect(resumedBot.getTicket(retried)?.stage).toBe('person/review'))
+  f.workerAnnouncementWith(503)
+  const { ticket_id: cancelledBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Cancel after a rejected announcement' })
+  expect(resumedBot.getTicket(cancelledBeforeCreate)?.stage).toBe('person/failed')
+  const beforeCancel = f.events.length
+  await resumedBot.cancelTicket(cancelledBeforeCreate, 'Cancel without starting a Worker')
+  expect(resumedBot.getTicket(cancelledBeforeCreate)?.status).toBe('ended')
+  expect(f.events.slice(beforeCancel)).toEqual([])
+  expect(f.sessions.has(cancelledBeforeCreate + ':1')).toBe(false)
+
+  const { ticket_id: retriedBeforeCreate } = await dispatches.get(firstSession)!({ goal: 'Retry after a rejected announcement' })
+  expect(resumedBot.getTicket(retriedBeforeCreate)?.stage).toBe('person/failed')
+  f.workerAnnouncementWith(204)
+  const beforeAnnouncementRetry = f.events.length
+  await resumedBot.retryTicket(retriedBeforeCreate)
+  expect(f.events.slice(beforeAnnouncementRetry)).toEqual([
+    expect.objectContaining({ type: 'worker.session.announce', requestId: retriedBeforeCreate + ':2' }),
+    expect.objectContaining({ type: 'worker.session.create', requestId: retriedBeforeCreate + ':2' }),
+  ])
+  expect(f.sessions.has(retriedBeforeCreate + ':1')).toBe(false)
+
   f.loseWorkerCreateReply()
   const { ticket_id: ambiguous } = await dispatches.get(firstSession)!({ goal: 'Retry a create whose response was lost' })
   expect(resumedBot.getTicket(ambiguous)?.stage).toBe('person/failed')

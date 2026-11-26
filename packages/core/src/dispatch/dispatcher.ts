@@ -14,7 +14,7 @@
 import { replyAddress, type ThreadRef, type Ticket, type WorkerArtifact } from '../domain/model.ts'
 import { deriveStage } from '../domain/stage.ts'
 import { WorkerPool } from './pool.ts'
-import { buildWorkerTask, outcomeOf, type WorkerHandle, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
+import { buildWorkerTask, outcomeOf, WorkerCreateSkippedError, type WorkerHandle, type WorkerSpawner, type WorkerTaskContinuation } from './spawner.ts'
 import { TicketBoard } from './tickets.ts'
 
 export interface DispatchRequest {
@@ -231,9 +231,14 @@ export class Dispatcher {
     const { id } = ticket
     const pending = this.remoteStarts.get(id)
     if (pending === undefined && ticket.workerSessionId === undefined && this.controllers.has(id)) return undefined
-    const started = await pending?.catch(() => undefined)
-    const sessionId = started?.sessionId ?? this.deps.board.get(id)?.workerSessionId
-    if (sessionId === undefined && ticket.remoteWorkerAttempt === undefined) return undefined
+    const started = await pending?.then(
+      (handle) => ({ sessionId: handle.sessionId, createSkipped: false }),
+      (error: unknown) => ({ sessionId: undefined, createSkipped: error instanceof WorkerCreateSkippedError }),
+    )
+    const current = this.deps.board.get(id)
+    const sessionId = started?.sessionId ?? current?.workerSessionId
+    if (sessionId === undefined && (ticket.remoteWorkerAttempt === undefined || current?.remoteWorkerCreateSkipped ||
+        started?.createSkipped)) return undefined
     return this.deps.spawner.cancelAttempt?.({
       ticketId: id, requestId, goal: ticket.goal,
       task: ticket.plan ?? buildWorkerTask(ticket), signal: new AbortController().signal,
@@ -275,6 +280,7 @@ export class Dispatcher {
         board.update(id, (current) => ({
           ...current,
           remoteWorkerAttempt: (current.remoteWorkerAttempt ?? 0) + 1,
+          remoteWorkerCreateSkipped: undefined,
           workerSessionId: undefined,
           workerResultId: undefined,
           workerArtifacts: undefined,
@@ -562,7 +568,11 @@ export class Dispatcher {
       )
       board.update(
         ticketId,
-        (current) => ({ ...current, assignment: { status: 'ended', endedAt: this.now, slot: false } }),
+        (current) => ({
+          ...current,
+          ...(spawner.remote && error instanceof WorkerCreateSkippedError ? { remoteWorkerCreateSkipped: true as const } : {}),
+          assignment: { status: 'ended', endedAt: this.now, slot: false },
+        }),
         undefined,
         this.now,
       )

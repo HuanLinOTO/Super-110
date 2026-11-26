@@ -51,6 +51,8 @@ export interface WorkerHandle {
   dispose(): Promise<void>
 }
 
+export class WorkerCreateSkippedError extends Error {}
+
 export interface WorkerSpawner {
   /** A durable worker reports settlement through the bridge and survives a Bot process restart. */
   readonly remote?: true

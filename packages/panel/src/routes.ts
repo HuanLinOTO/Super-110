@@ -348,7 +348,7 @@ export function createBotPanel(
       return
     }
     if (rest === '/api/bots' && (req.method === undefined || req.method === 'GET')) {
-      return send(200, { bots: bots.list().filter((id) => authorize(req, id) === undefined) })
+      return send(200, { bots: bots.list().filter((id) => authorize(req, id) === undefined).map((id) => ({ id, name: bots.name(id)?.trim() || (id === 'default' ? 'Default Bot' : id) })) })
     }
     if (botIds.length !== 1 || !botId) return send(400, { error: 'exactly one botId is required' })
     const bot = bots.get(botId)

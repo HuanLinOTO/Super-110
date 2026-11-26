@@ -37,8 +37,8 @@ export function apply(ctx: Context): void {
     }))
   })
   const warn = (message: string) => console.warn('[super110/nearbot/worker]', message)
-  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal) =>
-    agent.run(body, publish, signal), warn)
+  const worker = new NearBotWorker(new NearBotBridge({ url, token }), sessionId, (body, publish, signal, step) =>
+    agent.run(body, publish, signal, step), warn)
   ctx.effect(() => {
     void worker.start()
     return async () => {

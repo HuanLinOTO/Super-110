@@ -21,6 +21,7 @@ import { OneBotClient } from './client.ts'
 import { forwardEntriesOf, historyEntryOf, normalizeEvent, type OneBotEvent } from './normalize.ts'
 import { ReverseOneBotTransport } from './reverse.ts'
 import type { OneBotResponse, OneBotTransport, SocketFactory } from './transport.ts'
+import { errorMessage } from '@super110/core'
 
 /** How many of our own message ids to remember for reply detection. */
 const OWN_MESSAGE_MEMORY = 512
@@ -444,7 +445,7 @@ async function payloadOf(path: string): Promise<string> {
   if (RESOLVABLE.test(path)) return path
   const bytes = await readFile(path).catch((error: unknown) => {
     throw new Error(
-      'onebot: cannot read ' + path + ' for upload (' + (error instanceof Error ? error.message : String(error)) + ')',
+      'onebot: cannot read ' + path + ' for upload (' + errorMessage(error) + ')',
     )
   })
   if (bytes.byteLength > MAX_INLINE_BYTES) {

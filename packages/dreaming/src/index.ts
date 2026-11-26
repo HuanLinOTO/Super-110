@@ -20,6 +20,7 @@ import type { MemoryStore } from '@super110/memory'
 import { applyChanges, parseChanges, renderChangelog, type AppliedChange } from './apply.ts'
 import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
 import { CHANGE_HEADING, renderDreamPrompt } from './prompt.ts'
+import { errorMessage } from '@super110/core'
 
 export * from './apply.ts'
 export * from './collect.ts'
@@ -194,7 +195,7 @@ export function startAutoDream(
     } catch (error: unknown) {
       // Thrown out of a timer callback this would take the process down, and
       // the reason would be a stack trace instead of a line about memory.
-      log('[dreaming] 检查失败：' + (error instanceof Error ? error.message : String(error)))
+      log('[dreaming] 检查失败：' + errorMessage(error))
       return
     }
     if (!autoDreamDue(state, now())) return
@@ -212,7 +213,7 @@ export function startAutoDream(
         log('[dreaming] 梦做完了：' + (applied > 0 ? '写入 ' + String(applied) + ' 条' : '没有可固化的'))
       })
       .catch((error: unknown) => {
-        log('[dreaming] 做梦失败：' + (error instanceof Error ? error.message : String(error)))
+        log('[dreaming] 做梦失败：' + errorMessage(error))
       })
       .finally(() => { running = false })
   }
@@ -660,7 +661,7 @@ export function apply(ctx: Context, config: Config): void {
   } catch (error) {
     // Dreaming is the side that may be unavailable (no seam, no session model);
     // the deployment keeps working and the log says why.
-    console.warn('[dreaming] mount failed: ' + (error instanceof Error ? error.message : String(error)))
+    console.warn('[dreaming] mount failed: ' + errorMessage(error))
   }
 }
 

@@ -1,6 +1,7 @@
 import { WorkerCreateSkippedError, type WorkerHandle, type WorkerJob, type WorkerSpawner } from '@super110/core'
 import { validateText, type NearBotBridge } from './source.ts'
 import { truncateUtf8 } from './worker.ts'
+import { errorMessage } from '@super110/core'
 
 function workerTitle(job: WorkerJob): string {
   const fallback = job.originalRequest?.trim() || job.goal.trim()
@@ -42,7 +43,7 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
         })
         if (notice.status !== 204) await this.bridge.fail(notice, 'Worker Session announcement')
       } catch (error) {
-        throw new WorkerCreateSkippedError(error instanceof Error ? error.message : String(error), { cause: error })
+        throw new WorkerCreateSkippedError(errorMessage(error), { cause: error })
       }
     }
     const response = await this.bridge.post('events', signal, 10_000, {

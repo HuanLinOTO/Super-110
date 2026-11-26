@@ -38,6 +38,7 @@ import {
 import { mergeFlow } from './flow.ts'
 import { sectionsOf, type TicketSections } from './views.ts'
 import { accept, parseCancel, parseSettingsWrite, reject, type Validated } from './validate.ts'
+import { errorMessage } from '@super110/core'
 
 /** A request body larger than this is refused rather than buffered. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -539,7 +540,7 @@ export function createPanel(options: PanelOptions): Panel {
           await service.reconnectSource(kind, instance)
           send(200, { ok: true })
         } catch (error) {
-          fail(400, error instanceof Error ? error.message : String(error))
+          fail(400, errorMessage(error))
         }
         return
       }
@@ -629,7 +630,7 @@ export function createPanel(options: PanelOptions): Panel {
             return { ...current, ...patch }
           })
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
+          const message = errorMessage(error)
           // 409 is the only answer that lets a client re-read and retry; anything
           // else is a rejected patch and retrying it unchanged cannot help.
           if (isConflict(error)) {
@@ -708,7 +709,7 @@ export function createPanel(options: PanelOptions): Panel {
         try {
           send(200, dreamView(await dreaming.run(true)))
         } catch (error) {
-          fail(500, error instanceof Error ? error.message : String(error))
+          fail(500, errorMessage(error))
         }
         return
       }
@@ -800,7 +801,7 @@ export function createPanel(options: PanelOptions): Panel {
       // Every branch above answers before it returns, so reaching here means the
       // service threw. Reporting it beats an empty socket the page cannot read.
       if (replied) return
-      fail(500, error instanceof Error ? error.message : String(error))
+      fail(500, errorMessage(error))
     }
   }
 

@@ -12,6 +12,7 @@
 import type { ThreadRef } from '../domain/model.ts'
 import { threadOwner } from '../domain/model.ts'
 import type { DeliverReceipt, OutboundMessage, Source } from '../source/contract.ts'
+import { errorMessage } from '../error.ts'
 
 /**
  * One delivery attempt, as an observer sees it.
@@ -117,7 +118,7 @@ export class SourceRouter {
         thread,
         message,
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
       })
       throw error
     }

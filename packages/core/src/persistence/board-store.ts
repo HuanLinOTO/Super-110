@@ -18,6 +18,7 @@ import type { Domain, DomainSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { ThreadRef, Ticket } from '../domain/model.ts'
 import { threadKey } from '../domain/model.ts'
 import { SEEN_DOMAIN, TICKET_DOMAIN, seenRecordKey, type SeenThread } from '../domain/store.ts'
+import { errorMessage } from '../error.ts'
 
 /** The one method this adapter needs from `ctx.storageDomain`. */
 interface FacilityLike {
@@ -31,10 +32,6 @@ export interface BoardPersistenceOptions {
   readonly botId?: string | undefined
   readonly legacy?: boolean | undefined
   readonly log: PersistenceLog
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export class BoardPersistence {
@@ -90,14 +87,14 @@ export class BoardPersistence {
       this.options.log('info', `ticket board persisted (${this.tickets.table('ticket').size} restored)`)
     } catch (error: unknown) {
       this.tickets = undefined
-      this.options.log('warn', 'ticket persistence unavailable: ' + describe(error))
+      this.options.log('warn', 'ticket persistence unavailable: ' + errorMessage(error))
     }
     try {
       this.seen = await facility.open({ ...SEEN_DOMAIN, name: this.domainName(SEEN_DOMAIN.name) })
       this.options.log('info', `conversations remembered (${this.seen.table('thread').size} restored)`)
     } catch (error: unknown) {
       this.seen = undefined
-      this.options.log('warn', 'conversation memory unavailable: ' + describe(error))
+      this.options.log('warn', 'conversation memory unavailable: ' + errorMessage(error))
     }
   }
 
@@ -111,7 +108,7 @@ export class BoardPersistence {
       } catch (error: unknown) {
         // A failed write must not stop the next one: the board in memory is
         // still the truth the bot is acting on.
-        this.options.log('error', `ticket "${ticket.id}" write failed: ` + describe(error))
+        this.options.log('error', `ticket "${ticket.id}" write failed: ` + errorMessage(error))
       }
     })
   }
@@ -132,7 +129,7 @@ export class BoardPersistence {
       try {
         await domain.table('ticket').deleteMany(ids)
       } catch (error: unknown) {
-        this.options.log('error', 'ticket purge failed: ' + describe(error))
+        this.options.log('error', 'ticket purge failed: ' + errorMessage(error))
       }
     })
     return this.chain
@@ -169,7 +166,7 @@ export class BoardPersistence {
       } catch (error: unknown) {
         // Losing a remembered address costs a "I cannot see that conversation"
         // later; it must not take the message being answered right now with it.
-        this.options.log('error', 'conversation "' + record.key + '" write failed: ' + describe(error))
+        this.options.log('error', 'conversation "' + record.key + '" write failed: ' + errorMessage(error))
       }
     })
   }

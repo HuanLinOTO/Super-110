@@ -14,8 +14,10 @@
  * @module @super110/core/dispatch/subagent-spawner
  */
 
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
@@ -59,7 +61,13 @@ export function flattenContent(blocks: readonly { type: string; text?: string }[
 }
 
 export class SubagentSpawner implements WorkerSpawner {
+  private readonly ticketsByChild = new Map<string, string>()
+
   constructor(private readonly options: SubagentSpawnerOptions) {}
+
+  ticketForWorker(sessionId: string): string | undefined {
+    return this.ticketsByChild.get(sessionId)
+  }
 
   async spawn(job: WorkerJob): Promise<WorkerHandle> {
     const parent = this.options.parent()
@@ -73,8 +81,11 @@ export class SubagentSpawner implements WorkerSpawner {
     mkdirSync(cwd, { recursive: true })
     const effort = (this.options.reasoningEffort?.() ?? '').trim()
 
+    const childId = brandString<SessionId>(randomUUID())
+    this.ticketsByChild.set(childId, job.ticketId)
     const activation = await this.options.ctx.subagents.startActivation({
       provider: 'spawn',
+      childId,
       label: job.goal.slice(0, 60),
       request: {
         cwd,
@@ -89,6 +100,9 @@ export class SubagentSpawner implements WorkerSpawner {
       // The result is collected here and delivered by this orchestrator, not
       // injected into the Super session's inbox: the ticket owns the outcome.
       delivery: 'caller',
+    }).catch((error: unknown) => {
+      this.ticketsByChild.delete(childId)
+      throw error
     })
 
     return {
@@ -100,7 +114,7 @@ export class SubagentSpawner implements WorkerSpawner {
           ...(settled.structured === undefined ? {} : { structured: settled.structured }),
           ...(settled.diagnostic === undefined ? {} : { diagnostic: settled.diagnostic }),
         }),
-      ),
+      ).finally(() => { this.ticketsByChild.delete(childId) }),
       dispose: () => activation.dispose(),
     }
   }

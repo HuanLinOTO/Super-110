@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { computerUseTool, Config as ComputerUseConfig, type Credential } from '@super110/computer-use'
-import { errorMessage, StandaloneWorkerAgent } from '@super110/core'
+import { errorMessage, renderUiInteraction, StandaloneWorkerAgent } from '@super110/core'
 import { DesktopRelay } from './desktop-relay.ts'
 import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
@@ -51,10 +51,22 @@ export function apply(ctx: Context, config: Config): void {
   if (!url || !token || !sessionId || !home) throw new Error('NearBot Worker runtime environment is incomplete')
   delete process.env.NEARBOT_WORKER_TOKEN
   const bridge = new NearBotBridge({ url, token })
+  let interactions = 0
   const computerUse = computerUseTool(config.computerUse, {
     baseURL: bridge.origin + '/v1',
     credential: gatewayCredential(bridge),
     outputDir: join(home, 'worker-workspace', 'screenshots'),
+    // Every run becomes Worker evidence on its own, so a verified interactive
+    // result never depends on the Worker remembering to publish it.
+    async record(run) {
+      const { name, body } = renderUiInteraction(++interactions, run)
+      try {
+        await worker.artifact(name, body)
+        if (run.status === 'completed') await worker.presentFile(run.screenshot, home)
+      } catch (error) {
+        warn('could not publish UI interaction evidence: ' + errorMessage(error))
+      }
+    },
   })
   const agent = new StandaloneWorkerAgent(ctx, sessionId, join(home, 'worker-workspace'), {
     sourceKind: NEARBOT_KIND, summary: 'NearBot Worker command',

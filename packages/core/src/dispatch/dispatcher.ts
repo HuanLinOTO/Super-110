@@ -33,6 +33,8 @@ export interface DispatchRequest {
   readonly title?: string
   /** Checks the delivered result must pass; the worker sees them in its task. */
   readonly acceptance?: readonly string[]
+  /** The deliverable is an interface a person operates. */
+  readonly interactive?: boolean
   readonly continuation?: WorkerTaskContinuation
 }
 
@@ -147,6 +149,7 @@ export class Dispatcher {
         ...(request.announcement === undefined ? {} : { announcement: request.announcement }),
         ...(request.title === undefined ? {} : { title: request.title }),
         ...(request.acceptance === undefined ? {} : { acceptance: [...request.acceptance] }),
+        ...(request.interactive === true ? { interactive: true as const } : {}),
         plan: task,
       },
       this.now,

@@ -112,6 +112,16 @@ describe('Dispatcher dispatch', () => {
       /【任务目标】\n找到移动端白屏的根因\n\n【验收标准】[^\n]*\n1\. 刷新后页面不再白屏\n2\. 在真实手机浏览器里打开首页验证/)
   })
 
+  it('asks an interactive ticket for a real interaction in the Worker task', async () => {
+    const h = harness(2, 16_000)
+    const { ticket } = await h.dispatcher.dispatch(request({ interactive: true }))
+    expect(ticket.interactive).toBe(true)
+    expect(h.spawner.jobs[0]?.task).toMatch(/【交互验收】\n[^\n]*computer_use/)
+    const plain = await h.dispatcher.dispatch(request())
+    expect(plain.ticket.interactive).toBeUndefined()
+    expect(h.spawner.jobs[1]?.task).not.toContain('【交互验收】')
+  })
+
   it('keeps the goal when supplemental context or its headings would exhaust the budget', async () => {
     const h = harness(2, 256)
     const original = 'x'.repeat(300)

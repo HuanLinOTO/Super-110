@@ -216,6 +216,8 @@ export const ticketSchema = z.object({
   originalRequest: z.string().optional(),
   announcement: z.string().optional(),
   title: z.string().optional(),
+  /** Checks the delivered result must pass, as the dispatcher wrote them. */
+  acceptance: z.array(z.string().min(1)).optional(),
   firstClarificationOffset: z.number().int().nonnegative().optional(),
   /** Worker session, retained so a restart can resume instead of restart. */
   workerSessionId: z.string().optional(),

@@ -149,7 +149,7 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @returns the task text.
  */
 export function buildWorkerTask(
-  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'>,
+  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'> & { readonly acceptance?: readonly string[] | undefined },
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
@@ -172,6 +172,7 @@ export function buildWorkerTask(
   const sections = ([
     ['【用户原话】', original, true],
     ['【任务目标】', ticket.goal, true],
+    ['【验收标准】交付前逐条自查，并在结论里说明每条如何验证：', ticket.acceptance?.map((criterion, index) => `${index + 1}. ${criterion}`).join('\n'), true],
     ['上一轮的请求：', prior?.request, false],
     ['上一轮的 Worker 结果：', prior?.result, false],
     ['上一轮的澄清问答：', prior?.clarifications, false],

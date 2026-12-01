@@ -103,6 +103,15 @@ describe('Dispatcher dispatch', () => {
     expect(h.spawner.jobs[0]?.task).toMatch(/【用户原话】\n检+…\n\n【任务目标】\n找到移动端白屏的根因/)
   })
 
+  it('keeps acceptance criteria on the ticket and lists them after the goal in the Worker task', async () => {
+    const h = harness(2, 16_000)
+    const acceptance = ['刷新后页面不再白屏', '在真实手机浏览器里打开首页验证']
+    const { ticket } = await h.dispatcher.dispatch(request({ acceptance }))
+    expect(ticket.acceptance).toEqual(acceptance)
+    expect(h.spawner.jobs[0]?.task).toMatch(
+      /【任务目标】\n找到移动端白屏的根因\n\n【验收标准】[^\n]*\n1\. 刷新后页面不再白屏\n2\. 在真实手机浏览器里打开首页验证/)
+  })
+
   it('keeps the goal when supplemental context or its headings would exhaust the budget', async () => {
     const h = harness(2, 256)
     const original = 'x'.repeat(300)

@@ -1642,6 +1642,7 @@ export class Orchestrator {
       id: ticket.id,
       revision: ticket.revision,
       goal: ticket.goal,
+      ...(ticket.acceptance === undefined ? {} : { acceptance: [...ticket.acceptance] }),
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
       priority: ticket.priority,
       status: ticket.status,

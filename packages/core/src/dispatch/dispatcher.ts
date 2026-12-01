@@ -31,6 +31,8 @@ export interface DispatchRequest {
   readonly originalRequest?: string
   readonly announcement?: string
   readonly title?: string
+  /** Checks the delivered result must pass; the worker sees them in its task. */
+  readonly acceptance?: readonly string[]
   readonly continuation?: WorkerTaskContinuation
 }
 
@@ -144,6 +146,7 @@ export class Dispatcher {
         ...(request.originalRequest === undefined ? {} : { originalRequest: request.originalRequest }),
         ...(request.announcement === undefined ? {} : { announcement: request.announcement }),
         ...(request.title === undefined ? {} : { title: request.title }),
+        ...(request.acceptance === undefined ? {} : { acceptance: [...request.acceptance] }),
         plan: task,
       },
       this.now,

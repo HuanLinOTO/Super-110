@@ -4,7 +4,9 @@
  * A screenshot or a passing unit test does not show that an app responds to a
  * person; a computer-use run that clicked through it does. The Worker side
  * renders each run as a text artifact with this shape, and the Bot accepts an
- * interactive ticket as verified only when it cites a completed one.
+ * interactive ticket as verified only when it cites a completed one. Only the
+ * Worker runtime writes these names: the Worker's own artifact tool refuses
+ * them, so the model cannot forge a record.
  */
 export const UI_INTERACTION_PREFIX = 'ui-interaction-'
 
@@ -30,10 +32,13 @@ function truncate(text: string, limit: number): string {
   return kept + '…'
 }
 
-/** Renders one run; the task and report are capped so the artifact fits any transport limit. */
-export function renderUiInteraction(sequence: number, record: UiInteractionRecord): { name: string; body: string } {
+/**
+ * Renders one run; the task and report are capped so the artifact fits any
+ * transport limit. `id` must be unique within the Worker Session.
+ */
+export function renderUiInteraction(id: string, record: UiInteractionRecord): { name: string; body: string } {
   return {
-    name: `${UI_INTERACTION_PREFIX}${sequence}.md`,
+    name: `${UI_INTERACTION_PREFIX}${id}.md`,
     body: [
       '# UI interaction',
       '',
@@ -51,9 +56,13 @@ export function renderUiInteraction(sequence: number, record: UiInteractionRecor
   }
 }
 
-/** True for a rendered run that finished its task with at least one real action. */
+/**
+ * True for a rendered run that finished its task with at least one real
+ * action. Only the header is read, so task or report text cannot pass for it.
+ */
 export function isCompletedUiInteraction(artifact: { readonly name: string; readonly body: string }): boolean {
   if (!artifact.name.startsWith(UI_INTERACTION_PREFIX)) return false
-  const actions = /^actions: (\d+)$/mu.exec(artifact.body)
-  return /^status: completed$/mu.test(artifact.body) && actions !== null && Number(actions[1]) > 0
+  const [title, blank, status, actions] = artifact.body.split('\n', 4)
+  const count = /^actions: (\d+)$/u.exec(actions ?? '')
+  return title === '# UI interaction' && blank === '' && status === 'status: completed' && count !== null && Number(count[1]) > 0
 }

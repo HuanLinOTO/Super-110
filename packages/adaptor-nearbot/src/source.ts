@@ -339,8 +339,10 @@ export class NearBotBridge {
    * Ask the owner for a named credential. `unavailable` means this Control
    * stores no credentials, so the Worker has to ask in words instead.
    */
-  async requestCredential(name: string, instructions: string, signal?: AbortSignal): Promise<'pending' | 'provided' | 'unavailable'> {
-    const response = await this.post('events', signal, 10_000, { type: 'credential.request', name, body: instructions })
+  async requestCredential(name: string, instructions: string, replace = false, signal?: AbortSignal): Promise<'pending' | 'provided' | 'unavailable'> {
+    const response = await this.post('events', signal, 10_000, {
+      type: 'credential.request', name, body: instructions, ...(replace ? { replace: true } : {}),
+    })
     if (response.status === 503) {
       await response.body?.cancel()
       return 'unavailable'

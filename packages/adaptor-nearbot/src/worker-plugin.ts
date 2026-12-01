@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { computerUseTool, Config as ComputerUseConfig, type Credential } from '@super110/computer-use'
-import { errorMessage, renderUiInteraction, StandaloneWorkerAgent } from '@super110/core'
+import { errorMessage, renderUiInteraction, StandaloneWorkerAgent, UI_INTERACTION_PREFIX } from '@super110/core'
 import { CREDENTIAL_NAME, storeCredential } from './credentials.ts'
 import { DesktopRelay } from './desktop-relay.ts'
 import { installMemory } from './memory.ts'
@@ -60,7 +60,7 @@ export function apply(ctx: Context, config: Config): void {
     // Every run becomes Worker evidence on its own, so a verified interactive
     // result never depends on the Worker remembering to publish it.
     async record(run) {
-      const { name, body } = renderUiInteraction(++interactions, run)
+      const { name, body } = renderUiInteraction(`${Date.now()}-${++interactions}`, run)
       try {
         await worker.artifact(name, body)
         if (run.status === 'completed') await worker.presentFile(run.screenshot, home)
@@ -86,13 +86,14 @@ export function apply(ctx: Context, config: Config): void {
       parameters: {
         name: { type: 'string', required: true, description: 'Environment variable name in UPPER_SNAKE_CASE, e.g. CLOUDFLARE_API_TOKEN.' },
         instructions: { type: 'string', required: true, description: "Where and how the owner obtains it, with the permissions it needs, in the owner's language. At most 2,000 bytes." },
+        replace: { type: 'boolean', description: 'Set true when the service rejected the stored value, to ask the owner for a new one.' },
       },
       output: jsonOutput,
-      async execute({ name, instructions }) {
+      async execute({ name, instructions, replace }) {
         const variable = name.trim()
         if (!CREDENTIAL_NAME.test(variable)) return { ok: false, error: 'Use an UPPER_SNAKE_CASE name such as CLOUDFLARE_API_TOKEN.' }
         try {
-          const status = await bridge.requestCredential(variable, instructions.trim())
+          const status = await bridge.requestCredential(variable, instructions.trim(), replace === true)
           if (status === 'unavailable') return { ok: false, error: 'This NearBot does not store credentials. Ask the owner how they want to provide it.' }
           return { ok: true, status }
         } catch (error) {
@@ -130,6 +131,9 @@ export function apply(ctx: Context, config: Config): void {
       },
       output: jsonOutput,
       async execute({ name, body }) {
+        if (name.trim().startsWith(UI_INTERACTION_PREFIX)) {
+          return { ok: false, error: 'ui-interaction records are written by computer_use itself. Run computer_use to produce one.' }
+        }
         try {
           await worker.artifact(name, body)
           return { ok: true }

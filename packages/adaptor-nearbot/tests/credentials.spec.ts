@@ -53,6 +53,8 @@ it('requests a credential by name and reports whether the owner must still provi
     method: 'POST', url: '/api/bridge/events',
     body: { type: 'credential.request', name: 'NETLIFY_TOKEN', body: 'Create a personal access token.' },
   }])
+  await bridge.requestCredential('NETLIFY_TOKEN', 'The stored token expired.', true)
+  expect(seen[1]?.body).toEqual({ type: 'credential.request', name: 'NETLIFY_TOKEN', body: 'The stored token expired.', replace: true })
   const unconfigured = await control({ 'POST /api/bridge/events': { status: 503, body: { error: 'credential storage is not configured' } } })
   await expect(unconfigured.bridge.requestCredential('NETLIFY_TOKEN', 'x')).resolves.toBe('unavailable')
 })

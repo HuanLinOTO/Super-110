@@ -4,6 +4,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { computerUseTool, Config as ComputerUseConfig, type Credential } from '@super110/computer-use'
 import { errorMessage, renderUiInteraction, StandaloneWorkerAgent } from '@super110/core'
+import { CREDENTIAL_NAME, storeCredential } from './credentials.ts'
 import { DesktopRelay } from './desktop-relay.ts'
 import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
@@ -77,6 +78,49 @@ export function apply(ctx: Context, config: Config): void {
       if (agentId !== sessionId || path === undefined) throw new Error('A file path from this Worker Session is required')
       return worker.presentFile(path, home, signal)
     }, true))
+    scope.tools.register(defineTool({
+      name: 'super110_nearbot_request_credential',
+      description: 'Ask the owner for a secret this task needs (API token, account ID, password) instead of asking for it in a message. ' +
+        'The owner gets a form in Needs you; the value is stored encrypted and never shown to you. Afterwards report the task as blocked, ' +
+        'saying which credential you are waiting for. If it was already provided, load it right away with super110_nearbot_load_credential.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Environment variable name in UPPER_SNAKE_CASE, e.g. CLOUDFLARE_API_TOKEN.' },
+        instructions: { type: 'string', required: true, description: "Where and how the owner obtains it, with the permissions it needs, in the owner's language. At most 2,000 bytes." },
+      },
+      output: jsonOutput,
+      async execute({ name, instructions }) {
+        const variable = name.trim()
+        if (!CREDENTIAL_NAME.test(variable)) return { ok: false, error: 'Use an UPPER_SNAKE_CASE name such as CLOUDFLARE_API_TOKEN.' }
+        try {
+          const status = await bridge.requestCredential(variable, instructions.trim())
+          if (status === 'unavailable') return { ok: false, error: 'This NearBot does not store credentials. Ask the owner how they want to provide it.' }
+          return { ok: true, status }
+        } catch (error) {
+          return { ok: false, error: errorMessage(error) }
+        }
+      },
+    }))
+    scope.tools.register(defineTool({
+      name: 'super110_nearbot_load_credential',
+      description: 'Write a credential the owner provided into an owner-only env file in this sandbox. Returns the file path and how to use it, never the value. ' +
+        'Source the file in the same shell command that needs it, e.g. `. <file> && wrangler pages deploy`. Never print, echo, log or commit the value.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'The UPPER_SNAKE_CASE name used in super110_nearbot_request_credential.' },
+      },
+      output: jsonOutput,
+      async execute({ name }) {
+        const variable = name.trim()
+        if (!CREDENTIAL_NAME.test(variable)) return { ok: false, error: 'Use an UPPER_SNAKE_CASE name such as CLOUDFLARE_API_TOKEN.' }
+        try {
+          const value = await bridge.credential(variable)
+          if (value === undefined) return { ok: false, error: `The owner has not provided ${variable} yet.` }
+          const file = await storeCredential(join(home, 'credentials'), variable, value)
+          return { ok: true, name: variable, file, usage: `. ${file} && <command that reads $${variable}>` }
+        } catch (error) {
+          return { ok: false, error: errorMessage(error) }
+        }
+      },
+    }))
     scope.tools.register(defineTool({
       name: 'super110_nearbot_artifact',
       description: 'Publish a UTF-8 text artifact to the Worker Session. Use a descriptive filename, e.g. findings.md.',

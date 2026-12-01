@@ -74,13 +74,18 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     await response.body?.cancel()
   }
 
-  async askPerson(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<void> {
+  async askPerson(sessionId: string, resultId: string, body: string, thread: ThreadRef, options: readonly string[] = []): Promise<void> {
     if (thread.source !== NEARBOT_KIND || thread.channel !== 'session' || thread.botId !== this.botId) {
       throw new Error('A NearBot owner conversation is required for Needs you')
     }
-    const response = await this.bridge.post('events', undefined, 10_000, {
-      type: 'worker.session.question', sessionId, resultId, body: validateText(body, 'Worker question'),
-    })
+    const event = { type: 'worker.session.question', sessionId, resultId, body: validateText(body, 'Worker question') }
+    let response = await this.bridge.post('events', undefined, 10_000, options.length === 0 ? event : { ...event, options })
+    if (options.length > 0 && response.status === 400) {
+      // A Control release without suggested answers rejects the unknown field; the question itself still applies.
+      const problem = await response.json().catch(() => undefined) as { error?: string } | undefined
+      if (problem?.error !== 'invalid JSON body') throw new Error('NearBot Worker question returned HTTP 400')
+      response = await this.bridge.post('events', undefined, 10_000, event)
+    }
     if (!response.ok) await this.bridge.fail(response, 'Worker question')
     await response.body?.cancel()
   }

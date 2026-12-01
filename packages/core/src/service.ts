@@ -31,6 +31,7 @@ import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact, WorkerFile } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
+import { isCompletedUiInteraction } from './domain/ui-evidence.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
@@ -407,7 +408,7 @@ export class Orchestrator {
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
         if (this.spawner.askPerson !== undefined) {
-          agentCtx.tools.register(askPersonTool((id, question) => this.askPerson(id, question)))
+          agentCtx.tools.register(askPersonTool((id, question, options) => this.askPerson(id, question, options)))
         }
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
@@ -1301,7 +1302,7 @@ export class Orchestrator {
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
   }
 
-  private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
+  private async askPerson(id: string, question: string, options: readonly string[]): Promise<{ ok: boolean; message?: string }> {
     const ticket = this.board.get(id)
     const report = ticket?.reports.at(-1)
     const owner = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
@@ -1313,6 +1314,10 @@ export class Orchestrator {
     if (this.spawner.taskByteLimit !== undefined && Buffer.byteLength(question) > this.spawner.taskByteLimit) {
       return { ok: false, message: '问题太长，请缩短后再发。' }
     }
+    if (options.length > 6 || new Set(options).size !== options.length ||
+        options.some((option) => option === '' || Buffer.byteLength(option) > 200)) {
+      return { ok: false, message: '备选回答最多 6 项，不能为空或重复，每项不超过 200 字节。' }
+    }
     const { workerSessionId, workerResultId } = ticket
     const { thread } = owner
     try {
@@ -1320,7 +1325,7 @@ export class Orchestrator {
         this.board.expectFollowup(thread, { id, question: { ...report, text: question }, resultId: workerResultId })
       }
       await this.persistence.flush()
-      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
+      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread, options)
       return { ok: true }
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
@@ -1638,6 +1643,7 @@ export class Orchestrator {
       id: ticket.id,
       revision: ticket.revision,
       goal: ticket.goal,
+      ...(ticket.acceptance === undefined ? {} : { acceptance: [...ticket.acceptance] }),
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
       priority: ticket.priority,
       status: ticket.status,
@@ -1777,6 +1783,11 @@ export class Orchestrator {
       ])
       const available = new Set(evidenceByTicket.flat())
       const cited = review.evidence ?? []
+      const missingInteraction = review.verdict === 'verified' && ready.some((ticket) => ticket.interactive &&
+        !(ticket.workerArtifacts ?? []).some((artifact) => isCompletedUiInteraction(artifact) && cited.includes(scope(ticket, artifact.name))))
+      if (missingInteraction) {
+        return { ok: false, reason: 'verification-interaction', message: '这是交互类任务：标 verified 必须引用一份 status 为 completed 的 ui-interaction 记录，证明 Worker 在真实浏览器里实际操作过。没有就让 Worker 用 computer_use 补做，或填写 unverified。' } as const
+      }
       if (cited.some((item) => !available.has(item)) ||
           (review.verdict === 'verified' && ready.some((ticket, index) =>
             ticket.workerResultId !== undefined && !evidenceByTicket[index]!.some((item) => cited.includes(item))))) {

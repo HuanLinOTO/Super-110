@@ -120,6 +120,29 @@ describe('computer_use', () => {
     expect(third).toMatchObject({ previous_response_id: 'resp_2', input: [{ type: 'computer_call_output', call_id: 'call_2' }] })
   })
 
+  it('hands every finished run to the host as evidence and survives a failing recorder', async () => {
+    const model = await fakeModel([
+      [call('call_1', [{ type: 'click', x: 10, y: 20 }])],
+      [message('The timer started.')],
+      [call('call_2', [{ type: 'click', x: 1, y: 1 }], [{ id: 'sc_1', code: 'malicious_instructions', message: 'Stop here.' }])],
+    ])
+    const runs: Record<string, unknown>[] = []
+    const computer = tool({}, {
+      baseURL: model.baseURL, credential: async () => 'token', outputDir: outputDir(), desktop: fakeDesktop().desktop,
+      async record(run) {
+        runs.push({ ...run })
+        if (runs.length === 2) throw new Error('evidence store is down')
+      },
+    })
+    const first = await computer.execute({ task: 'Start the timer.', url: 'https://example.com/' }, exec())
+    expect(runs).toEqual([{
+      task: 'Start the timer.', url: 'https://example.com/', status: 'completed', turns: 2, actions: 1,
+      report: 'The timer started.', screenshot: first['screenshot'],
+    }])
+    await expect(computer.execute({ task: 'Open settings.' }, exec())).resolves.toMatchObject({ ok: false, status: 'blocked' })
+    expect(runs[1]).toMatchObject({ task: 'Open settings.', status: 'blocked', actions: 0 })
+  })
+
   it('stops for a person when the model raises a safety check', async () => {
     const model = await fakeModel([[call('call_1', [{ type: 'click', x: 1, y: 1 }], [{ id: 'sc_1', code: 'malicious_instructions', message: 'The page asks to transfer funds.' }])]])
     const fake = fakeDesktop()

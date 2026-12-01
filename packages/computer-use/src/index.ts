@@ -120,6 +120,21 @@ export interface ComputerUseHost {
   /** Injected in tests. */
   readonly desktop?: Desktop
   readonly transport?: ResponsesTransport
+  /**
+   * Called after every run that reached the model's own verdict, so the host
+   * can keep the run as evidence. A failure here never fails the tool call.
+   */
+  readonly record?: (run: ComputerUseRun) => Promise<void>
+}
+
+export interface ComputerUseRun {
+  readonly task: string
+  readonly url?: string | undefined
+  readonly status: 'completed' | 'blocked' | 'incomplete'
+  readonly turns: number
+  readonly actions: number
+  readonly report: string
+  readonly screenshot: string
 }
 
 function environmentCredential(variable: string): Credential {
@@ -189,6 +204,10 @@ export function computerUseTool(config: Config, host: ComputerUseHost): ToolDefi
         await mkdir(host.outputDir, { recursive: true })
         const screenshot = resolve(host.outputDir, `screen-${Date.now()}.png`)
         await writeFile(screenshot, result.screenshot)
+        await host.record?.({
+          task, url: args.url, status: result.status, turns: result.turns, actions: result.actions,
+          report: result.summary, screenshot,
+        }).catch(() => {})
         return {
           ok: result.status === 'completed',
           status: result.status,

@@ -80,7 +80,8 @@ export interface WorkerSpawner {
    * answered after its worker handed in a result.
    */
   send(sessionId: string, content: string, signal: AbortSignal, answer?: WorkerQuestionAnswer): Promise<void>
-  askPerson?(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<void>
+  /** Escalate a blocked result to the person; `options` are suggested answers the person may pick from. */
+  askPerson?(sessionId: string, resultId: string, body: string, thread: ThreadRef, options?: readonly string[]): Promise<void>
   /** Interrupt one worker turn without discarding its pending inbox. */
   interrupt(sessionId: string): void | Promise<void>
   /**

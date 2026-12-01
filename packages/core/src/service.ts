@@ -407,7 +407,7 @@ export class Orchestrator {
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
         if (this.spawner.askPerson !== undefined) {
-          agentCtx.tools.register(askPersonTool((id, question) => this.askPerson(id, question)))
+          agentCtx.tools.register(askPersonTool((id, question, options) => this.askPerson(id, question, options)))
         }
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
@@ -1301,7 +1301,7 @@ export class Orchestrator {
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
   }
 
-  private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
+  private async askPerson(id: string, question: string, options: readonly string[]): Promise<{ ok: boolean; message?: string }> {
     const ticket = this.board.get(id)
     const report = ticket?.reports.at(-1)
     const owner = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
@@ -1313,6 +1313,10 @@ export class Orchestrator {
     if (this.spawner.taskByteLimit !== undefined && Buffer.byteLength(question) > this.spawner.taskByteLimit) {
       return { ok: false, message: '问题太长，请缩短后再发。' }
     }
+    if (options.length > 6 || new Set(options).size !== options.length ||
+        options.some((option) => option === '' || Buffer.byteLength(option) > 200)) {
+      return { ok: false, message: '备选回答最多 6 项，不能为空或重复，每项不超过 200 字节。' }
+    }
     const { workerSessionId, workerResultId } = ticket
     const { thread } = owner
     try {
@@ -1320,7 +1324,7 @@ export class Orchestrator {
         this.board.expectFollowup(thread, { id, question: { ...report, text: question }, resultId: workerResultId })
       }
       await this.persistence.flush()
-      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
+      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread, options)
       return { ok: true }
     } catch (error) {
       return { ok: false, message: errorMessage(error) }

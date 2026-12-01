@@ -474,8 +474,8 @@ describe('reply routing when several conversations wait', () => {
     const board = h.service['board']
     const question = { kind: 'blocked', text: 'Which theme?', at: Date.now() } as const
     const request = { ...answer, replyToMessageId: 'game' }
-    const failed = renderUiInteraction(1, { task: 'Play one round.', status: 'incomplete', turns: 9, actions: 9, report: 'Start did nothing.' })
-    const played = renderUiInteraction(2, { task: 'Play one round.', status: 'completed', turns: 4, actions: 3, report: 'Scored 312 ms.' })
+    const failed = renderUiInteraction('1', { task: 'Play one round.', status: 'incomplete', turns: 9, actions: 9, report: 'Start did nothing.' })
+    const played = renderUiInteraction('2', { task: 'Play one round.', status: 'completed', turns: 4, actions: 3, report: 'Scored 312 ms.' })
     board.create({
       id: 'game', goal: 'Reaction game', status: 'open', priority: 'normal', budget: { maxTurns: 30, wallMs: 600_000 },
       threads: [{ key: threadKey(request), thread: request, awaitingFollowup: question }],

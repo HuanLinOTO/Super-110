@@ -148,8 +148,13 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @param trigger - the message that started it, if it started one.
  * @returns the task text.
  */
+const INTERACTIVE_CHECK = '交付物是需要人操作的界面或应用。完工前必须用 computer_use 在真实浏览器里走通一遍关键操作路径（例如点击主按钮并确认界面状态随之变化），确认没有报错；截图、单元测试或命令自述都不能代替这一步。computer_use 的运行记录会自动作为证据发布。'
+
 export function buildWorkerTask(
-  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'> & { readonly acceptance?: readonly string[] | undefined },
+  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'> & {
+    readonly acceptance?: readonly string[] | undefined
+    readonly interactive?: boolean | undefined
+  },
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
@@ -173,6 +178,7 @@ export function buildWorkerTask(
     ['【用户原话】', original, true],
     ['【任务目标】', ticket.goal, true],
     ['【验收标准】交付前逐条自查，并在结论里说明每条如何验证：', ticket.acceptance?.map((criterion, index) => `${index + 1}. ${criterion}`).join('\n'), true],
+    ['【交互验收】', ticket.interactive ? INTERACTIVE_CHECK : undefined, true],
     ['上一轮的请求：', prior?.request, false],
     ['上一轮的 Worker 结果：', prior?.result, false],
     ['上一轮的澄清问答：', prior?.clarifications, false],

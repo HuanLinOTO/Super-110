@@ -31,6 +31,7 @@ import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact, WorkerFile } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
+import { isCompletedUiInteraction } from './domain/ui-evidence.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
@@ -1782,6 +1783,11 @@ export class Orchestrator {
       ])
       const available = new Set(evidenceByTicket.flat())
       const cited = review.evidence ?? []
+      const missingInteraction = review.verdict === 'verified' && ready.some((ticket) => ticket.interactive &&
+        !(ticket.workerArtifacts ?? []).some((artifact) => isCompletedUiInteraction(artifact) && cited.includes(scope(ticket, artifact.name))))
+      if (missingInteraction) {
+        return { ok: false, reason: 'verification-interaction', message: '这是交互类任务：标 verified 必须引用一份 status 为 completed 的 ui-interaction 记录，证明 Worker 在真实浏览器里实际操作过。没有就让 Worker 用 computer_use 补做，或填写 unverified。' } as const
+      }
       if (cited.some((item) => !available.has(item)) ||
           (review.verdict === 'verified' && ready.some((ticket, index) =>
             ticket.workerResultId !== undefined && !evidenceByTicket[index]!.some((item) => cited.includes(item))))) {

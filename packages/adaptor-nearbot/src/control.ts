@@ -215,16 +215,24 @@ export class NearBotControl {
           if (revision >= ticket.revision) continue
           revisions.set(ticket.id, revision)
           try {
-            const result = await this.bridge.post('events', signal, 10_000, {
+            const workerTask = {
+              ticketId: ticket.id, revision: ticket.revision, goal: truncateUtf8(ticket.goal),
+              status: ticket.status === 'ended' ? 'ended' : ticket.stage,
+              createdAt: new Date(ticket.createdAt).toISOString(),
+              updatedAt: new Date(ticket.updatedAt).toISOString(),
+              ...(ticket.workerSessionId === undefined ? {} : { sessionId: ticket.workerSessionId }),
+            }
+            const acceptance = ticket.acceptance?.slice(0, 10).map((criterion) => truncateUtf8(criterion, 500))
+            let result = await this.bridge.post('events', signal, 10_000, {
               type: 'worker.task.update', botId,
-              workerTask: {
-                ticketId: ticket.id, revision: ticket.revision, goal: truncateUtf8(ticket.goal),
-                status: ticket.status === 'ended' ? 'ended' : ticket.stage,
-                createdAt: new Date(ticket.createdAt).toISOString(),
-                updatedAt: new Date(ticket.updatedAt).toISOString(),
-                ...(ticket.workerSessionId === undefined ? {} : { sessionId: ticket.workerSessionId }),
-              },
+              workerTask: acceptance === undefined ? workerTask : { ...workerTask, acceptance },
             })
+            if (acceptance !== undefined && result.status === 400) {
+              // A Control release without acceptance criteria rejects the field; the task itself still publishes.
+              const problem = await result.json().catch(() => undefined) as { error?: string } | undefined
+              if (problem?.error !== 'invalid JSON body') throw new Error('NearBot Worker task update returned HTTP 400')
+              result = await this.bridge.post('events', signal, 10_000, { type: 'worker.task.update', botId, workerTask })
+            }
             if (result.status !== 204) await this.bridge.fail(result, 'Worker task update')
             revisions.set(ticket.id, ticket.revision)
           } catch (error) {

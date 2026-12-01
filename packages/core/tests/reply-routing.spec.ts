@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from '../src/index.ts'
 import { replyAddress, threadKey, type ThreadRef } from '../src/domain/model.ts'
 import { renderInbound } from '../src/prompt/persona.ts'
+import { renderUiInteraction } from '../src/domain/ui-evidence.ts'
 import type { InboundEvent, OutboundMessage, SourceFactory, SourceHost } from '../src/source/contract.ts'
 import { Orchestrator } from '../src/service.ts'
 
@@ -464,6 +465,39 @@ describe('reply routing when several conversations wait', () => {
     expect(await h.reply.execute({ ...reply, verified_evidence: ['tk-1:findings.md', 'tk-2:findings.md'] }))
       .toMatchObject({ ok: true })
     expect(ids.map((id) => board.get(id)?.status)).toEqual(['ended', 'ended'])
+  })
+
+  it('verifies an interactive result only with a completed UI interaction record', async () => {
+    const h = await readyWith({ listenMode: 'denylist', listen: [] }, undefined, 'nearbot')
+    const answer: ThreadRef = { source: 'nearbot', instance: 'default', channel: 'session', channelId: 'chat', replyToMessageId: 'answer' }
+    await h.service.ingest('nearbot', 'default', event(answer, { eventId: 'answer' }))
+    const board = h.service['board']
+    const question = { kind: 'blocked', text: 'Which theme?', at: Date.now() } as const
+    const request = { ...answer, replyToMessageId: 'game' }
+    const failed = renderUiInteraction('1', { task: 'Play one round.', status: 'incomplete', turns: 9, actions: 9, report: 'Start did nothing.' })
+    const played = renderUiInteraction('2', { task: 'Play one round.', status: 'completed', turns: 4, actions: 3, report: 'Scored 312 ms.' })
+    board.create({
+      id: 'game', goal: 'Reaction game', status: 'open', priority: 'normal', budget: { maxTurns: 30, wallMs: 600_000 },
+      threads: [{ key: threadKey(request), thread: request, awaitingFollowup: question }],
+      originTriggerId: 'game', workerResultId: 'game', workerQuestionResultId: 'game', interactive: true,
+      clarificationDelivery: { thread: answer, planOffset: 0 },
+      workerArtifacts: [{ name: 'notes.md', body: 'Built the page.' }, failed, played],
+    })
+    board.acceptFollowup('game')
+    board.update('game', (ticket) => ({ ...ticket, workerQuestionResultId: undefined }))
+    board.report('game', { kind: 'ready', text: 'The game is live.', at: Date.now() })
+    const reply = {
+      to: replyAddress(answer), text: 'The game is live.', ticket_id: 'game',
+      verification_verdict: 'verified', verification_notes: 'Played a round in the browser.',
+    }
+    expect(await h.reply.execute({ ...reply, verified_evidence: ['notes.md'] }))
+      .toMatchObject({ ok: false, reason: 'verification-interaction' })
+    expect(await h.reply.execute({ ...reply, verified_evidence: [failed.name] }))
+      .toMatchObject({ ok: false, reason: 'verification-interaction' })
+    expect(h.delivered).toHaveLength(0)
+    expect(await h.reply.execute({ ...reply, verified_evidence: ['notes.md', played.name] }))
+      .toMatchObject({ ok: true })
+    expect(board.get('game')?.status).toBe('ended')
   })
 
   it('closes the original ticket by delivering the result to the command answering its clarification', async () => {

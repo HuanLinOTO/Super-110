@@ -21,12 +21,12 @@
     "build": "tsc -b"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-system-prompt": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-system-prompt": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.3"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

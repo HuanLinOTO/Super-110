@@ -3,9 +3,11 @@
  *
  * Two facts about `ctx.subagents` shape this file and nothing here is incidental:
  *
- * - `request.signal` is the **canonical cancellation channel**. Passing the tool
- *   call's `exec.signal` would cancel the worker the moment a person speaks, so
- *   the only signal that ever reaches this method is the ticket's own controller.
+ * - an activation spec's `signal` owns cancellation only before publication.
+ *   Passing the tool call's `exec.signal` would cancel startup the moment a
+ *   person speaks, so the only signal that ever reaches this method is the
+ *   ticket's own controller; after publication the same signal disposes the
+ *   activation.
  * - `provider: 'spawn'` is the only backend that accepts an independent
  *   `agentPreset`, which is how a worker gets work tools while the Super session
  *   is denied them. `fork` would inherit the parent's assembly and hand the
@@ -87,15 +89,13 @@ export class SubagentSpawner implements WorkerSpawner {
       provider: 'spawn',
       childId,
       label: job.goal.slice(0, 60),
-      request: {
-        cwd,
-        agentPreset: this.options.agentPreset,
-        prompt: [{ type: 'text', text: job.task }],
-        parent,
-        ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
-      },
-      // The ticket's signal, never the turn's. It is the activation's canonical
-      // cancellation channel, so it belongs on the spec, not inside `request`.
+      cwd,
+      agentPreset: this.options.agentPreset,
+      prompt: [{ type: 'text', text: job.task }],
+      parent,
+      ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
+      // The ticket's signal, never the turn's. The activation spec uses it only
+      // until publication; below it keeps meaning cancellation for the live run.
       signal: job.signal,
       // The result is collected here and delivered by this orchestrator, not
       // injected into the Super session's inbox: the ticket owns the outcome.
@@ -104,6 +104,8 @@ export class SubagentSpawner implements WorkerSpawner {
       this.ticketsByChild.delete(childId)
       throw error
     })
+    const dispose = sharedDispose(activation)
+    disposeOnAbort(job.signal, activation, dispose)
 
     return {
       sessionId: String(activation.childId),
@@ -115,7 +117,7 @@ export class SubagentSpawner implements WorkerSpawner {
           ...(settled.diagnostic === undefined ? {} : { diagnostic: settled.diagnostic }),
         }),
       ).finally(() => { this.ticketsByChild.delete(childId) }),
-      dispose: () => activation.dispose(),
+      dispose,
     }
   }
 
@@ -142,21 +144,22 @@ export class SubagentSpawner implements WorkerSpawner {
     mkdirSync(cwd, { recursive: true })
     const effort = (this.options.reasoningEffort?.() ?? '').trim()
 
+    const signal = job.signal ?? new AbortController().signal
     const activation = await this.options.ctx.subagents.startActivation({
       provider: 'spawn',
       label: job.label.slice(0, 60),
-      request: {
-        cwd,
-        agentPreset: this.options.agentPreset,
-        prompt: [{ type: 'text', text: job.task }],
-        parent,
-        ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
-      },
-      // Required by the activation spec, not by this method: a run nobody asked
-      // for still needs a cancellation channel, and the caller may have one.
-      signal: job.signal ?? new AbortController().signal,
+      cwd,
+      agentPreset: this.options.agentPreset,
+      prompt: [{ type: 'text', text: job.task }],
+      parent,
+      ...effort === '' ? {} : { agentOptions: { reasoningEffort: effort as never } },
+      // Required by the activation spec even when the caller has no cancellation
+      // channel of its own.
+      signal,
       delivery: 'caller',
     })
+    const dispose = sharedDispose(activation)
+    disposeOnAbort(signal, activation, dispose)
 
     try {
       const settled = await activation.result
@@ -166,7 +169,7 @@ export class SubagentSpawner implements WorkerSpawner {
         ...(settled.diagnostic === undefined ? {} : { reason: settled.diagnostic }),
       }
     } finally {
-      await activation.dispose().catch(() => undefined)
+      await dispose().catch(() => undefined)
     }
   }
 
@@ -224,6 +227,28 @@ export class SubagentSpawner implements WorkerSpawner {
       return false
     }
   }
+}
+
+/** Make activation disposal idempotent; cancellation and teardown can race. */
+function sharedDispose(activation: { dispose(): Promise<void> }): () => Promise<void> {
+  let disposal: Promise<void> | undefined
+  return () => {
+    disposal ??= activation.dispose()
+    return disposal
+  }
+}
+
+/** Keep the caller's cancellation meaningful after activation publication. */
+function disposeOnAbort(signal: AbortSignal, activation: { result: Promise<unknown> }, dispose: () => Promise<void>): void {
+  const onAbort = (): void => {
+    void dispose().catch(() => undefined)
+  }
+  const cleanup = (): void => {
+    signal.removeEventListener('abort', onAbort)
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  void activation.result.then(cleanup, cleanup)
+  if (signal.aborted) onAbort()
 }
 
 /** How long a resumed worker may take to appear and to start moving. */

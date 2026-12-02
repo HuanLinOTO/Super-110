@@ -76,7 +76,7 @@ function orchestrator(
       ...(toolNames === undefined
         ? {}
         : {
-            definitions: () => toolNames.map((name) => ({ name })),
+            getAll: () => toolNames.map((name) => ({ name })),
             restrict: () => () => {},
           }),
     },

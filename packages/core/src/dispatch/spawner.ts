@@ -7,10 +7,10 @@
  *
  * The one rule callers must respect: the signal handed to {@link WorkerSpawner.spawn}
  * is owned by whoever created the ticket, **never** the tool call's own
- * `exec.signal`. A subagent activation treats its signal as the canonical
- * cancellation channel, so passing the turn's signal would cancel the worker the
- * moment a person says anything — precisely the behaviour this project exists to
- * avoid.
+ * `exec.signal`. A subagent activation reads that signal while it starts, and
+ * the spawner turns it into disposal once the activation is live; passing the
+ * turn's signal would cancel the worker the moment a person says anything —
+ * precisely the behaviour this project exists to avoid.
  *
  * @module @super110/core/dispatch/spawner
  */

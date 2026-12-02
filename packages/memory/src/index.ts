@@ -74,8 +74,8 @@ export const MEMORY_CONTEXT = 'super110:memory'
  * @param prompt - the scope's prompt registry, which owns the order table.
  * @returns the order to register with.
  */
-export function memoryContextOrder(prompt: { getContextOrder(name: 'TEAM_IDENTITY'): number }): number {
-  return prompt.getContextOrder('TEAM_IDENTITY') + 1
+export function memoryContextOrder(prompt: { getContextOrder(name: 'SUBAGENT_DELEGATION'): number }): number {
+  return prompt.getContextOrder('SUBAGENT_DELEGATION') + 6
 }
 
 /**

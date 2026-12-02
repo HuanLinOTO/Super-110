@@ -451,7 +451,7 @@ export class SuperSession {
     if (this.options.selfIdentity !== undefined) {
       prompt.context({
         name: 'super110:self',
-        order: prompt.getContextOrder('TEAM_IDENTITY'),
+        order: prompt.getContextOrder('SUBAGENT_DELEGATION') + 5,
         text: () => renderSelfRule(this.options.selfIdentity?.() ?? []),
       })
     }
@@ -462,7 +462,7 @@ export class SuperSession {
     if (this.options.channelStyle !== undefined) {
       prompt.context({
         name: 'super110:channel',
-        order: prompt.getContextOrder('TEAM_IDENTITY') + 5,
+        order: prompt.getContextOrder('SUBAGENT_DELEGATION') + 10,
         text: () => this.options.channelStyle?.() ?? '',
       })
     }

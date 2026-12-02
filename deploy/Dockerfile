@@ -149,6 +149,7 @@ COPY --from=builder /opt/super-110 /opt/super-110
 COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint
+COPY deploy/merge-profile-manifest.mjs /usr/local/bin/super110-merge-profile-manifest
 # 仓库在 Windows 上开发，工作副本可能是 CRLF；shell 脚本第一行带 \r 时报的是
 # 「not found」而不是语法错，看起来像文件没进去。
 RUN sed -i 's/\r$//' /usr/local/bin/super110-entrypoint && chmod 0755 /usr/local/bin/super110-entrypoint

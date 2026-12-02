@@ -75,7 +75,7 @@ FROM ${NODE_IMAGE}
 
 ARG APT_MIRROR
 ARG NPM_REGISTRY
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.2.3-alpha.3
 ARG GH_VERSION=2.79.0
 ARG GH_PROXY
 ARG PLAYWRIGHT_DOWNLOAD_HOST
@@ -96,7 +96,7 @@ RUN set -eu; \
       ca-certificates curl git tini tzdata fonts-noto-cjk; \
     rm -rf /var/lib/apt/lists/*
 
-# dsh 的 latest 就是 0.2.2-rc.1 这条线，但版本仍要钉死：dsh 的版本门禁会拒绝
+# alpha 版只挂在 alpha dist-tag 上，不在 latest 上；版本必须钉死：dsh 的版本门禁会拒绝
 # 和它自己不一致的插件。
 RUN npm config set registry "${NPM_REGISTRY}" \
  && npm install -g @deepseek-ai/dsh@${DSH_VERSION} pnpm@12.5.1

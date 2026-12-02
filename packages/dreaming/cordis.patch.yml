@@ -25,8 +25,8 @@
           # tool-fs is not mounted here: the deployment opens the global row
           # (deploy/profile/cordis.patch.yml), and a second mount in this scope
           # fails the whole preset with "prompt section tool:read is already
-          # registered" — which takes the executor down with it, so every dream
-          # ends with "The selected tool executor is unavailable".
+          # registered" — which leaves the preset without a usable tool root, so every
+          # dream ends with a tool-registry unavailable failure.
           # `sampleOverCapGlobResults` is required and has no default — leaving it
           # out does not fall back, it fails the whole preset with "invalid
           # config", and the only trace is a "加载失败" label in Settings.

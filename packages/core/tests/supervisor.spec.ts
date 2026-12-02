@@ -115,7 +115,7 @@ function harness(options: HarnessOptions = {}): Harness {
       return () => {}
     },
     // The global view: what a restriction is allowed to name.
-    definitions: () => [...known].map((name) => ({ name })),
+    getAll: () => [...known].map((name) => ({ name })),
     ...(options.withRestrict === false
       ? {}
       : {

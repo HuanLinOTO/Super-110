@@ -129,9 +129,9 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
 ]
 
 /**
- * The PTC presentation transport.
+ * The PTC program transport.
  *
- * Not a tool a deployment registers: the executor synthesizes it, and
+ * Not a tool a deployment registers: a PTC root registry synthesizes it, and
  * `tools.restrict` refuses to name it at all. Filtered out of the deny list
  * because denying the global layer wholesale would otherwise throw.
  */
@@ -513,7 +513,13 @@ export class Orchestrator {
 
   sourceForOwnedChild(sessionId: SessionId, kind: string): Source | undefined {
     const parent = this.session.peek()
-    if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    const child = this.options.ctx.agents.get(sessionId)
+    if (parent === undefined || child === undefined) return undefined
+    try {
+      if (this.options.ctx.subagents.rootOf(child) !== parent) return undefined
+    } catch {
+      return undefined
+    }
     const ticketId = this.localSpawner.ticketForWorker(sessionId)
     if (ticketId !== undefined) {
       const ticket = this.board.get(ticketId)
@@ -693,7 +699,7 @@ export class Orchestrator {
    * dsh's registry only ever adds: a plugin mounted globally is visible to
    * every agent, and a preset can mount tools but never take a global one away.
    * The only subtraction is `tools.restrict`, and it takes names — so a deny
-   * list is a snapshot of what this deployment happens to have installed, and
+   * list is a snapshot of what the unscoped root currently offers, and
    * every new global tool arrives allowed. Denying the global layer wholesale
    * inverts that: the router's tools become its preset's assembly, while a
    * worker keeps inheriting every global tool with no configuration at all.
@@ -704,24 +710,14 @@ export class Orchestrator {
    * @param agentCtx - the resident session's own context.
    */
   private applySupervisorBoundary(agentCtx: Context): void {
-    const tools = agentCtx.tools as unknown as {
-      restrict?: (filter: { deny?: string[] }) => () => void
-      definitions?: (scope?: unknown) => readonly { name?: string }[]
-    }
-    if (typeof tools.restrict !== 'function' || typeof tools.definitions !== 'function') {
-      this.hostLog('warn', 'tools.restrict()/definitions() unavailable: Super keeps the global tools it should not have')
-      return
-    }
-
     let forbidden: string[]
     try {
-      // No scope: the global layer, which is the only thing a restriction may
-      // name. Asking for the agent's own view would describe a half-built
+      // No scope: the unscoped root view, which is what the scoped restriction
+      // inherits. Asking for the agent's own view would describe a half-built
       // world — the preset's tools mount after `setup` runs.
-      forbidden = tools.definitions
-        .call(agentCtx.tools)
-        .map((entry) => entry.name ?? '')
-        .filter((tool) => tool !== '' && tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
+      forbidden = agentCtx.tools.getAll()
+        .map((entry) => entry.name)
+        .filter((tool) => tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
     } catch (error: unknown) {
       this.hostLog('warn', 'could not list the global tools: ' + errorMessage(error))
       return
@@ -739,7 +735,7 @@ export class Orchestrator {
       // One call, not one per name: the set is derived at this moment, so a
       // tool added later is the only thing that can leak, and nothing in this
       // deployment registers one after startup.
-      tools.restrict({ deny: forbidden })
+      agentCtx.tools.restrict({ deny: forbidden })
       this.hostLog('info', 'super cannot use: ' + forbidden.join(', '))
     } catch (error: unknown) {
       this.hostLog('warn', 'restriction refused: ' + errorMessage(error))

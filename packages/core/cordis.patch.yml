@@ -8,28 +8,13 @@
 # stateDir stays empty so the plugin resolves <DSH_HOME>/super110 itself rather
 # than baking a machine-specific path into a shared repository.
 #
-# ### Why no preset mounts an executor
+# ### Tool execution roots
 #
-# These two presets used to mount `@deepseek-ai/dsh-tool-executor-ptc` so their
-# tools were called from programs (`run_code`) instead of one call per round
-# trip. That stopped being possible: dsh allows exactly one tool executor per
-# scope, the global layer already registers `tool-executor-native`, and a
-# second one in a preset does not degrade — the whole preset assembly fails and
-# every agent in it dies with
+# Both presets mount `@deepseek-ai/dsh-tool-registry-ptc` in their own scope.
+# The global deployment keeps the native root; an agent uses the nearest root,
+# so Super and its workers still call tools through `run_code` programs without
+# replacing the host's global native execution plane.
 #
-#   The selected tool executor is unavailable. Load an executor in this
-#   composition before running the agent.
-#
-# So the presets carry tools and nothing else, and the global native executor
-# runs them. The cost is real: a worker's loop of reads and searches now costs
-# one round trip per call instead of one program. The benefit is that the
-# assembly actually loads — a framework whose presets silently never mount is
-# not a framework with a cheaper calling convention, it is an empty one.
-#
-# Getting PTC back means switching the GLOBAL row to ptc and leaving every
-# preset bare; it is one row, not six.
-# that mounts these presets without it fails at startup rather than halfway.
-
 - insert:
     # Worker: everything that does the work. It deliberately contains no sending
     # tool — a worker produces content, Super decides what a person sees — and no
@@ -42,6 +27,8 @@
         description: 执行长任务的下属代理：有工作工具，没有任何发送能力（PTC）
         order: 90
         plugins:
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -94,6 +81,8 @@
         description: 收消息的上级：只回话与派活，没有干活工具（PTC）
         order: 89
         plugins:
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'
           # Read-only for this side is enforced by SUPERVISOR_ALLOW, not by the
           # mount: the row is global, and a second mount in this scope is the same
           # duplicate the worker refused to start over.

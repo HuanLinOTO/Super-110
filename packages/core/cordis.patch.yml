@@ -10,10 +10,9 @@
 #
 # ### Tool execution roots
 #
-# Both presets mount `@deepseek-ai/dsh-tool-registry-ptc` in their own scope.
-# The global deployment keeps the native root; an agent uses the nearest root,
-# so Super and its workers still call tools through `run_code` programs without
-# replacing the host's global native execution plane.
+# The worker preset mounts `@deepseek-ai/dsh-tool-registry-ptc` in its own scope;
+# the router deliberately stays on the inherited native root because `run_code`
+# is arbitrary code execution, which would bypass the router's assembly boundary.
 #
 - insert:
     # Worker: everything that does the work. It deliberately contains no sending
@@ -78,11 +77,9 @@
       config:
         id: super110-router
         name: Super-110 Router
-        description: 收消息的上级：只回话与派活，没有干活工具（PTC）
+        description: 收消息的上级：只回话与派活，没有干活工具
         order: 89
         plugins:
-          - id: tool-registry-ptc
-            name: '@deepseek-ai/dsh-tool-registry-ptc'
           # Read-only for this side is enforced by SUPERVISOR_ALLOW, not by the
           # mount: the row is global, and a second mount in this scope is the same
           # duplicate the worker refused to start over.

@@ -74,7 +74,7 @@
     maxToolRounds: 20
     md2imgMaxMarkdownChars: 8000
     maxOutputTokens: 32768
-    # 两个预设都由 @super110/core 的 bundle patch 定义，都是 PTC 形状。
+    # 两个预设都由 @super110/core 的 bundle patch 定义；只有 worker 是 PTC，router 留在 native root 上。
     workerAgentPreset: super110-worker
     superAgentPreset: super110-router
     workerReasoningEffort: high

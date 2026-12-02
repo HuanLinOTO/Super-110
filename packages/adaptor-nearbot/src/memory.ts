@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { errorMessage } from '@super110/core'
 import { jsonOutput } from './tool-output.ts'
@@ -56,7 +57,11 @@ function memoryTool(resolve: () => MemoryAccess | undefined) {
 }
 
 export function installMemory(scope: Context, resolve: () => MemoryAccess | undefined): () => void {
-  const removeTool = scope.tools.register(memoryTool(resolve), { when: () => resolve() !== undefined })
+  const tool = memoryTool(resolve)
+  const removeTool = scope.tools.include({
+    get: (name) => name === tool.name && resolve() !== undefined ? tool : undefined,
+    getAll: () => resolve() !== undefined ? [tool] : [],
+  })
   const removePrompt = scope.on('system-prompt/assemble', async (_assembly, { signal }, next) => {
     const assembly = await next()
     const access = resolve()
@@ -85,14 +90,25 @@ export function installOwnedWorkerMemory(
   const installed = new Map<Agent, () => void>()
   const install = (agent: Agent): undefined => {
     const owner = parent()
-    if (owner === undefined || !ctx.agents.isOwnedBy(agent.id, owner) || installed.has(agent)) return
+    if (owner === undefined || agent.id === owner.id || installed.has(agent)) return
+    try {
+      if (ctx.subagents.rootOf(agent) !== owner) return
+    } catch {
+      return
+    }
     installed.set(agent, installMemory(agent.ctx, () => resolve(agent)))
   }
-  const stopCreated = ctx.on('agent/created', ({ agent }) => install(agent))
-  const stopDisposed = ctx.on('agent/disposed', ({ agent }) => { installed.delete(agent) })
+  const stopStarted = ctx.on('subagent/start', (info) => {
+    const agent = ctx.agents.get(info.id)
+    if (agent !== undefined) install(agent)
+  })
+  const stopDisposed = ctx.on('agent/disposed', ({ agent }) => {
+    installed.get(agent)?.()
+    installed.delete(agent)
+  })
   for (const agent of ctx.agents.list()) install(agent)
   return () => {
-    stopCreated()
+    stopStarted()
     stopDisposed()
     for (const dispose of installed.values()) dispose()
     installed.clear()

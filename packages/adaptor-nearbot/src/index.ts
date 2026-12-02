@@ -10,7 +10,7 @@ import { jsonOutput } from './tool-output.ts'
 import { registerWakeTools } from './wake-tools.ts'
 
 export const name = 'super110-nearbot'
-export const inject = ['super110', 'tools', 'agents']
+export const inject = ['super110', 'tools', 'agents', 'subagents']
 
 export interface Config {
   instances: (Credentials & { id: string; botId: string })[]

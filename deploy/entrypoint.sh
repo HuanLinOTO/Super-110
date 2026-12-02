@@ -38,6 +38,16 @@ else
   echo "[super110]   (deploy/profile/ 改过想让它生效：SUPER110_RESET_PROFILE=1 docker compose up -d --force-recreate)"
 fi
 
+# 升级镜像时只刷新运行时依赖，不动操作员改过的 cordis.patch.yml。已有卷里的
+# package.json 若仍写着旧 dsh-web-app，新 launcher 会因版本门禁跳过整个 WebUI。
+# node_modules 用覆盖式复制：额外安装的插件保留，super110 的绝对链接仍指向镜像内。
+if ! cmp -s /opt/profile-seed/package.json "$TARGET/package.json" 2>/dev/null; then
+  echo "[super110] refreshing profile runtime dependencies"
+  cp /opt/profile-seed/package.json /opt/profile-seed/pnpm-workspace.yaml "$TARGET/"
+  mkdir -p "$TARGET/node_modules"
+  cp -a /opt/profile-seed/node_modules/. "$TARGET/node_modules/"
+fi
+
 # 反代之后的浏览器送来的是公开域名，不是 127.0.0.1。dsh 的 /api 有一道 Host/Origin
 # 栅栏，只认监听器绑定的那个地址；多出来的 authority 必须显式声明。不声明的症状
 # 是页面照常打开、右下角一直「连接中断，正在重试」——看不出跟域名有关。

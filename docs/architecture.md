@@ -186,9 +186,9 @@ Super 与 worker 是**两套预设组装**，不是两段提示。两个预设�
 
 `ctx.tools.restrict({ deny })` 仍然保留，但它只对**全局注册**的工具有效：preset 挂的工具是 agent 级的，restrict 的 deny 可以写尚未提供的名字，但它仍只管继承到的注册项。这也是启动诊断只报全局视图的原因——从 `setup` 里看，preset 的世界还没组装完。
 
-## 两个世界都走 PTC
+## worker 走 PTC，router 不走
 
-两边都在自己的预设 scope 里挂 `@deepseek-ai/dsh-tool-registry-ptc`：模型拿到的是**可编程的 SDK**，工具调用写在 `run_code` 程序里，而不是一次一个 round trip。worker 的活本来就是「读—搜—再读」的循环，一个程序代替二十次往返；Super 的活大多是查票和回话。全局层仍是 native root，agent 使用离自己最近的 root。
+worker 在自己的预设 scope 里挂 `@deepseek-ai/dsh-tool-registry-ptc`：模型拿到的是**可编程的 SDK**，工具调用写在 `run_code` 程序里，而不是一次一个 round trip。worker 的活本来就是「读—搜—再读」的循环，一个程序代替二十次往返。router 不挂它：`run_code` 本身是任意代码执行，给了 router 就绕开「没有 shell、没有写文件」的装配边界；router 留在继承的 native root 上。
 
 代价与前提写清楚：PTC 需要 `ctx.ptcRuntime`（stock base bundle 提供），**缺了会让整个启动失败**而不是半边生效；`maxParallelSubCalls` 默认 10；一个 scope 只允许一个 root registry。
 

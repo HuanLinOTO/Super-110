@@ -263,9 +263,9 @@ dsh --profile prod --no-open
 2. `$DSH_HOME/sessions/` 下有 `session.v4.jsonl.zstd`（Super 会话持久化）
 3. `http://127.0.0.1:3080/super110` 打得开（票据面板）
 
-## 四¾、两个预设都是 PTC
+## 四¾、worker 是 PTC，router 不是
 
-`@super110/core` 的 bundle patch 里定义了两个 `@super110/preset` 行，都在自己的 scope 里挂 `@deepseek-ai/dsh-tool-registry-ptc`：
+`@super110/core` 的 bundle patch 里定义了两个 `@super110/preset` 行；worker 在自己的 scope 里挂 `@deepseek-ai/dsh-tool-registry-ptc`，router 刻意不用 PTC：
 
 - `super110-router`（`superAgentPreset`，默认）：只读文件、检索、召回、出图、出卡片；**没有 shell，没有写文件**；
 - `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图 + `@super110/worker-prompt`；**没有任何发送工具**。

@@ -8,14 +8,13 @@ trustLockfile: true
 # 全仓只装一份 util-values。
 #
 # It is a pure type-and-helper package, so a second copy costs nothing at
-# runtime — but it costs the lockfile: without this pin, every install re-resolved
-# the `^0.2.2-rc.1` range to whatever the newest rc was, so one install bumped it
-# to 0.2.2-rc.3 while the runtime this repository is pinned to stayed 0.2.2-rc.1,
-# and the next install bumped it again. The rule in AGENTS.md is "pin to the
-# runtime version"; this is that rule for the one package we only consume
-# transitively and therefore never got to write a specifier for.
+# runtime — but it costs reproducibility: without this pin, every install can
+# re-resolve the `^0.2.3-alpha.3` range away from the runtime this repository is
+# pinned to. The rule in AGENTS.md is "pin to the runtime version"; this is that
+# rule for the one package we only consume transitively and therefore never got
+# to write a specifier for.
 overrides:
-  '@deepseek-ai/dsh-util-values': 0.2.2-rc.1
+  '@deepseek-ai/dsh-util-values': 0.2.3-alpha.3
 
 allowBuilds:
   esbuild: true
@@ -27,13 +26,15 @@ allowBuilds:
 # still points at an old line, so freshly published versions trip the
 # minimum-release-age gate. Pin the exemptions to the versions we consume.
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/cordis@4.1.0'
-  - '@deepseek-ai/schemastery@3.19.0'
-  - '@deepseek-ai/dsh-agent@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-agent-loop@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-session@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-tools@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-subagent@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-jobs@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-storage-domain@0.2.2-rc.1'
-  - '@deepseek-ai/dsh-system-prompt@0.2.2-rc.1'
+  - '@deepseek-ai/cordis@4.2.0-alpha.2'
+  - '@deepseek-ai/cordis-plugin-include@1.2.0-alpha.2'
+  - '@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2'
+  - '@deepseek-ai/schemastery@3.20.0-alpha.2'
+  - '@deepseek-ai/dsh-agent@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-agent-loop@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-session@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-tools@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-subagent@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-jobs@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-storage-domain@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-system-prompt@0.2.3-alpha.3'

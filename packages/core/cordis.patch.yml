@@ -60,6 +60,11 @@
               sampleOverCapGlobResults: false
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
+            # 检索不走 web_search：这套部署里没有 web-search provider，那个工具
+            # 一直是空的。搜索入口是 dsh-neartoken 的 exa_search / exa_fetch
+            # （全局注册，工人继承）。fetch 留着，抓一条已知 URL 不值一次 exa 计费。
+            config:
+              search: false
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           # No tool-md2img here. It is mounted exactly once, as a row of its
@@ -105,6 +110,7 @@
             name: '@deepseek-ai/dsh-tool-web'
             config:
               fetch: true
+              search: false
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-session-query

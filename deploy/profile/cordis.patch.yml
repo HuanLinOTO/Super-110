@@ -260,6 +260,12 @@
 - id: ui-neartoken-provider
   name: dsh-neartoken
   config:
+    # 搜索引擎是 neartoken 的 exa 通道：两个预设里的 tool-web 关掉了 search
+    # （这套部署没有 web-search provider），检索入口就是 exa_search / exa_fetch，
+    # 按次计到站点分组。凭据是载入时 relay 注入的 NEARTOKEN_API_KEY——用户没有
+    # 连接 NearToken 时它不存在，工具报的是没有 key，而不是记到别人账上。
+    exaSearch:
+      enabled: true
     imageGeneration:
       enabled: true
       models:

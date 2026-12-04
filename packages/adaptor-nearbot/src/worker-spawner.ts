@@ -130,4 +130,8 @@ export class NearBotWorkerSpawner implements WorkerSpawner {
     if (!response.ok) await this.bridge.fail(response, 'Worker Session cancel')
     await response.body?.cancel()
   }
+
+  async waitIdle(): Promise<boolean> {
+    return false
+  }
 }

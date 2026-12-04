@@ -8,10 +8,23 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import { SessionStore, type SessionId } from '@deepseek-ai/dsh-session'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { renderContextSnapshot, SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
-import { ToolsService, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { ToolsService, type ToolRegistry, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
 import { installMemory, installOwnedWorkerMemory, type MemoryFile, type MemoryOperation } from '../src/memory.ts'
 import { NearBotBridge, NearBotSource } from '../src/source.ts'
+
+function passthroughToolRoot(): ToolRegistry {
+  let source: Pick<ToolRegistry, 'get' | 'getAll'> | undefined
+  return {
+    register() { throw new Error('register directly on ctx.tools in these tests') },
+    include(registry) {
+      source = registry
+      return () => { if (source === registry) source = undefined }
+    },
+    get: (name, scope) => source?.get(name, scope),
+    getAll: (scope) => source?.getAll(scope) ?? [],
+  }
+}
 
 it('includes the current memory index in the actual Bot and Worker model requests', async () => {
   const initial = 'Use {{literal}} notation in release notes.'
@@ -31,7 +44,7 @@ it('includes the current memory index in the actual Bot and Worker model request
   const driver = ctx.plugin({
     inject: ['agentLoop', 'agents', 'llm', 'tools'],
     apply(scope: Context) {
-      scope.tools.setExecutor({ describe: () => ({ schemas: [] }), async execute() { throw new Error('Unexpected tool call') } })
+      scope.tools.setRoot(passthroughToolRoot())
       scope.llm.registerAdapter(['test'], new class extends LlmAdapter {
         async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
           requests.push(request)
@@ -43,15 +56,34 @@ it('includes the current memory index in the actual Bot and Worker model request
   try {
     for (const fiber of runtime) await fiber.await()
     await driver.await()
-    const create = (id: string, memory: boolean, parentAgent?: Agent) => driver.ctx.agents.create({
-      sessionId: brandString<SessionId>(id),
-      meta: { cwd: process.cwd() },
-      agentOptions: { provider: 'test', model: 'test' },
-      ...(parentAgent === undefined ? {} : { parentAgent }),
-      ...(memory ? { setup: (scope: Context) => {
-        installMemory(scope, () => async () => ({ name: 'MEMORY.md', revision: 1, body }))
-      } } : {}),
+    const parents = new Map<string, Agent>()
+    driver.ctx.provide('subagents', {
+      rootOf(agent: Agent): Agent {
+        let current = agent
+        for (;;) {
+          const parent = parents.get(current.id)
+          if (parent === undefined) return current
+          current = parent
+        }
+      },
     })
+    const create = (id: string, memory: boolean, parentAgent?: Agent) => {
+      const created = driver.ctx.agents.create({
+        sessionId: brandString<SessionId>(id),
+        meta: {
+          cwd: process.cwd(),
+          ...(parentAgent === undefined ? {} : { parentSession: parentAgent.session.id }),
+        },
+        agentOptions: { provider: 'test', model: 'test' },
+        ...(memory ? { setup: (scope: Context) => {
+          installMemory(scope, () => async () => ({ name: 'MEMORY.md', revision: 1, body }))
+        } } : {}),
+      })
+      void created.then(({ agent }) => {
+        if (parentAgent !== undefined) parents.set(agent.id, parentAgent)
+      })
+      return created
+    }
     const bot = await create('bot', true)
     const worker = await create('worker', true)
     const unrelated = await create('unrelated', false)
@@ -60,6 +92,15 @@ it('includes the current memory index in the actual Bot and Worker model request
     }))
     const localWorker = await create('local-worker', false, bot.agent)
     const unrelatedWorker = await create('unrelated-worker', false, unrelated.agent)
+    for (const [child, parent] of [[localWorker, bot], [unrelatedWorker, unrelated]] as const) {
+      ctx.emit('subagent/start', {
+        runId: brandString(`${child.agent.id}-run`),
+        provider: 'test',
+        parentSessionId: parent.agent.session.id,
+        id: child.agent.session.id,
+        local: true,
+      })
+    }
     expect(ctx.tools.get('super110_nearbot_memory', localWorker.agent)).toBeDefined()
     expect(ctx.tools.get('super110_nearbot_memory', unrelatedWorker.agent)).toBeUndefined()
     const turn = async ({ agent }: typeof bot) => {
@@ -135,28 +176,28 @@ it('gives the Bot and its Worker the same current memory without leaking to anot
   const bridge = new NearBotBridge({ url, token: workerToken })
   const ctx = new Context()
   const botKey = {}, workerKey = {}, unrelatedKey = {}
+  const projections = ctx.plugin(SessionProjectionRegistry)
   const prompt = ctx.plugin(SystemPrompt, {})
   const tools = ctx.plugin(ToolsService)
-  const runtime = ctx.plugin({ inject: ['tools', 'systemPrompt'], apply() {} })
-  const botScope = createScope(runtime.ctx, botKey)
-  const workerScope = createScope(runtime.ctx, workerKey)
+  const runtime = ctx.plugin({ inject: ['tools', 'systemPrompt'], apply(scope: Context) { scope.tools.setRoot(passthroughToolRoot()) } })
+  let botScope!: ReturnType<typeof createScope>
+  let workerScope!: ReturnType<typeof createScope>
   try {
+    await projections.await()
     await prompt.await()
     await tools.await()
     await runtime.await()
+    botScope = createScope(runtime.ctx, botKey)
+    workerScope = createScope(runtime.ctx, workerKey)
     await bot.start()
-    ctx.tools.setExecutor({
-      describe: () => ({ schemas: [] }),
-      async execute() { throw new Error('This test directly calls the memory tool definition') },
-    })
     const unloadMemory = installMemory(botScope.ctx, () => bot.memoryAccess)
     installMemory(workerScope.ctx, () => (operation, signal) => bridge.memory(operation, signal))
     const tool = 'super110_nearbot_memory'
-    const botTool = ctx.tools.get(tool, botKey)
-    const workerTool = ctx.tools.get(tool, workerKey)
+    const botTool = botScope.ctx.tools.get(tool, botKey)
+    const workerTool = botScope.ctx.tools.get(tool, workerKey)
     expect(botTool).toBeDefined()
     expect(workerTool).toBeDefined()
-    expect(ctx.tools.get(tool, unrelatedKey)).toBeUndefined()
+    expect(botScope.ctx.tools.get(tool, unrelatedKey)).toBeUndefined()
     const exec = { signal: new AbortController().signal } as ToolRunContext
     const initial = 'Use the {{literal}} notation in release notes.'
     await expect(botTool?.execute({ operation: 'write', name: 'MEMORY.md', body: initial, revision: 0 }, exec))
@@ -176,10 +217,10 @@ it('gives the Bot and its Worker the same current memory without leaking to anot
       .resolves.toMatchObject({ ok: false, error: expect.stringContaining('latest revision') })
     expect(folder.get('MEMORY.md')).toEqual({ name: 'MEMORY.md', body: updated, revision: 2 })
     unloadMemory()
-    expect(ctx.tools.get(tool, botKey)).toBeUndefined()
+    expect(botScope.ctx.tools.get(tool, botKey)).toBeUndefined()
     expect(renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: botKey }))).not.toContain(updated)
     installMemory(botScope.ctx, () => bot.memoryAccess)
-    expect(ctx.tools.get(tool, botKey)).toBeDefined()
+    expect(botScope.ctx.tools.get(tool, botKey)).toBeDefined()
     const reloaded = renderContextSnapshot(await ctx.systemPrompt.assemble({ scope: botKey }))
     expect(reloaded.split(updated)).toHaveLength(2)
   } finally {
@@ -187,6 +228,7 @@ it('gives the Bot and its Worker the same current memory without leaking to anot
     await runtime.dispose()
     await tools.dispose()
     await prompt.dispose()
+    await projections.dispose()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })

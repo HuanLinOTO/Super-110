@@ -88,6 +88,7 @@ function makeService(
       create: async (path: string) => ({ path, attachSession: async () => {}, detachSession: async () => {} }),
     },
     agents: {
+      get: () => undefined,
       resume: async (o: { setup?: (c: Context) => void }) => {
         o.setup?.(ctx as unknown as Context)
         return { agent, dispose: async () => {} }
@@ -323,13 +324,18 @@ describe('Bot registry', () => {
     const service = new Super110(ctx, { stateDir, config: config({
       bots: [{ id: 'alpha' }], listen: ['nearbot:right:session:chat'],
     }) })
-    let child: { id: string; owner: Agent } | undefined
-    Object.assign(ctx.agents, { isOwnedBy: (id: string, owner: Agent) => child?.id === id && child.owner === owner })
+    let child: { agent: Agent; owner: Agent } | undefined
+    Object.assign(ctx.agents, { get: (id: string) => child?.agent.id === id ? child.agent : undefined })
     const beforeLink = Promise.withResolvers<{ linked: boolean; source?: string }>()
     Object.assign(ctx, {
       subagents: {
-        startActivation: async ({ childId = 'spawned-worker', request }: { childId?: string; request: { parent: Agent } }) => {
-          child = { id: childId, owner: request.parent }
+        rootOf: (agent: Agent) => {
+          if (agent === child?.agent) return child.owner
+          throw new Error('not managed')
+        },
+        startActivation: async ({ childId = 'spawned-worker', parent }: { childId?: string; parent: Agent }) => {
+          const agent = { id: childId, session: { id: childId } } as Agent
+          child = { agent, owner: parent }
           beforeLink.resolve({
             linked: service.botOfWorker(childId) !== undefined,
             source: service.sourceForSession(childId, 'nearbot')?.instance,
@@ -361,26 +367,31 @@ describe('Bot registry', () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'super110-bots-'))
     const { ctx } = makeService()
     const service = new Super110(ctx, { stateDir, config: config({ bots: [{ id: 'alpha' }, { id: 'beta' }] }) })
-    let detachedOwner: Agent | undefined
+    let detached: { agent: Agent; owner: Agent } | undefined
     const resume = ctx.agents.resume.bind(ctx.agents)
     Object.assign(ctx.agents, {
+      get: (id: string) => detached?.agent.id === id ? detached.agent : undefined,
       resume: async (options: Parameters<typeof resume>[0]) => {
         const handle = await resume(options)
         return { ...handle, agent: Object.create(handle.agent) as Agent }
       },
-      isOwnedBy: (id: string, agent: Agent) => id === 'detached-child' && agent === detachedOwner,
     })
     const resolved: (string | undefined)[] = []
     Object.assign(ctx, {
       subagents: {
-        startActivation: async ({ request }: { request: { parent: Agent } }) => {
-          detachedOwner = request.parent
+        rootOf: (agent: Agent) => {
+          if (agent === detached?.agent) return detached.owner
+          throw new Error('not managed')
+        },
+        startActivation: async ({ parent }: { parent: Agent }) => {
+          const agent = { id: 'detached-child', session: { id: 'detached-child' } } as Agent
+          detached = { agent, owner: parent }
           expect(service.botOfWorker('detached-child')).toBeUndefined()
           resolved.push(service.sourceForSession('detached-child', 'onebot')?.instance)
           return {
             childId: 'detached-child',
             result: Promise.resolve({ stopReason: 'completed', output: [] }),
-            dispose: async () => { detachedOwner = undefined },
+            dispose: async () => { detached = undefined },
           }
         },
       },

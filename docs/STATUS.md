@@ -157,7 +157,7 @@ turn 331: They keep asking me to read a quoted image. I can't see.
 | OneBot 反向 WS + 文件出站 + mock 断言 | `src/reverse.ts`（node:http 手写最小 RFC6455，Bearer 校验，无 `ws` 依赖）、file 段、`expectAction/waitForAction` |
 | 附件区分图片与文件 | `OutboundAttachment` + `attachmentOf(path)`：按扩展名判断，工具侧仍是路径字符串 |
 | 召回（`session_search` 等 5 个工具） | 装 `@deepseek-ai/dsh-session-query` + `-sqlite` + `tool-session-query`，并在 profile 里用 `- insert:` 新增行。真机工具面已出现 `session_search / session_event_search / session_trace / session_event_trace / session_event_read` |
-| 压缩与 spill | 用现成的：`dsh-compaction-basic`（默认 bundle 启用）+ `dsh-output-retention`。`dsh-spill-policy` 在 0.2.2-rc.1 里不存在，plan 的包名是记错了 |
+| 压缩与 spill | 用现成的：`dsh-compaction-basic`（默认 bundle 启用）+ `dsh-output-retention`。`dsh-spill-policy` 在 0.2.3-alpha.3 里不存在，plan 的包名是记错了 |
 
 ## 回话发到哪个群：默认目标跟着唤醒走
 
@@ -251,16 +251,16 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 19. **日志级别不能用 `if (error) … else if (warn) …`**：info 会被静默吞掉，而「为什么没回复」的答案几乎总是在 info 里。这条坑犯了两次。
 20. **验证脚本里的 markdown 要放进 fixture 文件**：任何模板 / shell / 占位符转义层都会在反引号和换行上出错，而错误表现为「渲染器坏了」的假象。
 21. **SnowLuma 不回推机器人自身发出的消息**：不能用「自己发一条」验证入站。
-22. **DSH 的工具来自 agent preset，不是 bundle**：新建 `DSH_HOME` 的默认组装可能只有一两个工具，所以「禁掉 bash」在瘦部署里是空真。用 `tools.definitions()` 把实际可见工具打出来，别猜。
-23. **`tools.restrict()` 只能在同一 scope 里调用**（agent 的 `setup`），且未知工具名会抛——逐名 try/catch，并在名字确实存在却仍被拒时告警。
+22. **DSH 的工具来自 agent preset，不是 bundle**：新建 `DSH_HOME` 的默认组装可能只有一两个工具，所以「禁掉 bash」在瘦部署里是空真。用 `tools.getAll()` 把实际可见工具打出来，别猜。
+23. **`tools.restrict()` 只能在同一 scope 里调用**（agent 的 `setup`），且保留入口 `run_code` 不能出现在 deny/allow 里——调用前把它从名单剔除；restriction 本身是继承工具的白名单/黑名单，不是 preset 装配的替代品。
 24. **`defineTool` 会把 parameters 编译成 JSON Schema**：契约测试要断言编译后的形态（`type: object` 与 `properties`），不是作者写的简写。
 25. **profile 的 config 块是整体替换**：给 Config 加字段后，旧 profile patch 里的那一行会让新字段变成 `undefined`——代码要 `?? []` 兜住，不能靠「schema 会有默认值」的假设。
 26. **`tsc -b` 是增量的，但 dsh 加载的是 `lib/`**：改完源码不重建就重启，等于跑旧代码（诊断行不出现就是最明显的证据）。
 27. **杀 Windows 上的 dev 实例别用 `Get-CimInstance Win32_Process`**：会连带把 pwsh 的 job runner 打崩（exit 4294967295）。用 `Get-NetTCPConnection -LocalPort <port>` 取 PID 再 `Stop-Process`。
 28. **长跑实例用 `Start-Process -WindowStyle Hidden`**：走 pwsh 后台 job 的话，job 一被 kill，子进程与 runner 一起没。
 29. **profile patch 顶层 `- id:` 只能覆写已存在的行，新增插件必须 `- insert:`**：写成顶层行会被静默忽略——包装了、配置写了、插件就是不加载。这一条让我误判「DSH 没有 session-query」。
-30. **subagent 的 `cwd` 必须自己建**：`startActivation({ request: { cwd } })` 的目录由 session 边界校验为「存在的绝对目录」，不建就是 `working-directory: directory does not exist`，而且失败发生在 worker 启动之前——票据上只剩一条 failed，看不出是目录问题。**第一次真机派活就踩了这个**（工单 tk-1 / tk-2 各一次）。
-31. **preset 提供的工具在 `setup` 里查不到**：`installTools(agentCtx)` 跑的时候 preset 世界还在组装，`tools.definitions()` 只能看到全局层（瘦 profile 下就一个 `working_directory`）。同理 `tools.restrict` 只认**全局**工具名，preset 挂的 agent 级工具禁不掉——所以 PTC/预设化之后，**边界必须由预设内容决定**（`tool-fs` 的 `write:false`），restrict 只当全局兜底。
+30. **subagent 的 `cwd` 必须自己建**：`startActivation({ cwd })` 的目录由 session 边界校验为「存在的绝对目录」，不建就是 `working-directory: directory does not exist`，而且失败发生在 worker 启动之前——票据上只剩一条 failed，看不出是目录问题。**第一次真机派活就踩了这个**（工单 tk-1 / tk-2 各一次）。
+31. **preset 提供的工具在 `setup` 里查不到**：`installTools(agentCtx)` 跑的时候 preset 世界还在组装，`tools.getAll()` 只能看到全局层。同理 `tools.restrict` 只认**全局**工具名，preset 挂的 agent 级工具禁不掉——所以 PTC/预设化之后，**边界必须由预设内容决定**（`tool-fs` 的 `write:false`），restrict 只当全局兜底。
 32. **preset 里列插件就得给 required config**：`dsh-tool-fs-search` 的 `sampleOverCapGlobResults` 没有默认值，漏了就 `invalid config`，worker 直接起不来（票据上只有一条 "worker failed to start"）。
 33. **从 bundles 里挪走一个包，必须留在 dependencies 里**：把 md2img 改成「由预设挂载、不进 bundles」之后，若同时删掉 profile 的 dependency，preset 就解析不到包名。bundles 决定「谁是全局世界」，dependencies 决定「包在不在 node_modules」。
 34. **PTC 需要 `ctx.ptcRuntime`**：stock base bundle 提供；缺了不是降级，是**启动直接失败**。
@@ -288,7 +288,7 @@ Phase 0 / 0.5 / 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 **全部完成**；本轮把 §5.1
 41. **`ctx.settings.describe()` 只认 `volatile()` 字段**：`packages/settings/settings/src/schema.ts` 的 `volatileForm()` 对一个没有任何 `.volatile()` 字段的 entry 直接返回 `undefined`，**整行不出现在 describe 里**——所以「用 `ctx.settings` 给插件做设置页」对普通配置天生不通，写回时也会被 `Config field "x" is not volatile` 拒绝。volatile 在 DSH 里的语义是「改了不重挂插件，只更新引用并发 `loader/volatile-update`」，而 Super-110 的字段必须重挂才生效（白名单、模型、超时都是构造期读的）。**正解是 `ctx.configEditor`**：`entries()` / `configuration()` 读、`edit(entry, current => next)` 写——它自己做 `fiber.resolveConfig(next)`（该行 schema 校验）、文件锁、原子写 profile 的 `cordis.patch.yml`，再 `reconcileProfilePatches(..., [id])` 触发那一行重载。于是「配置存在 cordis.patch.yml 里」是免费的，重载也免费，代价是保存时那个插件重启一次（会话持久化，不丢历史）。
 42. **secret 字段要「读时遮蔽、写时剔除」两头做**：走 configEditor 读到的是**明文 raw 配置**（比如 OneBot 的 `token`）。只做读时遮蔽（`meta.role === 'secret'` → `********`）会让表单把掩码原样提交回去，一次「只改 maxWorkers」的保存就把真 token 覆盖成 `********`。写路径必须把「落在 secret 路径且值等于掩码」的项整个删掉（没动过 = 没提交），只有值变了（人真重打了）才写。两条都要有测试，且断言**响应字节里 grep 不到明文**、**fake 文档里的 token 没变**。
 43. **设置页只显示被认领的行**：一个真实 profile 有 **107 个**插件行。让「未认领的行自动成区」的结果是左栏滚出一百多项、真正要改的五项被埋掉。分区是 slot：包在自己 `apply` 里 `ctx.get('super110Settings', false)` 拿注册表、`register({id, title, order, entries})`；注册表随 panel 实例存在，所以面板不在就没有这一页，插件也不该硬依赖它。
-44. **模型不要自己再存一份**：DSH 已经有 `ctx.agentDefaultModel`（`agent-default-model` 行：`{provider, model, reasoningEffort}`），并且 `agents.create/resume` 在 `agentOptions` 不给 provider/model 时就自动用它。Super-110 因此**删掉了自己的 `llmProvider`/`llmModel`/`superReasoningEffort`**，`agentOptions` 只留 `maxTokens`——「机器人用的哪个模型」于是只有一个答案，且那个答案就在设置页的「模型」分区里。worker 继承父 agent 的路由，只有 `workerReasoningEffort` 是我们自己的（通过 `request.agentOptions.reasoningEffort` 传给 subagent activation）。
+44. **模型不要自己再存一份**：DSH 已经有 `ctx.agentDefaultModel`（`agent-default-model` 行：`{provider, model, reasoningEffort}`），并且 `agents.create/resume` 在 `agentOptions` 不给 provider/model 时就自动用它。Super-110 因此**删掉了自己的 `llmProvider`/`llmModel`/`superReasoningEffort`**，`agentOptions` 只留 `maxTokens`——「机器人用的哪个模型」于是只有一个答案，且那个答案就在设置页的「模型」分区里。worker 继承父 agent 的路由，只有 `workerReasoningEffort` 是我们自己的（通过 activation spec 的 `agentOptions.reasoningEffort` 传给 subagent）。
 45. **权限是一条带等级的栅栏，不是散落的布尔判断**：`packages/core/src/permission` 是 koishi 那套「角色等级 + 能力名」的纯函数（`guest < member < admin < owner`、五个 capability、默认策略表 + `permissionPolicy` 覆盖 + `adminOnlyGroups` 抬门槛 + 未知能力 fail-closed）。`gate.ts` 的 `maySpeak` 只是它的一层皮。要点：**未知 capability 连 owner 也拒**（那是答不了，不是大概没事）；群级规则不能被宽松 override 打洞（`max(override, adminOnly)`）。
 46. **插件页面必须自己滚，否则下半页不存在**：shell 的 `.centerCol`/`.mainPanel` 是 `display:flex; flex-direction:column` + `overflow:hidden`（`packages/client/ui-layout/src/client/AppFrame.module.css`）——它把主区域的完整高度交给插件页面，并且**自己一个像素也不滚**。所以页面根节点要 `height:100%; min-height:0` 并自带滚动容器（`min-height:0; overflow-y:auto`），官方整页（`ui-plugin-manager` 的 `.page` / `.pageBody`）就是这个形状。`min-height:0` 不是可选的：flex/grid 子项默认 `min-height:auto`，不给它 0 就不肯收缩，`overflow` 于是永远撑不出效果。同一份改动的另一半是**保存按钮吸顶**——一行 24 个字段比视口长，按钮留在底部等于「改完还得滑过所有没改的东西才能存」。
 47. **一个字段要两个字符串槽位，不是一个**：Schemastery 的 `description` 是**名字**，`comment` 是名字下面那句（`Meta` 里两个字段都有，`toJSON()` 都会带上）。把括号说明塞进 `description`（`状态目录（留空用 DSH_HOME/super110）`）的失败方式很具体：它既不是标签也不是句子，24 个字段排下来就是一片括号。**类型不用额外声明**，从 schema 直接推得出来：`number`/`boolean`/`union(字面量)`→枚举/`array(string)`→列表/`dict(string)`→键值/`role('secret')`→密钥/`role('multiline')`→多行，再把 `min`/`max` 拼成 `1–16`。于是「这是什么值」在聚焦之前就有答案。

@@ -7,10 +7,10 @@
  *
  * The one rule callers must respect: the signal handed to {@link WorkerSpawner.spawn}
  * is owned by whoever created the ticket, **never** the tool call's own
- * `exec.signal`. A subagent activation treats its signal as the canonical
- * cancellation channel, so passing the turn's signal would cancel the worker the
- * moment a person says anything — precisely the behaviour this project exists to
- * avoid.
+ * `exec.signal`. A subagent activation reads that signal while it starts, and
+ * the spawner turns it into disposal once the activation is live; passing the
+ * turn's signal would cancel the worker the moment a person says anything —
+ * precisely the behaviour this project exists to avoid.
  *
  * @module @super110/core/dispatch/spawner
  */
@@ -80,7 +80,8 @@ export interface WorkerSpawner {
    * answered after its worker handed in a result.
    */
   send(sessionId: string, content: string, signal: AbortSignal, answer?: WorkerQuestionAnswer): Promise<void>
-  askPerson?(sessionId: string, resultId: string, body: string, thread: ThreadRef): Promise<void>
+  /** Escalate a blocked result to the person; `options` are suggested answers the person may pick from. */
+  askPerson?(sessionId: string, resultId: string, body: string, thread: ThreadRef, options?: readonly string[]): Promise<void>
   /** Interrupt one worker turn without discarding its pending inbox. */
   interrupt(sessionId: string): void | Promise<void>
   /**
@@ -147,8 +148,13 @@ export function outcomeOf(result: WorkerResult): TicketOutcome {
  * @param trigger - the message that started it, if it started one.
  * @returns the task text.
  */
+const INTERACTIVE_CHECK = '交付物是需要人操作的界面或应用。完工前必须用 computer_use 在真实浏览器里走通一遍关键操作路径（例如点击主按钮并确认界面状态随之变化），确认没有报错；截图、单元测试或命令自述都不能代替这一步。computer_use 的运行记录会自动作为证据发布。'
+
 export function buildWorkerTask(
-  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'>,
+  ticket: Pick<Ticket, 'id' | 'goal' | 'threads' | 'workerSessionId'> & {
+    readonly acceptance?: readonly string[] | undefined
+    readonly interactive?: boolean | undefined
+  },
   trigger?: { text: string; sender: string; channel?: string },
   original?: string,
   byteLimit = Infinity,
@@ -171,6 +177,8 @@ export function buildWorkerTask(
   const sections = ([
     ['【用户原话】', original, true],
     ['【任务目标】', ticket.goal, true],
+    ['【验收标准】交付前逐条自查，并在结论里说明每条如何验证：', ticket.acceptance?.map((criterion, index) => `${index + 1}. ${criterion}`).join('\n'), true],
+    ['【交互验收】', ticket.interactive ? INTERACTIVE_CHECK : undefined, true],
     ['上一轮的请求：', prior?.request, false],
     ['上一轮的 Worker 结果：', prior?.result, false],
     ['上一轮的澄清问答：', prior?.clarifications, false],

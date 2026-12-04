@@ -33,9 +33,25 @@ if [ "${SUPER110_RESET_PROFILE:-0}" = "1" ] || [ ! -d "$TARGET" ]; then
   rm -rf "$TARGET"
   mkdir -p "$DSH_HOME/profiles"
   cp -a /opt/profile-seed "$TARGET"
+  sha256sum /opt/profile-seed/package.json | cut -d' ' -f1 | tr -d '\n' > "$TARGET/.super110-seed-mark"
 else
   echo "[super110] profile '$PROFILE' already exists; not reseeding"
   echo "[super110]   (deploy/profile/ 改过想让它生效：SUPER110_RESET_PROFILE=1 docker compose up -d --force-recreate)"
+fi
+
+# 升级镜像时只刷新运行时依赖，不动操作员改过的 cordis.patch.yml。已有卷里的
+# package.json 若仍写着旧 dsh-web-app，新 launcher 会因版本门禁跳过整个 WebUI。
+# 先复制 node_modules、最后原子替换 manifest；中途停止只会下次重试，不会留下
+# 「manifest 是新的、依赖还是旧的」的半个 profile。marker 记录完成的是哪份种子。
+SEED_MARK="$(sha256sum /opt/profile-seed/package.json | cut -d' ' -f1)"
+if [ "$(cat "$TARGET/.super110-seed-mark" 2>/dev/null || true)" != "$SEED_MARK" ]; then
+  echo "[super110] refreshing profile runtime dependencies"
+  mkdir -p "$TARGET/node_modules"
+  cp -a /opt/profile-seed/node_modules/. "$TARGET/node_modules/"
+  cp /opt/profile-seed/pnpm-workspace.yaml "$TARGET/pnpm-workspace.yaml"
+  node /usr/local/bin/super110-merge-profile-manifest     /opt/profile-seed/package.json "$TARGET/package.json" "$TARGET/package.json.tmp"
+  mv "$TARGET/package.json.tmp" "$TARGET/package.json"
+  printf '%s' "$SEED_MARK" > "$TARGET/.super110-seed-mark"
 fi
 
 # 反代之后的浏览器送来的是公开域名，不是 127.0.0.1。dsh 的 /api 有一道 Host/Origin

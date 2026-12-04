@@ -11,19 +11,27 @@ interface ActivationSpec {
   label?: string
   delivery?: string
   signal?: AbortSignal
-  request?: { cwd?: string; agentPreset?: string; prompt?: unknown }
+  cwd?: string
+  agentPreset?: string
+  prompt?: unknown
 }
 
-function makeSpawner(options: { stateDir: string; parent?: boolean }) {
+function makeSpawner(options: { stateDir: string; parent?: boolean; pending?: boolean }) {
   const captured: ActivationSpec[] = []
+  let disposeCalls = 0
   const ctx = {
     subagents: {
       startActivation: async (spec: ActivationSpec) => {
         captured.push(spec)
         return {
           childId: 'worker-1',
-          result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] }),
-          dispose: async () => {},
+          result: options.pending === true
+            ? new Promise(() => {})
+            : Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] }),
+          dispose: () => {
+            disposeCalls += 1
+            return Promise.resolve()
+          },
         }
       },
     },
@@ -35,7 +43,7 @@ function makeSpawner(options: { stateDir: string; parent?: boolean }) {
     agentPreset: 'super110-worker',
     cwd: () => join(options.stateDir, 'workspace'),
   })
-  return { instance, captured }
+  return { instance, captured, disposeCalls: () => disposeCalls }
 }
 
 function job(overrides: Partial<WorkerJob> = {}): WorkerJob {
@@ -58,7 +66,7 @@ describe('SubagentSpawner', () => {
       // ENOENT on the work directory because nothing created it.
       await h.instance.spawn(job())
       expect(statSync(expected).isDirectory()).toBe(true)
-      expect(h.captured[0]?.request?.cwd).toBe(expected)
+      expect(h.captured[0]?.cwd).toBe(expected)
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }
@@ -70,7 +78,7 @@ describe('SubagentSpawner', () => {
       const h = makeSpawner({ stateDir })
       await h.instance.spawn(job({ ticketId: 'tk-1' }))
       await h.instance.spawn(job({ ticketId: 'tk-2' }))
-      expect(h.captured[1]?.request?.cwd).toBe(h.captured[0]?.request?.cwd)
+      expect(h.captured[1]?.cwd).toBe(h.captured[0]?.cwd)
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }
@@ -84,10 +92,23 @@ describe('SubagentSpawner', () => {
       await h.instance.spawn(job({ signal: controller.signal }))
       const spec = h.captured[0]
       expect(spec?.provider).toBe('spawn')
-      expect(spec?.request?.agentPreset).toBe('super110-worker')
+      expect(spec?.agentPreset).toBe('super110-worker')
       // caller keeps the outcome on the ticket instead of the Super inbox.
       expect(spec?.delivery).toBe('caller')
       expect(spec?.signal).toBe(controller.signal)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('disposes a published activation when the ticket signal fires later', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'super110-work-'))
+    try {
+      const h = makeSpawner({ stateDir, pending: true })
+      const controller = new AbortController()
+      await h.instance.spawn(job({ signal: controller.signal }))
+      controller.abort()
+      expect(h.disposeCalls()).toBe(1)
     } finally {
       rmSync(stateDir, { recursive: true, force: true })
     }

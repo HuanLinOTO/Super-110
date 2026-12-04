@@ -842,7 +842,14 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   await vi.waitFor(() => expect(resumedBot.getTicket(needsYou)?.stage).toBe('person/blocked'))
   const board = resumedBot['board']
   board.update(needsYou, (ticket) => ({ ...ticket, workerQuestionResultId: 'needs-you-blocked' }))
-  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?' })).resolves.toEqual({ ok: true })
+  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?', options: ['Docs', 'Docs'] } as never))
+    .resolves.toMatchObject({ ok: false })
+  await expect(asks.get(firstSession)!({ ticket_id: needsYou, question: 'Where should it go?', options: [' The public changelog ', 'The release notes'] } as never))
+    .resolves.toEqual({ ok: true })
+  expect(f.events).toContainEqual({
+    type: 'worker.session.question', sessionId: needsYouSession, resultId: 'needs-you-blocked', body: 'Where should it go?',
+    options: ['The public changelog', 'The release notes'],
+  })
   const { createdAt, budget } = board.get(needsYou)!
   board.update(needsYou, (ticket) => ({ ...ticket, createdAt: Date.now() - budget.wallMs - 1 }))
   const beforeExpiredAnswer = f.events.length

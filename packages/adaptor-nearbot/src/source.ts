@@ -345,6 +345,37 @@ export class NearBotBridge {
     return path
   }
 
+  /**
+   * Ask the owner for a named credential. `unavailable` means this Control
+   * stores no credentials, so the Worker has to ask in words instead.
+   */
+  async requestCredential(name: string, instructions: string, replace = false, signal?: AbortSignal): Promise<'pending' | 'provided' | 'unavailable'> {
+    const response = await this.post('events', signal, 10_000, {
+      type: 'credential.request', name, body: instructions, ...(replace ? { replace: true } : {}),
+    })
+    if (response.status === 503) {
+      await response.body?.cancel()
+      return 'unavailable'
+    }
+    if (response.status !== 200 && response.status !== 201) await this.fail(response, 'credential request')
+    const { status } = await response.json() as { status?: unknown }
+    if (status !== 'pending' && status !== 'provided') throw new Error('Invalid NearBot credential request response')
+    return status
+  }
+
+  /** The value of a stored credential, or undefined while the owner has not provided it. */
+  async credential(name: string, signal?: AbortSignal): Promise<string | undefined> {
+    const response = await this.request('credentials/' + encodeURIComponent(name), 'GET', signal, 10_000)
+    if (response.status === 404) {
+      await response.body?.cancel()
+      return undefined
+    }
+    if (response.status !== 200) await this.fail(response, 'credential read')
+    const { value } = await response.json() as { value?: unknown }
+    if (typeof value !== 'string' || value === '') throw new Error('Invalid NearBot credential')
+    return value
+  }
+
   async share(botId: string, fileId: string, signal: AbortSignal): Promise<FileReference> {
     if (!validFileId(fileId)) throw new Error('Use the file ID from the Worker report')
     return this.fileReference(await this.post('events', signal, 10_000, { type: 'bot.chat.file.present', botId, fileId }))

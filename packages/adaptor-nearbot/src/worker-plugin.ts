@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { computerUseTool, Config as ComputerUseConfig, type Credential } from '@super110/computer-use'
-import { errorMessage, StandaloneWorkerAgent } from '@super110/core'
+import { errorMessage, renderUiInteraction, StandaloneWorkerAgent, UI_INTERACTION_PREFIX } from '@super110/core'
+import { CREDENTIAL_NAME, storeCredential } from './credentials.ts'
 import { DesktopRelay } from './desktop-relay.ts'
 import { installMemory } from './memory.ts'
 import { presentFileTool } from './present.ts'
@@ -51,10 +52,22 @@ export function apply(ctx: Context, config: Config): void {
   if (!url || !token || !sessionId || !home) throw new Error('NearBot Worker runtime environment is incomplete')
   delete process.env.NEARBOT_WORKER_TOKEN
   const bridge = new NearBotBridge({ url, token })
+  let interactions = 0
   const computerUse = computerUseTool(config.computerUse, {
     baseURL: bridge.origin + '/v1',
     credential: gatewayCredential(bridge),
     outputDir: join(home, 'worker-workspace', 'screenshots'),
+    // Every run becomes Worker evidence on its own, so a verified interactive
+    // result never depends on the Worker remembering to publish it.
+    async record(run) {
+      const { name, body } = renderUiInteraction(`${Date.now()}-${++interactions}`, run)
+      try {
+        await worker.artifact(name, body)
+        if (run.status === 'completed') await worker.presentFile(run.screenshot, home)
+      } catch (error) {
+        warn('could not publish UI interaction evidence: ' + errorMessage(error))
+      }
+    },
   })
   const agent = new StandaloneWorkerAgent(ctx, sessionId, join(home, 'worker-workspace'), {
     sourceKind: NEARBOT_KIND, summary: 'NearBot Worker command',
@@ -66,6 +79,50 @@ export function apply(ctx: Context, config: Config): void {
       return worker.presentFile(path, home, signal)
     }, true))
     scope.tools.register(defineTool({
+      name: 'super110_nearbot_request_credential',
+      description: 'Ask the owner for a secret this task needs (API token, account ID, password) instead of asking for it in a message. ' +
+        'The owner gets a form in Needs you; the value is stored encrypted and never shown to you. Afterwards report the task as blocked, ' +
+        'saying which credential you are waiting for. If it was already provided, load it right away with super110_nearbot_load_credential.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Environment variable name in UPPER_SNAKE_CASE, e.g. CLOUDFLARE_API_TOKEN.' },
+        instructions: { type: 'string', required: true, description: "Where and how the owner obtains it, with the permissions it needs, in the owner's language. At most 2,000 bytes." },
+        replace: { type: 'boolean', description: 'Set true when the service rejected the stored value, to ask the owner for a new one.' },
+      },
+      output: jsonOutput,
+      async execute({ name, instructions, replace }) {
+        const variable = name.trim()
+        if (!CREDENTIAL_NAME.test(variable)) return { ok: false, error: 'Use an UPPER_SNAKE_CASE name such as CLOUDFLARE_API_TOKEN.' }
+        try {
+          const status = await bridge.requestCredential(variable, instructions.trim(), replace === true)
+          if (status === 'unavailable') return { ok: false, error: 'This NearBot does not store credentials. Ask the owner how they want to provide it.' }
+          return { ok: true, status }
+        } catch (error) {
+          return { ok: false, error: errorMessage(error) }
+        }
+      },
+    }))
+    scope.tools.register(defineTool({
+      name: 'super110_nearbot_load_credential',
+      description: 'Write a credential the owner provided into an owner-only env file in this sandbox. Returns the file path and how to use it, never the value. ' +
+        'Source the file in the same shell command that needs it, e.g. `. <file> && wrangler pages deploy`. Never print, echo, log or commit the value.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'The UPPER_SNAKE_CASE name used in super110_nearbot_request_credential.' },
+      },
+      output: jsonOutput,
+      async execute({ name }) {
+        const variable = name.trim()
+        if (!CREDENTIAL_NAME.test(variable)) return { ok: false, error: 'Use an UPPER_SNAKE_CASE name such as CLOUDFLARE_API_TOKEN.' }
+        try {
+          const value = await bridge.credential(variable)
+          if (value === undefined) return { ok: false, error: `The owner has not provided ${variable} yet.` }
+          const file = await storeCredential(join(home, 'credentials'), variable, value)
+          return { ok: true, name: variable, file, usage: `. ${file} && <command that reads $${variable}>` }
+        } catch (error) {
+          return { ok: false, error: errorMessage(error) }
+        }
+      },
+    }))
+    scope.tools.register(defineTool({
       name: 'super110_nearbot_artifact',
       description: 'Publish a UTF-8 text artifact to the Worker Session. Use a descriptive filename, e.g. findings.md.',
       parameters: {
@@ -74,6 +131,9 @@ export function apply(ctx: Context, config: Config): void {
       },
       output: jsonOutput,
       async execute({ name, body }) {
+        if (name.trim().startsWith(UI_INTERACTION_PREFIX)) {
+          return { ok: false, error: 'ui-interaction records are written by computer_use itself. Run computer_use to produce one.' }
+        }
         try {
           await worker.artifact(name, body)
           return { ok: true }

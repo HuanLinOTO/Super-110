@@ -31,6 +31,7 @@ import type { Config } from './index.ts'
 import { BotConfig, DEFAULT_BOT_ID } from './bot-config.ts'
 import type { Report, ThreadRef, Ticket, Trigger, WorkerArtifact, WorkerFile } from './domain/model.ts'
 import { replyAddress, threadKey, threadLabel } from './domain/model.ts'
+import { isCompletedUiInteraction } from './domain/ui-evidence.ts'
 import { decideIngest, SeenTriggers } from './ingest/gate.ts'
 import { MessageLedger } from './journal/ledger.ts'
 import type { MessageRecord } from './journal/ledger.ts'
@@ -128,9 +129,9 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
 ]
 
 /**
- * The PTC presentation transport.
+ * The PTC program transport.
  *
- * Not a tool a deployment registers: the executor synthesizes it, and
+ * Not a tool a deployment registers: a PTC root registry synthesizes it, and
  * `tools.restrict` refuses to name it at all. Filtered out of the deny list
  * because denying the global layer wholesale would otherwise throw.
  */
@@ -407,7 +408,7 @@ export class Orchestrator {
           resolveAnswer: (address) => this.awaitingReply.get(address),
         }))
         if (this.spawner.askPerson !== undefined) {
-          agentCtx.tools.register(askPersonTool((id, question) => this.askPerson(id, question)))
+          agentCtx.tools.register(askPersonTool((id, question, options) => this.askPerson(id, question, options)))
         }
         agentCtx.tools.register(retryTool(shared))
         agentCtx.tools.register(waitTool({ board: this.board, stageOf: (id) => this.dispatcher.stageOf(id) ?? undefined }))
@@ -512,7 +513,13 @@ export class Orchestrator {
 
   sourceForOwnedChild(sessionId: SessionId, kind: string): Source | undefined {
     const parent = this.session.peek()
-    if (parent === undefined || !this.options.ctx.agents.isOwnedBy(sessionId, parent)) return undefined
+    const child = this.options.ctx.agents.get(sessionId)
+    if (parent === undefined || child === undefined) return undefined
+    try {
+      if (this.options.ctx.subagents.rootOf(child) !== parent) return undefined
+    } catch {
+      return undefined
+    }
     const ticketId = this.localSpawner.ticketForWorker(sessionId)
     if (ticketId !== undefined) {
       const ticket = this.board.get(ticketId)
@@ -692,7 +699,7 @@ export class Orchestrator {
    * dsh's registry only ever adds: a plugin mounted globally is visible to
    * every agent, and a preset can mount tools but never take a global one away.
    * The only subtraction is `tools.restrict`, and it takes names — so a deny
-   * list is a snapshot of what this deployment happens to have installed, and
+   * list is a snapshot of what the unscoped root currently offers, and
    * every new global tool arrives allowed. Denying the global layer wholesale
    * inverts that: the router's tools become its preset's assembly, while a
    * worker keeps inheriting every global tool with no configuration at all.
@@ -703,24 +710,14 @@ export class Orchestrator {
    * @param agentCtx - the resident session's own context.
    */
   private applySupervisorBoundary(agentCtx: Context): void {
-    const tools = agentCtx.tools as unknown as {
-      restrict?: (filter: { deny?: string[] }) => () => void
-      definitions?: (scope?: unknown) => readonly { name?: string }[]
-    }
-    if (typeof tools.restrict !== 'function' || typeof tools.definitions !== 'function') {
-      this.hostLog('warn', 'tools.restrict()/definitions() unavailable: Super keeps the global tools it should not have')
-      return
-    }
-
     let forbidden: string[]
     try {
-      // No scope: the global layer, which is the only thing a restriction may
-      // name. Asking for the agent's own view would describe a half-built
+      // No scope: the unscoped root view, which is what the scoped restriction
+      // inherits. Asking for the agent's own view would describe a half-built
       // world — the preset's tools mount after `setup` runs.
-      forbidden = tools.definitions
-        .call(agentCtx.tools)
-        .map((entry) => entry.name ?? '')
-        .filter((tool) => tool !== '' && tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
+      forbidden = agentCtx.tools.getAll()
+        .map((entry) => entry.name)
+        .filter((tool) => tool !== RESERVED_RUN_CODE && !SUPERVISOR_ALLOW.includes(tool))
     } catch (error: unknown) {
       this.hostLog('warn', 'could not list the global tools: ' + errorMessage(error))
       return
@@ -738,7 +735,7 @@ export class Orchestrator {
       // One call, not one per name: the set is derived at this moment, so a
       // tool added later is the only thing that can leak, and nothing in this
       // deployment registers one after startup.
-      tools.restrict({ deny: forbidden })
+      agentCtx.tools.restrict({ deny: forbidden })
       this.hostLog('info', 'super cannot use: ' + forbidden.join(', '))
     } catch (error: unknown) {
       this.hostLog('warn', 'restriction refused: ' + errorMessage(error))
@@ -1301,7 +1298,7 @@ export class Orchestrator {
     this.notify('<notice>' + notice + '</notice>', summary + ticket.id, only)
   }
 
-  private async askPerson(id: string, question: string): Promise<{ ok: boolean; message?: string }> {
+  private async askPerson(id: string, question: string, options: readonly string[]): Promise<{ ok: boolean; message?: string }> {
     const ticket = this.board.get(id)
     const report = ticket?.reports.at(-1)
     const owner = ticket?.threads.find((entry) => !entry.contextOnly && entry.thread.replyToMessageId !== undefined &&
@@ -1313,6 +1310,10 @@ export class Orchestrator {
     if (this.spawner.taskByteLimit !== undefined && Buffer.byteLength(question) > this.spawner.taskByteLimit) {
       return { ok: false, message: '问题太长，请缩短后再发。' }
     }
+    if (options.length > 6 || new Set(options).size !== options.length ||
+        options.some((option) => option === '' || Buffer.byteLength(option) > 200)) {
+      return { ok: false, message: '备选回答最多 6 项，不能为空或重复，每项不超过 200 字节。' }
+    }
     const { workerSessionId, workerResultId } = ticket
     const { thread } = owner
     try {
@@ -1320,7 +1321,7 @@ export class Orchestrator {
         this.board.expectFollowup(thread, { id, question: { ...report, text: question }, resultId: workerResultId })
       }
       await this.persistence.flush()
-      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread)
+      await this.spawner.askPerson(workerSessionId, workerResultId, question, thread, options)
       return { ok: true }
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
@@ -1638,6 +1639,7 @@ export class Orchestrator {
       id: ticket.id,
       revision: ticket.revision,
       goal: ticket.goal,
+      ...(ticket.acceptance === undefined ? {} : { acceptance: [...ticket.acceptance] }),
       stage: this.dispatcher.stageOf(ticket.id) ?? 'unknown',
       priority: ticket.priority,
       status: ticket.status,
@@ -1777,6 +1779,11 @@ export class Orchestrator {
       ])
       const available = new Set(evidenceByTicket.flat())
       const cited = review.evidence ?? []
+      const missingInteraction = review.verdict === 'verified' && ready.some((ticket) => ticket.interactive &&
+        !(ticket.workerArtifacts ?? []).some((artifact) => isCompletedUiInteraction(artifact) && cited.includes(scope(ticket, artifact.name))))
+      if (missingInteraction) {
+        return { ok: false, reason: 'verification-interaction', message: '这是交互类任务：标 verified 必须引用一份 status 为 completed 的 ui-interaction 记录，证明 Worker 在真实浏览器里实际操作过。没有就让 Worker 用 computer_use 补做，或填写 unverified。' } as const
+      }
       if (cited.some((item) => !available.has(item)) ||
           (review.verdict === 'verified' && ready.some((ticket, index) =>
             ticket.workerResultId !== undefined && !evidenceByTicket[index]!.some((item) => cited.includes(item))))) {

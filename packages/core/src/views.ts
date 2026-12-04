@@ -19,6 +19,7 @@ export interface TicketView {
   readonly id: string
   readonly revision: number
   readonly goal: string
+  readonly acceptance?: readonly string[]
   readonly stage: string
   readonly priority: Ticket['priority']
   readonly status: Ticket['status']

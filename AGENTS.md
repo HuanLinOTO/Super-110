@@ -9,7 +9,7 @@
 3. **不导出 default**：插件导出 `name` / `inject` / `Config` / `apply`。唯一例外是 `@super110/preset`：loader 要从插件**对象**上读 `EntryGroup.key`（symbol）和 `Service.init`（生成器），普通函数形状挂不住这两样，所以它沿用 dsh 官方的 `export default class` 形态。
 4. **配置用 Schemastery schema**，默认值放在 schema 里；任何两次部署可能不同的值都必须是配置字段。
 5. **DSH 包只在 `peerDependencies` + `devDependencies` 成对出现**，加 `peerDependenciesMeta.optional: true`。不要写进 `dependencies`。
-6. **版本必须钉到运行时版本**：`@deepseek-ai/*` 发布时把新版放在 `next` dist-tag，`latest` 仍指向旧线（如 `dsh-tools` 的 latest 是 `0.0.1-rc.1`，而运行时是 `0.2.2-rc.1`）。裸写包名或用 `latest` 会装到不兼容版本，dsh 的版本门禁会直接拒绝加载。写 `^0.2.2-rc.1`（pin 到 `dsh --version` 的结果），并在 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 里给刚发布的版本开豁免。
+6. **版本必须钉到运行时版本**：`@deepseek-ai/*` 的新版可能只挂在 `next` 或 `alpha` dist-tag，`latest` 仍指向旧线（如 `dsh` 的 latest 是 `0.2.2-rc.5`，而运行时是 `0.2.3-alpha.3`）。裸写包名或用 `latest` 会装到不兼容版本，dsh 的版本门禁会直接拒绝加载。写 `^0.2.3-alpha.3`（pin 到 `dsh --version` 的结果），并在 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 里给刚发布的版本开豁免。
 
 7. **本地 dev 实例必须用独立的 `DSH_HOME`**（本仓用 `.dsh-dev/`，已 gitignore）。绝不把 Super-110 的 profile、state directory、credentials 或 server 端口塞进操作员自己的 `~/.dsh`：那会和他的日常 DSH 抢 credentials、抢端口、抢 state 目录，而且他删掉自己的 profile 时不会知道里面混了别人的东西。
 

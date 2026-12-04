@@ -40,7 +40,7 @@ function harness(): Harness {
         recorded.contexts.push(entry)
         return () => undefined
       },
-      getContextOrder: (name: string) => (name === 'TEAM_IDENTITY' ? 125 : 0),
+      getContextOrder: (name: string) => (name === 'SUBAGENT_DELEGATION' ? 120 : 0),
     },
   } as unknown as Context
 

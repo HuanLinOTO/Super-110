@@ -28,6 +28,8 @@ function summarize(ticket: Ticket, stage: string | undefined): Record<string, un
   return {
     ticket_id: ticket.id,
     goal: ticket.goal,
+    ...(ticket.acceptance === undefined ? {} : { acceptance: ticket.acceptance }),
+    ...(ticket.interactive ? { interactive: true } : {}),
     status: ticket.status,
     stage: stage ?? null,
     priority: ticket.priority,
@@ -45,6 +47,15 @@ export function dispatchTool(options: DispatchToolOptions) {
     parameters: {
       goal: { type: 'string', required: true, description: '这件事做完时世界应该是什么样子：一个可交付的终态，不是步骤清单。' },
       context: { type: 'string', description: '可选的补充背景：已知信息、约束、期望的报告格式。下属看不到你们的对话。' },
+      acceptance: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '验收标准：交付前必须逐条满足、可以被检查的结果，例如「点击开始按钮后进入计时状态」。最多 10 条，每条不超过 500 字节。Worker 会在任务里看到它们，你交付前也按它们核验。',
+      },
+      interactive: {
+        type: 'boolean',
+        description: '交付物是用户要亲手操作的网页、应用或界面时设为 true。Worker 必须在真实浏览器里实际操作验证；你标 verified 时必须引用一份成功的 ui-interaction 记录。',
+      },
       ...(options.continuation === undefined ? {} : {
         continue_ticket_id: {
           type: 'string' as const,
@@ -78,6 +89,10 @@ export function dispatchTool(options: DispatchToolOptions) {
       const goal = args.goal.trim()
       if (goal === '') return { ok: false, reason: 'empty-goal', message: 'goal 不能为空。' }
       const context = args.context?.trim() ?? ''
+      const acceptance = (args.acceptance ?? []).map((criterion) => criterion.trim()).filter((criterion) => criterion !== '')
+      if (acceptance.length > 10 || acceptance.some((criterion) => Buffer.byteLength(criterion) > 500)) {
+        return { ok: false, reason: 'invalid-acceptance', message: '验收标准最多 10 条，每条不超过 500 字节。' }
+      }
       const priorId = args.continue_ticket_id?.trim()
       const announcement = args.announcement?.trim()
       const title = args.title?.trim()
@@ -94,6 +109,8 @@ export function dispatchTool(options: DispatchToolOptions) {
         ...(continuation === undefined ? {} : { continuation }),
         ...(announcement ? { announcement } : {}),
         ...(title ? { title } : {}),
+        ...(acceptance.length === 0 ? {} : { acceptance }),
+        ...(args.interactive === true ? { interactive: true } : {}),
         trigger: { text: context === '' ? goal : context, sender: '用户' },
       })
       return {

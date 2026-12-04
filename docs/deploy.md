@@ -2,7 +2,7 @@
 
 ## 硬前提
 
-- DeepSeek Harness 运行时（本仓按 `0.2.2-rc.1` 开发，`dsh --version` 说了算）；
+- DeepSeek Harness 运行时（本仓按 `0.2.3-alpha.3` 开发，`dsh --version` 说了算）与 Node.js `^24.22.3 || >=26.13.1`；
 - 一条 OpenAI 兼容的对话 provider（实测 New API 部署 + `GLM5.2N`）——就是 `llm-pi-ai` 里的一条普通声明，和 dsh 自带的 provider 平级；
 - 一个 OneBot v11 实现（实测 SnowLuma 1.14.22，正向 WS）；
 - 图片生成另需一个图像接口（通常与对话 provider **不同 host**）。
@@ -16,7 +16,7 @@ export DSH_HOME=/srv/super110-dsh        # 独立 DSH_HOME，别和别的实例�
 dsh plugin --profile prod add @super110/core
 dsh plugin --profile prod add @super110/adaptor-onebot
 dsh plugin --profile prod add @super110/tool-md2img
-dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.2-rc.1
+dsh plugin --profile prod add @deepseek-ai/dsh-web-app@0.2.3-alpha.3
 ```
 
 或一次装全部：`dsh plugin --profile prod add @super110/bundle`。
@@ -263,9 +263,9 @@ dsh --profile prod --no-open
 2. `$DSH_HOME/sessions/` 下有 `session.v4.jsonl.zstd`（Super 会话持久化）
 3. `http://127.0.0.1:3080/super110` 打得开（票据面板）
 
-## 四¾、两个预设都是 PTC
+## 四¾、worker 是 PTC，router 不是
 
-`@super110/core` 的 bundle patch 里定义了两个 `@super110/preset` 行，都挂 `@deepseek-ai/dsh-tool-executor-ptc`：
+`@super110/core` 的 bundle patch 里定义了两个 `@super110/preset` 行；worker 在自己的 scope 里挂 `@deepseek-ai/dsh-tool-registry-ptc`，router 刻意不用 PTC：
 
 - `super110-router`（`superAgentPreset`，默认）：只读文件、检索、召回、出图、出卡片；**没有 shell，没有写文件**；
 - `super110-worker`（`workerAgentPreset`，默认）：shell + 文件全开 + 出图 + `@super110/worker-prompt`；**没有任何发送工具**。
@@ -274,7 +274,7 @@ dsh --profile prod --no-open
 
 md2img / worker-prompt 由这两个预设挂载，**都不进 profile 的 bundles，但都必须留在 profile 的 dependencies 里**，否则预设解析不到包名，整个预设 broken（所有派单一起失败，且 stdout 没有一行日志）。
 
-同一条规则也管压缩那三个包：`dsh-compaction-basic` / `dsh-command-compact` / `dsh-compaction-tool-result-pruner` 同样要写进 profile 的 `dependencies`（pin 到运行时版本）。web-app 把这三条 host 行 `disabled` 了——压缩后端归预设所有——而 pnpm 只把它们装在 web-app 自己的 node_modules 里，profile 根目录解析不到，预设照样 broken。`deploy/profile/package.json` 已经列好。
+同一条规则也管 PTC root 与压缩那三个包：`dsh-tool-registry-ptc`、`dsh-compaction-basic` / `dsh-command-compact` / `dsh-compaction-tool-result-pruner` 同样要写进 profile 的 `dependencies`（pin 到运行时版本）。web-app 把这三条 host 行 `disabled` 了——压缩后端归预设所有——而 pnpm 只把它们装在 web-app 自己的 node_modules 里，profile 根目录解析不到，预设照样 broken。`deploy/profile/package.json` 已经列好。
 
 图片生成不归这个仓库：`generate_image` 由 profile 挂的图片插件提供（本仓用 `dsh-neartoken`，模型在 Settings → NearToken → Image generation 里逐个开）。它是全局工具，worker 白捡；router **没有它，也不该有**——「给我画一张」是一件活，走派单，和别的活一样。**同一个工具名只能有一个注册者**：自建的 `@super110/tool-image-gen` 就是撞名删掉的。
 

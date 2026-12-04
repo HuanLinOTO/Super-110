@@ -273,6 +273,16 @@ export class NearBotBridge {
     return this.request(path, 'POST', signal, timeout, event === undefined ? undefined : JSON.stringify(event), 'application/json', peerToken)
   }
 
+  async postIdempotent(path: 'events', signal: AbortSignal | undefined, timeout: number, event: object): Promise<Response> {
+    const send = () => this.post(path, signal, timeout, event)
+    return send().catch(async () => {
+      signal?.throwIfAborted()
+      await delay(400, undefined, signal === undefined ? undefined : { signal }).catch(() => {})
+      signal?.throwIfAborted()
+      return send()
+    })
+  }
+
   async memory(operation: MemoryOperation, signal?: AbortSignal, botId?: string): Promise<MemoryResult> {
     const response = await this.request('memory', 'POST', signal, 3_000, JSON.stringify({ ...operation, botId }), 'application/json')
     if (!response.ok) {
@@ -362,8 +372,10 @@ export class NearBotBridge {
         ...(body === undefined ? {} : { body }),
         signal: signal === undefined ? AbortSignal.timeout(timeout) : AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       })
-    } catch {
-      throw new Error(`NearBot ${path.split('/')[0]} request failed`)
+    } catch (error) {
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined
+      const detail = cause ? `${errorMessage(error)} (${cause})` : errorMessage(error)
+      throw new Error(`NearBot ${path.split('/')[0]} request failed: ${detail}`)
     }
   }
 

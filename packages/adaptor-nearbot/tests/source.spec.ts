@@ -48,7 +48,7 @@ async function wire() {
   let beforeWorkerCreateReply: Promise<void> | undefined
   let beforeWorkerAnnouncementReply: Promise<void> | undefined
   let workerAnnouncementStatus = 204
-  let loseWorkerCreateReply = false
+  let loseWorkerCreateReplies = 0
   let workerCancelStatus = 204
   const server = createServer(async (req, res) => {
     auth.push(req.headers.authorization)
@@ -131,8 +131,8 @@ async function wire() {
       const gate = beforeWorkerCreateReply
       beforeWorkerCreateReply = undefined
       await gate
-      if (loseWorkerCreateReply) {
-        loseWorkerCreateReply = false
+      if (loseWorkerCreateReplies > 0) {
+        loseWorkerCreateReplies--
         res.destroy()
         return
       }
@@ -206,7 +206,7 @@ async function wire() {
       beforeWorkerCreateReply = gate.promise
       return gate.resolve
     },
-    loseWorkerCreateReply: () => { loseWorkerCreateReply = true },
+    loseWorkerCreateReply: (count = 1) => { loseWorkerCreateReplies = count },
     workerCancelWith: (status: number) => { workerCancelStatus = status },
     replyWith: (status: number) => { replyStatus = status },
     legacyReplies: () => { legacyReplies = true },
@@ -799,7 +799,7 @@ it('creates, updates, restores, routes and deletes sandbox Bots without replayin
   ])
   expect(f.sessions.has(retriedBeforeCreate + ':1')).toBe(false)
 
-  f.loseWorkerCreateReply()
+  f.loseWorkerCreateReply(2)
   const { ticket_id: ambiguous } = await dispatches.get(firstSession)!({ goal: 'Retry a create whose response was lost', title: 'Retry unknown create' })
   expect(resumedBot.getTicket(ambiguous)?.stage).toBe('person/failed')
   const ambiguousRequest = ambiguous + ':1'

@@ -29,7 +29,7 @@
     "@super110/adaptor-qqbot": "link:/opt/super-110/packages/adaptor-qqbot",
     "@super110/adaptor-github": "link:/opt/super-110/packages/adaptor-github",
     "@super110/adaptor-nearbot": "link:/opt/super-110/packages/adaptor-nearbot",
-    "dsh-neartoken": "^0.24.0"
+    "dsh-neartoken": "link:/opt/dsh-neartoken"
   },
   "dsh": {
     "profile": {

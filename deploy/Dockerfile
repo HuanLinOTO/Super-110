@@ -22,6 +22,8 @@ ARG APT_MIRROR=mirrors.aliyun.com
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 # github.com 的 release 直连在这台机器上下载到 0 字节，走代理才拿得到。
 ARG GH_PROXY=https://ghfast.top
+# dsh-neartoken 0.28.0（适配 DSH 0.2.3-alpha.3）暂未发 npm，从 GitHub 分支拉取含 lib/ 的源码包。
+ARG DSH_NEARTOKEN_REF=49071f145c9354fafe9b3189eeca0ebe9087504f
 # Playwright 的 Chromium 也是同一个道理。
 ARG PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
 
@@ -30,6 +32,8 @@ FROM ${NODE_IMAGE} AS builder
 
 ARG APT_MIRROR
 ARG NPM_REGISTRY
+ARG GH_PROXY
+ARG DSH_NEARTOKEN_REF
 
 RUN set -eu; \
     for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
@@ -38,7 +42,7 @@ RUN set -eu; \
              -e "s#http://security.debian.org/#http://${APT_MIRROR}/#g" "$f"; \
     done; \
     apt-get update; \
-    apt-get install -y --no-install-recommends git ca-certificates; \
+    apt-get install -y --no-install-recommends git ca-certificates curl; \
     rm -rf /var/lib/apt/lists/*
 
 RUN npm config set registry "${NPM_REGISTRY}" && npm install -g pnpm@12.5.1
@@ -53,14 +57,20 @@ RUN pnpm install --frozen-lockfile
 # tsc -b + panel 的 client 半包（tsdown）
 RUN pnpm run build
 
+# dsh-neartoken 0.28.0（无运行时 dependencies，lib/ 已提交）：走 GH_PROXY 拉取并按绝对路径软链。
+RUN mkdir -p /opt/dsh-neartoken \
+ && curl -fsSL "${GH_PROXY}/https://github.com/HuanLinOTO/dsh-neartoken/archive/${DSH_NEARTOKEN_REF}.tar.gz" \
+      | tar -xz --strip-components=1 -C /opt/dsh-neartoken \
+ && test -f /opt/dsh-neartoken/lib/index.js
+
 # profile 种子。
 #
-# package.json 里 @super110/* 写的是 link:，因为 dsh 得从依赖清单里看到它们；
+# package.json 里 @super110/* 与 dsh-neartoken 写的是 link:，因为 dsh 得从依赖清单里看到它们；
 # 但 pnpm 会把那个绝对路径规范化成**相对路径**存进 node_modules，profile 被复制
 # 进 DSH_HOME 之后相对关系就不存在了（符号链接指向一个空地址，dsh 报的是「包
 # 解析不到」，看不出跟复制有关）。
 #
-# 所以装完之后用 ln -sfn 逐个换成绝对符号链接——复制到哪都还指向 /opt/super-110。
+# 所以装完之后用 ln -sfn 逐个换成绝对符号链接——复制到哪都还指向 /opt/super-110 与 /opt/dsh-neartoken。
 COPY deploy/profile /opt/profile-seed
 RUN cd /opt/profile-seed \
  && pnpm install \
@@ -68,7 +78,8 @@ RUN cd /opt/profile-seed \
  && for d in /opt/super-110/packages/*; do \
       ln -sfn "$d" "node_modules/@super110/$(basename "$d")"; \
     done \
- && ls -l node_modules/@super110
+ && ln -sfn /opt/dsh-neartoken node_modules/dsh-neartoken \
+ && ls -l node_modules/@super110 node_modules/dsh-neartoken
 
 # ---------------------------------------------------------------- runtime ----
 FROM ${NODE_IMAGE}
@@ -146,6 +157,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/super110-desktop /usr/local/bin/chromium \
 
 # 源码放最后：它是唯一每次提交都变的东西，前面每一层都应该命中缓存。
 COPY --from=builder /opt/super-110 /opt/super-110
+COPY --from=builder /opt/dsh-neartoken /opt/dsh-neartoken
 COPY --from=builder /opt/profile-seed /opt/profile-seed
 
 COPY deploy/entrypoint.sh /usr/local/bin/super110-entrypoint

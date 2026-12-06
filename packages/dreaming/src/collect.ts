@@ -79,7 +79,7 @@ export interface TicketSource {
  * @returns the role. Unknown senders are `member`, never `owner`.
  */
 export function classifyRole(text: string, owners: readonly string[]): EvidenceRole {
-  const senderId = senderOf(text)
+  const senderId = parseSender(text)?.id
   if (senderId === undefined) return 'unknown'
   for (const entry of owners) {
     const cut = entry.indexOf(':')
@@ -89,16 +89,34 @@ export function classifyRole(text: string, owners: readonly string[]): EvidenceR
   return 'member'
 }
 
+/** Who a rendered message says it is from. */
+export interface SenderFacts {
+  /** Display name as the transcript printed it. */
+  readonly name: string
+  /** Platform id, bare. */
+  readonly id: string
+  /** Source kind (`onebot`, `telegram`), when the line carried one. */
+  readonly source?: string
+}
+
 /**
- * The uid the transcript prints beside a display name, or undefined.
+ * Read the sender and platform back out of a rendered message.
  *
- * @param text - rendered message text.
- * @returns the bare uid.
+ * Two consumers now ask this — the trust gate (which needs the uid) and the
+ * impression task (which needs the person the uid belongs to) — so it is one
+ * parser rather than two copies of a regex that would drift apart.
+ *
+ * @param text - rendered message text, or anything that may contain one.
+ * @returns the sender, or undefined when the line carries none.
  */
-function senderOf(text: string): string | undefined {
-  const matched = /sender="[^"]*?\(([^()]*)\)"/.exec(text)
-  const captured = matched?.[1]?.trim()
-  return captured === undefined || captured === '' ? undefined : captured
+export function parseSender(text: string): SenderFacts | undefined {
+  const matched = /sender="([^"]*?)\(([^()]*)\)"/.exec(text)
+  if (matched === null) return undefined
+  const name = (matched[1] ?? '').trim()
+  const id = (matched[2] ?? '').trim()
+  if (id === '') return undefined
+  const source = (/\bsource="([^"]*)"/.exec(text)?.[1] ?? '').trim()
+  return { name, id, ...(source === '' ? {} : { source }) }
 }
 
 /** Bound one line of evidence, so a single long message cannot become the window. */
@@ -137,7 +155,7 @@ export async function collectWindow(options: CollectOptions): Promise<DreamWindo
     for (const raw of await sessions.eventsOf(sessionId)) {
       if (raw.at < since || raw.at > until) continue
       const role = classifyRole(raw.text, owners)
-      const senderId = senderOf(raw.text)
+      const senderId = parseSender(raw.text)?.id
       collected.push({
         id: sessionId + '#' + raw.seq,
         at: raw.at,

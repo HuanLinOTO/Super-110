@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DreamEngine, dreamPaths, dreamTitle, dueReasons, hasCandidates, localDate, type DreamHost } from '../src/index.ts'
 import { CHANGE_HEADING, renderDreamPrompt } from '../src/prompt.ts'
+import { topicsTask } from '../src/task.ts'
 import type { RawEvent, TicketFact } from '../src/collect.ts'
 
 const CONFIG = { idleDays: 3, lookbackDays: 3, maxEvents: 100, maxTokens: 1000, model: '' }
@@ -28,6 +29,24 @@ function hostAt(stateDir: string, over: Partial<DreamHost> = {}): DreamHost & { 
   return host as DreamHost & { prompts: string[] }
 }
 
+/**
+ * An engine with the built-in task mounted, which is what a deployment gets.
+ *
+ * The engine no longer knows what a night does — that is the point of the task
+ * seam — so a test that asserts the rule pipeline has to mount it the same way
+ * `apply` does.
+ */
+function engine(host: DreamHost): DreamEngine {
+  const dir = host.stateDirOf()
+  return new DreamEngine(host, CONFIG, () => NOW, () => [
+    topicsTask({
+      store: () => host.memoryOf?.(),
+      topicsDir: join(dir, 'memory', 'topics'),
+      tombstonesPath: join(dir, 'memory', 'tombstones.md'),
+      idleDays: CONFIG.idleDays,
+    }),
+  ])
+}
 describe('dueReasons', () => {
   it('says nothing when nothing is due', () => {
     expect(dueReasons({ inboxLines: 0, failedTickets: 0, daysSince: 1 }, 5, 3)).toEqual([])
@@ -98,7 +117,7 @@ describe('DreamEngine', () => {
     mkdirSync(join(paths.marker, '..'), { recursive: true })
     writeFileSync(paths.marker, String(NOW - 60 * 60 * 1000), 'utf8')
     const host = hostAt(dir)
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run()
+    const result = await engine(host).run()
     expect(result.ran).toBe(false)
     expect(host.prompts).toEqual([])
   })
@@ -106,14 +125,14 @@ describe('DreamEngine', () => {
   it('treats a bot that has never dreamed as overdue', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dream-'))
     const host = hostAt(dir)
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run()
+    const result = await engine(host).run()
     expect(result.ran).toBe(true)
   })
 
   it('runs when asked to, even without a signal', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dream-'))
     const host = hostAt(dir)
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    const result = await engine(host).run(true)
     expect(result.ran).toBe(true)
     expect(host.prompts.length).toBe(1)
     expect(result.events).toBe(1)
@@ -125,7 +144,7 @@ describe('DreamEngine', () => {
       events: async (): Promise<RawEvent[]> => [],
       logProblem: () => '读不到会话日志：这个部署没有 sessionQuery 服务',
     })
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    const result = await engine(host).run(true)
     // A quiet week and a broken pipeline are different sentences; reporting both
     // as 「没有可读的东西」 hides the one that never fixes itself.
     expect(result.reason).toContain('sessionQuery')
@@ -136,7 +155,7 @@ describe('DreamEngine', () => {
     // Zero events and zero tickets: a model handed this would invent a rule,
     // and nothing downstream could tell it from a rule it had evidence for.
     const host = hostAt(dir, { events: async (): Promise<RawEvent[]> => [] })
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    const result = await engine(host).run(true)
     expect(result.ran).toBe(false)
     expect(result.reason).toContain('没有可读')
     expect(host.prompts).toEqual([])
@@ -147,7 +166,7 @@ describe('DreamEngine', () => {
   it('writes the window before handing it over', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dream-'))
     const host = hostAt(dir)
-    await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    await engine(host).run(true)
     const paths = dreamPaths(dir, localDate(NOW))
     const rendered = readFileSync(paths.input, 'utf8')
     expect(rendered).toContain('[super110-super#1]')
@@ -157,7 +176,7 @@ describe('DreamEngine', () => {
   it('leaves no success marker when the dream produced nothing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dream-'))
     const host = hostAt(dir)
-    await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    await engine(host).run(true)
     const paths = dreamPaths(dir, localDate(NOW))
     expect(() => readFileSync(paths.marker, 'utf8')).toThrow()
   })
@@ -171,7 +190,7 @@ describe('DreamEngine', () => {
         writeFileSync(paths.output, CHANGE_HEADING + ' 1\n\n当 x 时，y。\n', 'utf8')
       },
     })
-    const result = await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    const result = await engine(host).run(true)
     expect(result.candidates).toContain(CHANGE_HEADING + ' 1')
     expect(result.wrote).toBe(true)
     expect(readFileSync(paths.marker, 'utf8')).toBe(String(NOW))
@@ -190,7 +209,7 @@ describe('DreamEngine', () => {
         return []
       },
     })
-    await new DreamEngine(host, CONFIG, () => NOW).run(true)
+    await engine(host).run(true)
     expect(seenSince).toBe(NOW - 5 * 86_400_000)
   })
 })
@@ -208,7 +227,7 @@ describe('DreamEngine.inspect', () => {
     // the files the index reads and nothing else.
     writeFileSync(join(paths.topics, 'notes.txt'), 'z', 'utf8')
 
-    const state = new DreamEngine(hostAt(dir), CONFIG, () => NOW).inspect()
+    const state = engine(hostAt(dir)).inspect()
     expect(state.inboxLines).toBe(3)
     expect(state.topics).toBe(2)
     expect(state.dueReasons).toContain('3 条收件箱')
@@ -222,7 +241,7 @@ describe('DreamEngine.inspect', () => {
     mkdirSync(join(paths.marker, '..'), { recursive: true })
     writeFileSync(paths.marker, String(NOW - 60 * 60 * 1000), 'utf8')
 
-    const state = new DreamEngine(hostAt(dir), CONFIG, () => NOW).inspect()
+    const state = engine(hostAt(dir)).inspect()
     expect(state.lastSuccessAt).toBe(NOW - 60 * 60 * 1000)
     expect(state.dueReasons).toEqual([])
     expect(state.inboxLines).toBe(0)

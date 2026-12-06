@@ -15,16 +15,23 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { claimSettingsSection, defaultRoute, type SettingsGroupClaim } from '@super110/core'
+import { claimSettingsSection, defaultRoute, errorMessage, type SettingsGroupClaim } from '@super110/core'
 import type { MemoryStore } from '@super110/memory'
-import { applyChanges, parseChanges, renderChangelog, type AppliedChange } from './apply.ts'
-import { collectWindow, renderWindow, type RawEvent, type TicketFact } from './collect.ts'
-import { CHANGE_HEADING, renderDreamPrompt } from './prompt.ts'
-import { errorMessage } from '@super110/core'
+import { renderChangelog, type AppliedChange } from './apply.ts'
+import { collectWindow, type RawEvent, type TicketFact } from './collect.ts'
+import { CHANGE_HEADING } from './prompt.ts'
+import {
+  createTaskRegistry,
+  topicsTask,
+  type DreamFacts,
+  type DreamTask,
+  type DreamTaskContext,
+} from './task.ts'
 
 export * from './apply.ts'
 export * from './collect.ts'
 export * from './prompt.ts'
+export * from './task.ts'
 
 export const name = 'super110-dreaming'
 
@@ -55,22 +62,40 @@ export interface DreamPaths {
   readonly root: string
   readonly topics: string
   readonly tombstones: string
+  /** This task's own folder: `<root>/dreams/<date>/<task>/`. */
+  readonly dir: string
   readonly input: string
   readonly output: string
+  /** One line per change attempted, next to the files it changed. */
+  readonly changelog: string
   readonly marker: string
 }
 
 /** Resolve the memory layout for one date. */
-export function dreamPaths(stateDir: string, date: string): DreamPaths {
+/**
+ * Resolve one task's layout for one date.
+ *
+ * The marker sits beside the date folders rather than inside one, and carries
+ * the task id: "when did this last succeed" is asked on every nightly check, and
+ * a path that moves with the calendar would turn that into a directory listing.
+ *
+ * @param stateDir - the deployment's state directory.
+ * @param date - the local calendar day.
+ * @param task - which task's files are being located.
+ * @returns every path one task-run touches.
+ */
+export function dreamPaths(stateDir: string, date: string, task = 'topics'): DreamPaths {
   const root = join(stateDir, 'memory')
-  const day = join(root, 'dreams', date)
+  const dir = join(root, 'dreams', date, task)
   return {
     root,
     topics: join(root, 'topics'),
     tombstones: join(root, 'tombstones.md'),
-    input: join(day, 'input.md'),
-    output: join(day, 'candidates.md'),
-    marker: join(root, 'dreams', '.last-success'),
+    dir,
+    input: join(dir, 'input.md'),
+    output: join(dir, 'candidates.md'),
+    changelog: join(dir, 'applied.md'),
+    marker: join(root, 'dreams', '.last-success.' + task),
   }
 }
 
@@ -98,40 +123,6 @@ export function dreamTitle(at: number): string {
   return '[Dreaming] ' + localDate(at) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())
 }
 
-/** Why a dream is due, or nothing at all. */
-export interface DreamSignals {
-  readonly inboxLines: number
-  readonly failedTickets: number
-  readonly daysSince: number
-}
-
-/**
- * Decide whether a dream is worth running.
- *
- * All three signals are reasons to look, not orders to write: the run still
- * has to pass its own gate before anything reaches long-term memory.
- *
- * @param signals - what the caller measured.
- * @param minInbox - inbox lines that make a run worthwhile.
- * @param idleDays - days that make a run worthwhile on their own.
- * @returns the reasons, or an empty array when nothing is due.
- */
-export function dueReasons(signals: DreamSignals, minInbox: number, idleDays: number): string[] {
-  const reasons: string[] = []
-  if (signals.inboxLines >= minInbox) reasons.push(signals.inboxLines + ' 条收件箱')
-  if (signals.failedTickets > 0) reasons.push(signals.failedTickets + ' 张失败的票据')
-  if (signals.daysSince >= idleDays) {
-    // A bot that never dreamed is not "infinity days since"; that is arithmetic
-    // leaking into a sentence a person reads.
-    reasons.push(
-      Number.isFinite(signals.daysSince)
-        ? '距上次做梦 ' + Math.floor(signals.daysSince) + ' 天'
-        : '还没做过梦',
-    )
-  }
-  return reasons
-}
-
 /**
  * Whether an unattended tick should start a dream right now.
  *
@@ -140,12 +131,23 @@ export function dueReasons(signals: DreamSignals, minInbox: number, idleDays: nu
  * still true an hour later — a clock that trusted the signals would dream
  * twenty-four times over the same six tickets. One night, one dream.
  *
+ * Each task gets its own answer: a task that slept last night must not be
+ * reopened by a neighbour that did, and the night closes per task rather than
+ * per process.
+ *
  * @param state - what a dream would find, read this instant.
  * @param now - the instant being asked about.
  * @returns true when tonight has not dreamed yet and something is due.
  */
 export function autoDreamDue(state: MemoryState, now: number): boolean {
   if (state.dueReasons.length === 0) return false
+  if (state.tasks !== undefined && state.tasks.length > 0) {
+    return state.tasks.some(
+      (task) =>
+        task.dueReasons.length > 0 &&
+        (task.lastSuccessAt === undefined || localDate(task.lastSuccessAt) !== localDate(now)),
+    )
+  }
   if (state.lastSuccessAt === undefined) return true
   return localDate(state.lastSuccessAt) !== localDate(now)
 }
@@ -245,6 +247,21 @@ export interface DreamResult {
   readonly outputPath?: string
   readonly events?: number
   readonly tickets?: number
+  /** One entry per task the night offered, in registration order. */
+  readonly tasks?: readonly DreamTaskRun[]
+}
+
+/** What one task did last night. */
+export interface DreamTaskRun {
+  readonly id: string
+  readonly title: string
+  readonly ran: boolean
+  /** Why it did not run, when `ran` is false. */
+  readonly reason?: string
+  readonly candidates: string
+  readonly wrote: boolean
+  readonly outputPath?: string
+  readonly applied?: readonly AppliedChange[]
 }
 
 /**
@@ -263,6 +280,16 @@ export interface MemoryState {
   readonly lastSuccessAt?: number
   /** Why a dream is worth running; empty when nothing is due. */
   readonly dueReasons: readonly string[]
+  /** Each registered task and its own answer; absent before tasks existed. */
+  readonly tasks?: readonly DreamTaskState[]
+}
+
+/** One task, as the debug view asks about it. */
+export interface DreamTaskState {
+  readonly id: string
+  readonly title: string
+  readonly dueReasons: readonly string[]
+  readonly lastSuccessAt?: number
 }
 
 /** Everything the engine needs from the host, injected so tests need no agent. */
@@ -287,7 +314,7 @@ export interface DreamHost {
    */
   logProblem?(): string | undefined
   tickets(since: number): readonly TicketFact[]
-  runAgent(input: { prompt: string; maxTokens: number; model: string }): Promise<void>
+  runAgent(input: { prompt: string; maxTokens: number; model: string; agentPreset?: string }): Promise<void>
   /**
    * The memory tree a dream writes into.
    *
@@ -310,22 +337,26 @@ function countLines(path: string): number {
   const text = readText(path)
   return text === '' ? 0 : text.split('\n').filter((line) => line.trim() !== '').length
 }
-
 /**
- * One dream: measure, collect, render, hand off, read back.
+ * One dream: measure, collect, render, hand off, read back — per task.
  *
  * The engine owns every side effect except the agent call itself, so the two
  * halves can be tested apart — and so a host without a session model can still
- * be given a working memory pipeline.
+ * be given a working memory pipeline. What a night *does* lives behind
+ * {@link DreamTask}; what a night *is* lives here: one window collected for
+ * every task that runs, one session each, one marker each, and one task's
+ * failure never standing in for another's.
  */
 export class DreamEngine {
   constructor(
     private readonly host: DreamHost,
     private readonly config: Config,
     private readonly now: () => number = Date.now,
+    /** Read per run rather than captured: a package may register a task after mount. */
+    private readonly tasks: () => readonly DreamTask[] = () => [],
   ) {}
 
-  /** When the last dream finished, or `undefined` on a first run. */
+  /** When this task last finished, or `undefined` when it never has. */
   lastSuccess(paths: DreamPaths): number | undefined {
     const raw = readText(paths.marker).trim()
     if (raw === '') return undefined
@@ -337,92 +368,123 @@ export class DreamEngine {
    * What a dream would find right now, without running one.
    *
    * Measured through the same {@link measure} a run uses, so a card that reads
-   * "12 条收件箱" and a run that ignores those twelve cannot disagree.
+   * "12 条收件箱" and a run that ignores those twelve cannot disagree. The
+   * aggregate answers stay for older readers; `tasks` is the same question asked
+   * once per task, which is the only form a second task can be shown in.
    *
    * @returns the signals plus what the tree currently holds.
    */
   inspect(): MemoryState {
-    const { paths, last, inboxLines, due } = this.measure(this.now())
+    const now = this.now()
+    const stateDir = this.host.stateDirOf()
+    const measured = this.measure(now, stateDir)
+    const tasks = this.tasks().map((task): DreamTaskState => {
+      const last = this.lastSuccess(dreamPaths(stateDir, localDate(now), task.id))
+      return {
+        id: task.id,
+        title: task.title,
+        dueReasons: task.due(this.factsOf(now, last, measured)),
+        ...(last === undefined ? {} : { lastSuccessAt: last }),
+      }
+    })
+    const lastSuccessAt = tasks.reduce<number | undefined>(
+      (best, task) => (task.lastSuccessAt === undefined ? best : Math.max(best ?? 0, task.lastSuccessAt)),
+      undefined,
+    )
     return {
-      inboxLines,
-      topics: countTopics(paths.topics),
-      ...(last === undefined ? {} : { lastSuccessAt: last }),
-      dueReasons: due,
+      inboxLines: measured.inboxLines,
+      topics: countTopics(measured.paths.topics),
+      ...(lastSuccessAt === undefined ? {} : { lastSuccessAt }),
+      dueReasons: [...new Set(tasks.flatMap((task) => task.dueReasons))],
+      tasks,
     }
   }
 
   /**
-   * Everything a run decides on, read once.
+   * Everything a night decides on before any session log is read.
    *
-   * @param now - the instant the run is happening at.
-   * @returns today's paths, the window, the signals, and why a dream is due.
+   * The failure count is measured over the lookback floor rather than over one
+   * task's window: it is a reason to *look*, and every task is entitled to the
+   * same one.
+   *
+   * @param now - the instant being asked about.
+   * @param stateDir - where the memory tree lives.
+   * @returns the shared layout and the cheap signals.
    */
-  private measure(now: number): {
+  private measure(now: number, stateDir: string): {
     paths: DreamPaths
-    /** Where the window starts: the last success, or the lookback floor. */
-    since: number
-    /** When the last dream finished, or `undefined` on a first run. */
-    last: number | undefined
     inboxLines: number
-    /** Tickets that ended in failure inside the window. */
     failed: number
-    /** Why a dream is worth running; empty when nothing is. */
-    due: string[]
+    lookbackSince: number
   } {
-    const paths = dreamPaths(this.host.stateDirOf(), localDate(now))
-    const last = this.lastSuccess(paths)
-    const since = last ?? now - this.config.lookbackDays * 86_400_000
-    // A bot that has never dreamed is not 'due', it is overdue. Collapsing the
-    // two would make the first run depend on lookbackDays happening to exceed
-    // idleDays, which is a coincidence rather than a rule.
-    const daysSince = last === undefined ? Number.POSITIVE_INFINITY : (now - last) / 86_400_000
+    const paths = dreamPaths(stateDir, localDate(now))
+    const lookbackSince = now - this.config.lookbackDays * 86_400_000
     const inboxLines = countInbox(join(paths.root, 'inbox'))
-    const failed = this.host.tickets(since).filter((t) => t.reports.some((r) => r.kind === 'failed')).length
+    const failed = this.host.tickets(lookbackSince).filter((t) => t.reports.some((r) => r.kind === 'failed')).length
+    return { paths, inboxLines, failed, lookbackSince }
+  }
+
+  /**
+   * The signals one task is asked about.
+   *
+   * A bot that has never dreamed is not 'infinity days since', it is overdue —
+   * collapsing the two would make the first run depend on `lookbackDays`
+   * happening to exceed `idleDays`, which is a coincidence rather than a rule.
+   *
+   * @param now - the instant being asked about.
+   * @param last - when this task last succeeded, if it ever has.
+   * @param measured - what {@link measure} read this instant.
+   * @returns what the task decides from.
+   */
+  private factsOf(
+    now: number,
+    last: number | undefined,
+    measured: { inboxLines: number; failed: number },
+  ): DreamFacts {
     return {
-      paths,
-      since,
-      last,
-      inboxLines,
-      failed,
-      due: dueReasons({ inboxLines, failedTickets: failed, daysSince }, 1, this.config.idleDays),
+      at: now,
+      inboxLines: measured.inboxLines,
+      failedTickets: measured.failed,
+      daysSince: last === undefined ? Number.POSITIVE_INFINITY : (now - last) / 86_400_000,
     }
   }
 
   /**
-   * Carry out the change set a dream just wrote.
+   * Run one night.
    *
-   * A dream with no memory tree to write into leaves its proposals on disk and
-   * says so: that is the old behaviour, and it is better than pretending the
-   * night produced something durable.
+   * `force` means "do not make me wait for a signal", never "make something
+   * up": a task whose window holds nothing for it is still skipped.
    *
-   * @param paths - this dream's files.
-   * @param text - the change set, as the dream wrote it.
-   * @returns one result per change; undefined when there is nothing to apply.
-   */
-  private applyChanges(paths: DreamPaths, text: string): AppliedChange[] | undefined {
-    const changes = parseChanges(text)
-    if (changes.length === 0) return undefined
-    const store = this.host.memoryOf?.()
-    if (store === undefined) return undefined
-    const date = localDate(this.now())
-    const applied = applyChanges(changes, { store, lastSeen: date })
-    writeFileSync(join(paths.output, '..', 'applied.md'), renderChangelog(date, applied), 'utf8')
-    return applied
-  }
-
-  /**
-   * Run one dream.
    * @param force - skip the signal check (a person asked for it).
    * @returns what happened, including the candidate text for the caller to read.
    */
   async run(force = false): Promise<DreamResult> {
     const now = this.now()
-    const { paths, since, due } = this.measure(now)
+    const stateDir = this.host.stateDirOf()
+    const date = localDate(now)
+    const measured = this.measure(now, stateDir)
 
-    if (!force && due.length === 0) {
-      return { ran: false, reason: '没有值得做梦的信号', candidates: '', wrote: false }
+    const planned = this.tasks()
+      .map((task) => {
+        const paths = dreamPaths(stateDir, date, task.id)
+        const last = this.lastSuccess(paths)
+        return {
+          task,
+          paths,
+          since: last ?? measured.lookbackSince,
+          reasons: force ? ['人手动的'] : task.due(this.factsOf(now, last, measured)),
+        }
+      })
+      .filter((entry) => entry.reasons.length > 0)
+
+    if (planned.length === 0) {
+      return { ran: false, reason: '没有值得做梦的信号', candidates: '', wrote: false, tasks: [] }
     }
 
+    // One window for the whole night: every task reads the same events, and a
+    // second collection would only be a chance for them to disagree about what
+    // happened. The start is the earliest of the tasks that are running.
+    const since = Math.min(...planned.map((entry) => entry.since))
     const window = await collectWindow({
       since,
       until: now,
@@ -438,45 +500,111 @@ export class DreamEngine {
     // A window with nothing in it is not a weak dream, it is no dream. Asking
     // the model to consolidate zero events gets a rule made up on the spot, and
     // an invented rule is one the next session would follow — the one failure
-    // this whole split exists to prevent. `force` means "do not make me wait
-    // for a signal", never "make something up".
+    // this whole split exists to prevent.
     if (window.events.length === 0 && window.tickets.length === 0) {
-      return { ran: false, reason: this.host.logProblem?.() ?? '这段时间没有可读的东西', candidates: '', wrote: false }
+      return {
+        ran: false,
+        reason: this.host.logProblem?.() ?? '这段时间没有可读的东西',
+        candidates: '',
+        wrote: false,
+        tasks: [],
+      }
     }
 
-    mkdirSync(join(paths.input, '..'), { recursive: true })
-    mkdirSync(paths.topics, { recursive: true })
-    writeFileSync(paths.input, renderWindow(window), 'utf8')
+    mkdirSync(measured.paths.topics, { recursive: true })
+    const results: DreamTaskRun[] = []
+    for (const entry of planned) {
+      results.push(
+        await this.runTask(entry.task, entry.paths, {
+          stateDir,
+          date,
+          since,
+          until: now,
+          window,
+          owners: this.host.ownersOf(),
+          dir: entry.paths.dir,
+        }),
+      )
+    }
 
-    const prompt = renderDreamPrompt({
-      inputPath: paths.input,
-      outputPath: paths.output,
-      topicsDir: paths.topics,
-      tombstonesPath: paths.tombstones,
-      date: localDate(now),
-      owners: this.host.ownersOf(),
-    })
+    const ran = results.some((result) => result.ran)
+    const applied = results.flatMap((result) => result.applied ?? [])
+    const outputPath = results.find((result) => result.outputPath !== undefined)?.outputPath
+    return {
+      ran,
+      ...(ran
+        ? {}
+        : { reason: results.map((result) => result.reason ?? '').filter((text) => text !== '').join('；') }),
+      candidates: results
+        .map((result) => result.candidates)
+        .filter((text) => text.trim() !== '')
+        .join('\n\n'),
+      wrote: results.some((result) => result.wrote),
+      ...(outputPath === undefined ? {} : { outputPath }),
+      ...(applied.length === 0 ? {} : { applied }),
+      events: window.events.length,
+      tickets: window.tickets.length,
+      tasks: results,
+    }
+  }
 
-    await this.host.runAgent({ prompt, maxTokens: this.config.maxTokens, model: this.config.model })
+  /**
+   * One task's turn: input, session, apply, marker.
+   *
+   * Everything that can fail here is that task's failure. A provider refusing
+   * one session must not cost the other task its night, and a change set that
+   * cannot be carried out leaves a changelog rather than a file nobody reads.
+   *
+   * @param task - what to run.
+   * @param paths - where this task's files live.
+   * @param ctx - the night, as every task sees it.
+   * @returns what this task did.
+   */
+  private async runTask(task: DreamTask, paths: DreamPaths, ctx: DreamTaskContext): Promise<DreamTaskRun> {
+    const input = task.input(ctx)
+    if (input === undefined) {
+      return { id: task.id, title: task.title, ran: false, reason: '这一轮没有它关心的事', candidates: '', wrote: false }
+    }
+
+    mkdirSync(paths.dir, { recursive: true })
+    writeFileSync(paths.input, input, 'utf8')
+
+    const budget = task.budget ?? {}
+    try {
+      await this.host.runAgent({
+        prompt: task.prompt({ ...ctx, inputPath: paths.input, outputPath: paths.output }),
+        maxTokens: budget.maxTokens ?? this.config.maxTokens,
+        model: budget.model ?? this.config.model,
+        ...(budget.agentPreset === undefined ? {} : { agentPreset: budget.agentPreset }),
+      })
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error)
+      return { id: task.id, title: task.title, ran: false, reason: '会话失败：' + reason, candidates: '', wrote: false }
+    }
 
     const candidates = readText(paths.output)
-    // Applying is the second half of the judgement: the model decided what to
-    // believe, this decides where it goes. A dream that proposed nothing writes
-    // nothing; a dream whose proposals cannot be carried out leaves a changelog
-    // saying so rather than a file nobody reads.
-    const applied = this.applyChanges(paths, candidates)
+    let applied: readonly AppliedChange[] = []
+    try {
+      applied = task.apply(candidates, ctx)
+    } catch (error: unknown) {
+      applied = [{ action: 'add', topic: task.id, ok: false, detail: error instanceof Error ? error.message : String(error) }]
+    }
+    if (applied.length > 0) writeFileSync(paths.changelog, renderChangelog(ctx.date, applied), 'utf8')
+
+    // The marker moves only for a night that produced something, same rule as
+    // before: a task that wrote "nothing this time" must not close itself out.
     if (candidates.trim() !== '') {
       mkdirSync(join(paths.marker, '..'), { recursive: true })
-      writeFileSync(paths.marker, String(now), 'utf8')
+      writeFileSync(paths.marker, String(ctx.until), 'utf8')
     }
     return {
+      id: task.id,
+      title: task.title,
       ran: true,
       candidates,
       wrote: hasCandidates(candidates),
       outputPath: paths.output,
-      ...(applied === undefined ? {} : { applied }),
-      events: window.events.length,
-      tickets: window.tickets.length,
+      ...(applied.length === 0 ? {} : { applied }),
     }
   }
 }
@@ -704,6 +832,26 @@ function mount(ctx: Context, config: Config): void {
 
 function mountBot(ctx: Context, config: Config, super110: Super110Like): () => void {
   const agents = (ctx as unknown as { agents: DreamSessions }).agents
+
+  // What a night does, published as one registry. A feature package declares
+  // `inject = ['super110', 'dreamTasks']` and is activated only after this
+  // exists, so registration order is the framework's problem rather than a
+  // comment someone has to obey.
+  const tasks = createTaskRegistry()
+  ctx.effect(() => ctx.provide('dreamTasks', tasks))
+
+  // Asked of the service every time rather than captured: the memory package
+  // publishes its tree during its own `apply`, which may run after this one.
+  const memoryTree = (): MemoryStore | undefined => (super110 as { memory?: MemoryStore }).memory
+  const memoryRoot = join(super110.stateDir, 'memory')
+  tasks.add(
+    topicsTask({
+      store: memoryTree,
+      topicsDir: join(memoryRoot, 'topics'),
+      tombstonesPath: join(memoryRoot, 'tombstones.md'),
+      idleDays: config.idleDays,
+    }),
+  )
   // Read through `get` rather than declaring `sessionQuery` as a dependency: a
   // deployment without it can still mount this package, run a dream over
   // tickets alone, and say why the session log contributed nothing. Declaring
@@ -711,9 +859,7 @@ function mountBot(ctx: Context, config: Config, super110: Super110Like): () => v
   const engine = new DreamEngine(
     {
       stateDirOf: () => super110.stateDir,
-      // Read at use time: the memory package publishes this during its own
-      // `apply`, which may run after this one.
-      memoryOf: () => (super110 as { memory?: MemoryStore }).memory,
+      memoryOf: memoryTree,
       sessionIdOf: () => super110.session.sessionId,
       ownersOf: () => super110.owners,
       logProblem: () => hostService<SessionQuery>(ctx, 'sessionQuery') === undefined
@@ -742,7 +888,10 @@ function mountBot(ctx: Context, config: Config, super110: Super110Like): () => v
           permissionPresets: () => hostService(ctx, 'permissionPresets'),
           sessionTitle: () => hostService(ctx, 'sessionTitle'),
           stateDir: super110.stateDir,
-          agentPreset: config.agentPreset,
+          // A task may run under its own assembly — an impression night needs
+          // its reader, a rule night does not — and the package's preset stays
+          // the default for the ones that say nothing.
+          agentPreset: call.agentPreset ?? config.agentPreset,
           permissionPreset: super110.permissionPreset ?? '',
           // Read per dream, and per dream only: a fresh session has no log to
           // remember a model in, so without a route the driver throws "has no
@@ -754,6 +903,8 @@ function mountBot(ctx: Context, config: Config, super110: Super110Like): () => v
       ),
     },
     config,
+    Date.now,
+    () => tasks.list(),
   )
 
   // The panel's whole handle on this package: what a dream would find, and how

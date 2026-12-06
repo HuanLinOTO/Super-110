@@ -23,6 +23,8 @@ export interface DreamChange {
   readonly topic: string
   readonly scope: string
   readonly thread?: string
+  /** Display name, when the change is about a person rather than a topic. */
+  readonly name?: string
   readonly evidence: readonly FrontmatterItem[]
   /** One line saying why, copied into the changelog. */
   readonly reason: string
@@ -40,7 +42,7 @@ export interface AppliedChange {
 }
 
 /** Field lines a block may carry; anything else non-empty is the body. */
-const FIELD = /^\s*(action|topic|scope|thread|evidence|原因|reason|file)\s*[:：]\s*(.*)$/u
+const FIELD = /^\s*(action|topic|scope|thread|name|evidence|原因|reason|file)\s*[:：]\s*(.*)$/u
 
 /**
  * Read a dream's change set.
@@ -78,6 +80,9 @@ export function parseChanges(text: string): DreamChange[] {
       action,
       topic,
       scope: (fields['scope'] ?? 'thread').trim(),
+      ...(fields['name'] === undefined || fields['name'].trim() === ''
+        ? {}
+        : { name: fields['name'].trim() }),
       ...(fields['thread'] === undefined || fields['thread'].trim() === ''
         ? {}
         : { thread: fields['thread'].trim() }),

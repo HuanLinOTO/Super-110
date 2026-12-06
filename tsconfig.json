@@ -21,6 +21,7 @@
     { "path": "./packages/computer-use" },
     { "path": "./packages/memory" },
     { "path": "./packages/dreaming" },
+    { "path": "./packages/impression" },
     { "path": "./packages/speculative" },
     { "path": "./packages/panel" },
     { "path": "./packages/worker-prompt" }

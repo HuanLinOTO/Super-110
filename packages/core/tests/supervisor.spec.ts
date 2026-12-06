@@ -441,6 +441,16 @@ describe('Super ability boundary', () => {
     expect(denied).toEqual(['generate_image'])
   })
 
+  it('keeps the impression file, because knowing who you are talking to is answering', async () => {
+    // A dossier is not work to delegate: the reply that ignores "她刚被那个项目
+    // 折磨完" is the template the router exists to avoid. Registered globally so
+    // workers inherit it, whitelisted so the router keeps it.
+    const h = harness({ toolNames: ['bash', 'super110_impression'] })
+    await h.service.start()
+    const denied = h.record.restricts.flatMap((entry) => entry.deny ?? [])
+    expect(denied).toEqual(['bash'])
+  })
+
   it('starts even when the registry has no restrict(), rather than refusing to run', async () => {
     const h = harness({ withRestrict: false })
     await expect(h.service.start()).resolves.toBeUndefined()

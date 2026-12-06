@@ -85,6 +85,12 @@
     - id: super110-dreaming
       name: '@super110/dreaming'
 
+    # Impression: one dossier per person. The query tool is global (worker and
+    # router both), and the dossiers themselves are written by a dreaming task —
+    # so this row needs the dreaming row above, and adds no daemon of its own.
+    - id: super110-impression
+      name: '@super110/impression'
+
     # Browser half: the IM-specific panel (tickets / group policy / outbound
     # preview). Mounted on the bare package-name row, which is the only row the
     # client module system attaches a half-package to.

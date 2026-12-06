@@ -33,6 +33,7 @@
     "@super110/dreaming": "workspace:^",
     "@super110/tool-md2img": "workspace:^",
     "@super110/worker-prompt": "workspace:^",
-    "@super110/speculative": "workspace:^"
+    "@super110/speculative": "workspace:^",
+    "@super110/impression": "workspace:^"
   }
 }

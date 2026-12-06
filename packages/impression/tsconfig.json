@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Sibling packages resolve through their built declarations, never through
+    // the base paths map — see packages/memory/tsconfig.json.
+    "paths": {},
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../core" }, { "path": "../memory" }, { "path": "../dreaming" }]
+}

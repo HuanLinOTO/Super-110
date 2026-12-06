@@ -518,6 +518,9 @@ importers:
       '@super110/dreaming':
         specifier: workspace:^
         version: link:../dreaming
+      '@super110/impression':
+        specifier: workspace:^
+        version: link:../impression
       '@super110/memory':
         specifier: workspace:^
         version: link:../memory
@@ -636,6 +639,30 @@ importers:
       '@super110/core':
         specifier: workspace:^
         version: link:../core
+      '@super110/memory':
+        specifier: workspace:^
+        version: link:../memory
+
+  packages/impression:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.1.0
+        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/dsh-tools':
+        specifier: ^0.2.2-rc.1
+        version: 0.2.2-rc.1(71e9b8099add9aaf7bb42662f07c41a3)
+      '@deepseek-ai/dsh-util-values':
+        specifier: 0.2.2-rc.1
+        version: 0.2.2-rc.1(@deepseek-ai/cordis@4.1.0)
+      '@deepseek-ai/schemastery':
+        specifier: ~3.19.0
+        version: 3.19.0
+      '@super110/core':
+        specifier: workspace:^
+        version: link:../core
+      '@super110/dreaming':
+        specifier: workspace:^
+        version: link:../dreaming
       '@super110/memory':
         specifier: workspace:^
         version: link:../memory

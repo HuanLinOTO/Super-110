@@ -1,0 +1,21 @@
+# The @super110/impression bundle patch.
+#
+# One file per person under <memory>/people/: who they are, what they have been
+# doing, how they talk, what sets them off. The tool is read-only on purpose —
+# a claim about a person is written by the nightly pass, where it arrives with
+# evidence, and never by a conversation that happens to be in progress.
+#
+# `root` stays empty so the dossiers land beside the memory tree instead of
+# baking a machine-specific path into a shared repository.
+
+- insert:
+    - id: super110-impression
+      name: '@super110/impression'
+      config:
+        root: ''
+        idleDays: 1
+        minEvents: 2
+        maxPeople: 8
+        maxTokens: 12000
+        model: ''
+        agentPreset: super110-dreamer

@@ -33,6 +33,7 @@ packages/
 ├── tool-md2img/       @super110/tool-md2img       markdown → 图片（Super 用它回长内容）
 ├── memory/            @super110/memory            长期记忆：主题文件、索引注入、recall
 ├── dreaming/          @super110/dreaming          离线巩固：把日志提炼成记忆并直接落地
+├── impression/        @super110/impression        人物档案：按人记录印象，super 与 worker 只读查询
 ├── speculative/       @super110/speculative       投机执行：旁听没人叫它的会话，查清楚了才开口
 ├── preset/            @super110/preset            声明 agent 预设（worker / router / dreamer）
 ├── worker-prompt/     @super110/worker-prompt     下属的干活准则（挂在 worker 预设里）

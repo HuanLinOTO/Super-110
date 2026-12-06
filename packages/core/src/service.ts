@@ -126,6 +126,12 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
   // publishes the catalog only to an agent that resolves its registration, so
   // naming `skill` here is what makes the session receive one at all.
   'skill',
+  // Who am I talking to. A dossier is a fact about the person in front of the
+  // router, and reading it is part of answering: "她刚被那个项目折磨完" is not
+  // work to delegate, it is the difference between a reply and a template.
+  // Registered globally so workers keep it too — a worker writing for a
+  // specific person needs the same file.
+  'super110_impression',
 ]
 
 /**

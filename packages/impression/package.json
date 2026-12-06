@@ -1,0 +1,70 @@
+{
+  "name": "@super110/impression",
+  "version": "0.1.0",
+  "description": "按人记录的印象档案：super 与 worker 只读查询，夜里由做梦维护",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "@super110/core": "workspace:^",
+    "@super110/dreaming": "workspace:^",
+    "@super110/memory": "workspace:^",
+    "@deepseek-ai/dsh-util-values": "0.2.2-rc.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "@super110/core": "workspace:^",
+    "@super110/dreaming": "workspace:^",
+    "@super110/memory": "workspace:^",
+    "@deepseek-ai/dsh-util-values": "0.2.2-rc.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    },
+    "@super110/core": {
+      "optional": true
+    },
+    "@super110/dreaming": {
+      "optional": true
+    },
+    "@super110/memory": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-util-values": {
+      "optional": true
+    }
+  }
+}

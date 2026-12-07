@@ -444,10 +444,6 @@ export interface PanelBot {
   readonly name: string
 }
 
-export interface PanelConnection {
-  requestRejection(request: PanelRequest): number | undefined
-}
-
 /**
  * A request, as much of it as a route needs.
  *

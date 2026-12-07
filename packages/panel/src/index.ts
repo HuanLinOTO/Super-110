@@ -5,7 +5,6 @@ import type {
   ConfigEditorService,
   LlmService,
   PanelBotRegistry,
-  PanelConnection,
   PanelService,
   PermissionPresetService,
   WebServerService,
@@ -119,10 +118,15 @@ export function apply(ctx: Context, config: Config): void {
     const panel = service.bots === undefined ? createPanel({ ...options, service }) : createBotPanel(
       options,
       service.bots,
-      (req) => {
-        const connection = hostService<PanelConnection>(scope, 'connection')
-        return connection === undefined ? 401 : connection.requestRejection(req)
-      },
+      // Nothing to ask here: the route is registered with the host's default
+      // `required` auth, so webServer has already refused every request that
+      // carries no Peer before this handler runs. Asking Connection a second
+      // time was a second truth over the same question — and since the call it
+      // made (`requestRejection`) never existed on the service, every panel
+      // route answered 400 with an empty body while the shell next door was
+      // logged in. Writes still pass `originAllowed` below, which is this
+      // panel's own fence over its own mutations.
+      () => undefined,
       () => service.legacyState === true,
     )
     scope.effect(() => {

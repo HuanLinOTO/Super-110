@@ -40,12 +40,12 @@ docker compose logs -f
 
 ## 反代与证书
 
-容器启动时要带 `SUPER110_PUBLIC_HOST`（compose 里已经写好）。dsh 的 `/api` 有一道
+容器启动时要带 `SUPER110_PUBLIC_HOST`（写进 `deploy/.env`，compose 从那里插值）。dsh 的 `/api` 有一道
 Host/Origin 栅栏，只认监听器绑定的那个地址；反代之后浏览器送来的是公开域名，不
 声明它就会变成**页面照常打开、右下角一直「连接中断，正在重试」**——症状看不出跟
 域名有关，这也是它值得单独写一句的原因。
 
-`deploy/nginx/s110.example.com.conf` 是完整的站点配置。放到
+`deploy/nginx/example.com.conf` 是完整的站点配置。放到
 
 ```
 /var/www/openresty/conf/conf.d/
@@ -63,9 +63,9 @@ acme.sh --issue -d s110.example.com \
   --server zerossl --keylength ec-256
 
 acme.sh --install-cert -d s110.example.com --ecc \
-  --key-file       /var/www/openresty/www/sites/s110.example.com/ssl/privkey.pem \
-  --fullchain-file /var/www/openresty/www/sites/s110.example.com/ssl/fullchain.pem \
-  --reloadcmd      "docker exec 1Panel-openresty-NJWy nginx -s reload"
+  --key-file       /var/www/sites/s110.example.com/ssl/privkey.pem \
+  --fullchain-file /var/www/sites/s110.example.com/ssl/fullchain.pem \
+  --reloadcmd      "docker exec <openresty-container> nginx -s reload"
 ```
 
 `--install-cert` 会把续期钩子写进 acme.sh 自己的配置，之后每次续期自动 reload。

@@ -23,14 +23,15 @@ services:
       TZ: Asia/Shanghai
       # 反代之后的浏览器送来的是这个域名。dsh 的 /api 只认监听器绑定的地址，
       # 不声明它就只是「页面能开、连接一直断」。
-      SUPER110_PUBLIC_HOST: s110.example.com
+      SUPER110_PUBLIC_HOST: ${SUPER110_PUBLIC_HOST:-}
       # 写成插值而不是常量，好从 shell 上覆盖：
       #   SUPER110_RESET_PROFILE=1 docker compose up -d --force-recreate
       # 直接 export 不管用——env_file 注入的是容器环境，不参与变量插值。
       SUPER110_RESET_PROFILE: ${SUPER110_RESET_PROFILE:-0}
     volumes:
       # 会话、票据、记忆、凭据、profile 全在这里。换镜像不动它。
-      - /srv/super110/dsh:/srv/super110-dsh
+      # 宿主目录由 .env 的 SUPER110_DATA_DIR 决定，默认落在 compose 文件旁边。
+      - ${SUPER110_DATA_DIR:-./dsh}:/srv/super110-dsh
     stop_grace_period: 30s
     logging:
       driver: json-file

@@ -78,10 +78,10 @@
     workerReasoningEffort: high
     # 容器本身是隔离边界；这层是给 worker 的工作目录划界，不是给宿主划界。
     permissionPreset: workspace-write
-    owners:
-      - onebot:10001
-      - github:100001
-      - feishu:ou_0000000000000000000000000000001
+    # 谁说话算「主人」：写成 platform:id，几条都行。这份文件是出厂种子，所以
+    # 留空——填的人用它自己的号，别人的号写进公开仓库是把两个人的关系也一起
+    # 公开了。
+    owners: []
     adminOnlyGroups: []
     persona: ""
     # allowlist：只回应下面列出的会话。名单之外的入站消息在内核就被丢掉，
@@ -90,26 +90,21 @@
     # 平台前缀不能省：同一个数字在 QQ 和 Telegram 上是两个地方，写裸号码会让
     # 两边互相打开。
     #
-    # 这两个群和本机 koishi 的 adapter-onebot 共用同一个账号（10003）。目前
-    # 不冲突——koishi 那边要 #123123123153 这个前缀才回，这边只认 @。换别的
-    # 机器人同听这两个群之前先想清楚：两个都回就是每句话各回一次。
-    listen:
-      - "onebot:default:private:10001"
-      - "onebot:default:group:20001"
-      - "onebot:default:group:20002"
-      - "feishu:default:private:oc_0000000000000000000000000000001"
+    # 同一个 OneBot 账号可以被多个客户端同时连。要让第二个机器人听同一批会话
+    # 之前先想清楚：两个都回，就是每句话各回一次。
+    listen: []
 
 # ---------------------------------------------------------------- OneBot ----
-# 与 ~/koishi-app/koishi.yml 里 adapter-onebot 的 endpoint 一致：napcat 把
-# 容器内的 3001 映射到宿主机 3001，容器是 host 网络，所以 127.0.0.1 就是它。
-# 同一个 OneBot 实现可以同时被两个客户端连，所以 koishi 那边不用断。
+# NapCat（或任何 OneBot v11 实现）默认在 3001 上开正向 WS。容器用 host 网络，
+# 所以 127.0.0.1 就是宿主机自己；容器里改跑桥接网络时这个地址要跟着换成别名。
 - id: super110-onebot
   disabled: false
   config:
     mode: forward
     endpoint: ws://127.0.0.1:3001
     token: ""
-    selfId: "10003"
+    # 留空 = 不校验账号；填了就只处理这个账号收到的消息。
+    selfId: ""
     reconnectDelayMs: 5000
     requestTimeoutMs: 15000
     minSendIntervalMs: 800

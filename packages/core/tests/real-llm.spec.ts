@@ -12,7 +12,9 @@
 import { describe, expect, it } from 'vitest'
 
 const apiKey = (process.env['SUPER110_LLM_API_KEY'] ?? '').trim()
-const baseUrl = (process.env['SUPER110_LLM_BASE_URL'] ?? 'https://api.example.com/v1').replace(/\/+$/, '')
+// No default endpoint on purpose: a clone names its own gateway. A default here
+// would be somebody's internal hostname sitting in a public repository.
+const baseUrl = (process.env['SUPER110_LLM_BASE_URL'] ?? '').replace(/\/+$/, '')
 const model = (process.env['SUPER110_LLM_MODEL'] ?? 'GLM5.2N').trim()
 
 interface ChatResponse {
@@ -30,7 +32,7 @@ async function chat(body: Record<string, unknown>): Promise<ChatResponse> {
   return (await response.json()) as ChatResponse
 }
 
-describe.skipIf(apiKey === '')('real model end to end', () => {
+describe.skipIf(apiKey === '' || baseUrl === '')('real model end to end', () => {
   it('answers prose and reports usage', async () => {
     const reply = await chat({
       messages: [{ role: 'user', content: '只回答两个字：收到' }],

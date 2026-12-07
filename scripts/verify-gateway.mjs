@@ -25,12 +25,16 @@ const flag = (name, fallback) => {
   return index >= 0 && args[index + 1] !== undefined ? args[index + 1] : fallback
 }
 
-const BASE = flag('--base', process.env.SUPER110_LLM_BASE ?? 'https://api.example.com/v1')
+const BASE = flag('--base', process.env.SUPER110_LLM_BASE ?? '')
 const MODEL = flag('--model', process.env.SUPER110_LLM_MODEL ?? 'GLM5.2N')
 const KEY = (process.env.SUPER110_LLM_API_KEY ?? '').trim()
 
 if (KEY === '') {
   console.log('SKIP: SUPER110_LLM_API_KEY is empty, nothing to verify.')
+  process.exit(0)
+}
+if (BASE === '') {
+  console.log('SKIP: pass --base <https://host/v1> (or SUPER110_LLM_BASE), nothing to verify.')
   process.exit(0)
 }
 

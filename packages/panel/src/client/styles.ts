@@ -108,7 +108,7 @@ export const STYLES = [
   // row when there is room, and the people card — the only one whose content is
   // prose — takes the whole row. On a narrow screen everything stacks, which is
   // the same layout one column wide.
-  '.s110-col[data-debug] { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }',
+  '.s110-col[data-debug] { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }',
   '.s110-col[data-debug] > .s110-card[data-wide] { grid-column: 1 / -1; }',
   '.s110-kv[data-left] { grid-template-columns: max-content minmax(0, 1fr); }',
   '.s110-kv[data-left] dd { text-align: left; }',

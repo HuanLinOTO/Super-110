@@ -1,28 +1,110 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 448" width="100%" role="img" aria-labelledby="arch-title arch-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 448" width="100%" style="color-scheme: light dark;" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">Super-110 Architecture — Sources, Super Router, TicketBoard, and Isolated Workers</title>
-  <desc id="arch-desc">Vercel Geist-style system architecture diagram showing 11 platform adaptors normalizing events into the resident Super router session, which dispatches long-running tickets through TicketBoard and Watchdog to isolated PTC Worker subagents.</desc>
+  <desc id="arch-desc">Vercel Geist-style adaptive light/dark system architecture diagram showing 11 platform adaptors normalizing events into the resident Super router session, which dispatches long-running tickets through TicketBoard and Watchdog to isolated PTC Worker subagents.</desc>
+
+  <style>
+    /* ==================== VERCEL GEIST LIGHT (DEFAULT) ==================== */
+    .canvas-bg { fill: #FAFAFA; }
+    .grid-line { stroke: #EFEFF1; }
+    .crosshair { stroke: #A1A1AA; }
+
+    .st-frame-0 { stop-color: #E4E4E7; }
+    .st-frame-1 { stop-color: #D4D4D8; }
+
+    .st-panel-0 { stop-color: #E4E4E7; }
+    .st-panel-1 { stop-color: #D4D4D8; }
+
+    .panel-neutral { fill: #FFFFFF; }
+    .panel-control { fill: #FFFFFF; stroke: #A1A1AA; }
+    .card-neutral { fill: #FAFAFA; stroke: #E4E4E7; }
+
+    .panel-router { fill: #F4F8FF; stroke: #2563EB; }
+    .card-router { fill: #FFFFFF; stroke: #BFDBFE; }
+
+    .panel-worker-back { fill: #DCFCE7; stroke: #6EE7B7; }
+    .panel-worker { fill: #F2FCF7; stroke: #10B981; }
+    .card-worker { fill: #FFFFFF; stroke: #A7F3D0; }
+
+    .ink-title { fill: #18181B; }
+    .ink-strong { fill: #18181B; }
+    .ink-body { fill: #52525B; }
+    .ink-muted { fill: #71717A; }
+    .ink-router-sub { fill: #475569; }
+    .ink-router-hi { fill: #1D4ED8; }
+    .ink-worker-sub { fill: #4B5563; }
+    .ink-worker-hi { fill: #047857; }
+
+    .legend-dot-ctrl { fill: #18181B; }
+    .arrow-neutral { stroke: #71717A; }
+    .arrow-ticket { stroke: #52525B; }
+    .arrow-emerald { stroke: #059669; }
+    .hairline-div { stroke: #E4E4E7; }
+
+    .badge-ptc-text { fill: #FFFFFF; }
+
+    /* ==================== VERCEL GEIST DARK ==================== */
+    @media (prefers-color-scheme: dark) {
+      .canvas-bg { fill: #0A0A0A; }
+      .grid-line { stroke: #141414; }
+      .crosshair { stroke: #3A3A3A; }
+
+      .st-frame-0 { stop-color: #333333; }
+      .st-frame-1 { stop-color: #171717; }
+
+      .st-panel-0 { stop-color: #333333; }
+      .st-panel-1 { stop-color: #1E1E1E; }
+
+      .panel-neutral { fill: #111111; }
+      .panel-control { fill: #111111; stroke: #3F3F46; }
+      .card-neutral { fill: #171717; stroke: #27272A; }
+
+      .panel-router { fill: #0C1320; stroke: #1D4ED8; }
+      .card-router { fill: #111622; stroke: #1E293B; }
+
+      .panel-worker-back { fill: #0B1813; stroke: #065F46; }
+      .panel-worker { fill: #0D1914; stroke: #10B981; }
+      .card-worker { fill: #111C17; stroke: #183328; }
+
+      .ink-title { fill: #FFFFFF; }
+      .ink-strong { fill: #EDEDED; }
+      .ink-body { fill: #A1A1AA; }
+      .ink-muted { fill: #737373; }
+      .ink-router-sub { fill: #94A3B8; }
+      .ink-router-hi { fill: #60A5FA; }
+      .ink-worker-sub { fill: #9CA3AF; }
+      .ink-worker-hi { fill: #34D399; }
+
+      .legend-dot-ctrl { fill: #EDEDED; }
+      .arrow-neutral { stroke: #737373; }
+      .arrow-ticket { stroke: #A1A1AA; }
+      .arrow-emerald { stroke: #10B981; }
+      .hairline-div { stroke: #242424; }
+
+      .badge-ptc-text { fill: #052E16; }
+    }
+  </style>
 
   <defs>
     <linearGradient id="arch-frame" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#333333"/>
-      <stop offset="100%" stop-color="#171717"/>
+      <stop class="st-frame-0" offset="0%"/>
+      <stop class="st-frame-1" offset="100%"/>
     </linearGradient>
     <linearGradient id="panel-border" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#333333"/>
-      <stop offset="100%" stop-color="#1E1E1E"/>
+      <stop class="st-panel-0" offset="0%"/>
+      <stop class="st-panel-1" offset="100%"/>
     </linearGradient>
     <pattern id="arch-grid" width="64" height="64" patternUnits="userSpaceOnUse">
-      <path d="M 64 0 L 0 0 0 64" fill="none" stroke="#141414" stroke-width="1"/>
+      <path class="grid-line" d="M 64 0 L 0 0 0 64" fill="none" stroke-width="1"/>
     </pattern>
   </defs>
 
-  <!-- Obsidian canvas + subtle blueprint grid -->
-  <rect width="960" height="448" rx="12" fill="#0A0A0A"/>
+  <!-- Canvas + subtle blueprint grid -->
+  <rect class="canvas-bg" width="960" height="448" rx="12"/>
   <rect width="960" height="448" rx="12" fill="url(#arch-grid)"/>
   <rect x="0.5" y="0.5" width="959" height="447" rx="11.5" fill="none" stroke="url(#arch-frame)" stroke-width="1"/>
 
   <!-- Corner '+' crosshairs -->
-  <g stroke="#3A3A3A" stroke-width="1">
+  <g class="crosshair" stroke-width="1">
     <path d="M18,22 L26,22 M22,18 L22,26"/>
     <path d="M934,22 L942,22 M938,18 L938,26"/>
     <path d="M18,430 L26,430 M22,426 L22,434"/>
@@ -30,163 +112,153 @@
   </g>
 
   <!-- Header & Legend -->
-  <text x="36" y="35" font-family="'Geist Mono', ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="10.5" letter-spacing="1.2" fill="#737373">SYSTEM ARCHITECTURE // ORCHESTRATOR &amp; ISOLATED WORKERS</text>
+  <text class="ink-muted" x="36" y="35" font-family="'Geist Mono', ui-monospace, SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, monospace" font-size="10.5" letter-spacing="1.2">SYSTEM ARCHITECTURE // ORCHESTRATOR &amp; ISOLATED WORKERS</text>
 
-  <g font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#A1A1AA">
+  <g class="ink-body" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">
     <circle cx="608" cy="31" r="3.5" fill="#0070F3"/>
     <text x="618" y="35">调度层 (无 Shell)</text>
     <circle cx="728" cy="31" r="3.5" fill="#10B981"/>
     <text x="738" y="35">执行层 (PTC 沙箱)</text>
-    <circle cx="850" cy="31" r="3.5" fill="#EDEDED"/>
+    <circle class="legend-dot-ctrl" cx="850" cy="31" r="3.5"/>
     <text x="860" y="35">票据与控制</text>
   </g>
 
   <!-- ==================== STAGE 1: SOURCES ==================== -->
   <g transform="translate(32, 54)">
-    <rect x="0" y="0" width="184" height="284" rx="10" fill="#111111" stroke="url(#panel-border)" stroke-width="1"/>
-    <text x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600" fill="#EDEDED">接入层 · Sources</text>
-    <text x="16" y="44" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#737373">统一实现 Source 契约</text>
+    <rect class="panel-neutral" x="0" y="0" width="184" height="284" rx="10" stroke="url(#panel-border)" stroke-width="1"/>
+    <text class="ink-strong" x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600">接入层 · Sources</text>
+    <text class="ink-muted" x="16" y="44" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">统一实现 Source 契约</text>
 
-    <g font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#D4D4D8">
-      <rect x="14" y="58" width="156" height="36" rx="6" fill="#171717" stroke="#262626" stroke-width="1"/>
+    <g class="ink-strong" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">
+      <rect class="card-neutral" x="14" y="58" width="156" height="36" rx="6" stroke-width="1"/>
       <text x="23" y="80">QQ（OneBot / 官方）</text>
 
-      <rect x="14" y="102" width="156" height="36" rx="6" fill="#171717" stroke="#262626" stroke-width="1"/>
+      <rect class="card-neutral" x="14" y="102" width="156" height="36" rx="6" stroke-width="1"/>
       <text x="23" y="124">Telegram / Discord / Slack</text>
 
-      <rect x="14" y="146" width="156" height="36" rx="6" fill="#171717" stroke="#262626" stroke-width="1"/>
+      <rect class="card-neutral" x="14" y="146" width="156" height="36" rx="6" stroke-width="1"/>
       <text x="23" y="168">飞书 / 钉钉 / 企微 / Matrix</text>
 
-      <rect x="14" y="190" width="156" height="36" rx="6" fill="#171717" stroke="#262626" stroke-width="1"/>
+      <rect class="card-neutral" x="14" y="190" width="156" height="36" rx="6" stroke-width="1"/>
       <text x="23" y="212">GitHub / NearBot</text>
     </g>
 
-    <text x="92" y="252" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#A1A1AA">Trigger / ThreadRef</text>
-    <text x="92" y="268" text-anchor="middle" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5" fill="#737373">名单准入 + 幂等去重</text>
+    <text class="ink-body" x="92" y="252" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">Trigger / ThreadRef</text>
+    <text class="ink-muted" x="92" y="268" text-anchor="middle" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10.5">名单准入 + 幂等去重</text>
   </g>
 
   <!-- ARROWS: SOURCES <-> SUPER -->
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="218" y1="154" x2="262" y2="154" stroke="#737373" stroke-width="1.3"/>
-    <path d="M257,150 L263,154 L257,158" stroke="#737373" stroke-width="1.3"/>
-    <text x="240" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#888888">ingest</text>
+    <line class="arrow-neutral" x1="218" y1="154" x2="262" y2="154" stroke-width="1.3"/>
+    <path class="arrow-neutral" d="M257,150 L263,154 L257,158" stroke-width="1.3"/>
+    <text class="ink-muted" x="240" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">ingest</text>
 
     <line x1="264" y1="226" x2="220" y2="226" stroke="#0070F3" stroke-width="1.4"/>
     <path d="M225,222 L219,226 L225,230" stroke="#0070F3" stroke-width="1.4"/>
-    <text x="241" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#60A5FA">reply</text>
+    <text class="ink-router-hi" x="241" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">reply</text>
   </g>
 
   <!-- ==================== STAGE 2: SUPER ROUTER ==================== -->
   <g transform="translate(266, 54)">
-    <rect x="0" y="0" width="212" height="284" rx="10" fill="#0C1320" stroke="#1D4ED8" stroke-width="1.25"/>
-    <text x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600" fill="#FFFFFF">Super · 常驻会话</text>
+    <rect class="panel-router" x="0" y="0" width="212" height="284" rx="10" stroke-width="1.25"/>
+    <text class="ink-title" x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600">Super · 常驻会话</text>
     <rect x="148" y="12" width="50" height="19" rx="5" fill="#0070F3"/>
     <text x="173" y="25" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#FFFFFF">router</text>
 
-    <!-- Box 1 -->
-    <rect x="14" y="44" width="184" height="72" rx="7" fill="#111622" stroke="#1E293B" stroke-width="1"/>
-    <text x="25" y="64" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">多会话共享上下文</text>
-    <text x="25" y="83" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#94A3B8">&lt;msg source sender&gt;</text>
-    <text x="25" y="102" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#60A5FA">用户插话即刻打断并回复</text>
+    <rect class="card-router" x="14" y="44" width="184" height="72" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="25" y="64" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">多会话共享上下文</text>
+    <text class="ink-router-sub" x="25" y="83" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">&lt;msg source sender&gt;</text>
+    <text class="ink-router-hi" x="25" y="102" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">用户插话即刻打断并回复</text>
 
-    <!-- Box 2 -->
-    <rect x="14" y="126" width="184" height="76" rx="7" fill="#111622" stroke="#1E293B" stroke-width="1"/>
-    <text x="25" y="146" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">预设装配硬边界</text>
-    <text x="25" y="165" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#94A3B8">无 Shell · 文件只读 · 无 PTC</text>
-    <text x="25" y="184" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" fill="#94A3B8">dispatch/wait/tell/peek</text>
+    <rect class="card-router" x="14" y="126" width="184" height="76" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="25" y="146" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">预设装配硬边界</text>
+    <text class="ink-router-sub" x="25" y="165" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">无 Shell · 文件只读 · 无 PTC</text>
+    <text class="ink-router-sub" x="25" y="184" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">dispatch/wait/tell/peek</text>
 
-    <!-- Box 3 -->
-    <rect x="14" y="212" width="184" height="58" rx="7" fill="#111622" stroke="#1E293B" stroke-width="1"/>
-    <text x="25" y="232" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">按需补齐平台读侧</text>
-    <text x="25" y="252" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#94A3B8">history · message · forward</text>
+    <rect class="card-router" x="14" y="212" width="184" height="58" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="25" y="232" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">按需补齐平台读侧</text>
+    <text class="ink-router-sub" x="25" y="252" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">history · message · forward</text>
   </g>
 
   <!-- ARROWS: SUPER <-> TICKETBOARD -->
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="480" y1="154" x2="522" y2="154" stroke="#A1A1AA" stroke-width="1.3"/>
-    <path d="M517,150 L523,154 L517,158" stroke="#A1A1AA" stroke-width="1.3"/>
-    <text x="501" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#888888">ticket</text>
+    <line class="arrow-ticket" x1="480" y1="154" x2="522" y2="154" stroke-width="1.3"/>
+    <path class="arrow-ticket" d="M517,150 L523,154 L517,158" stroke-width="1.3"/>
+    <text class="ink-muted" x="501" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">ticket</text>
 
-    <line x1="524" y1="226" x2="482" y2="226" stroke="#737373" stroke-width="1.3" stroke-dasharray="3 3"/>
-    <path d="M487,222 L481,226 L487,230" stroke="#737373" stroke-width="1.3"/>
-    <text x="502" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#888888">notice</text>
+    <line class="arrow-neutral" x1="524" y1="226" x2="482" y2="226" stroke-width="1.3" stroke-dasharray="3 3"/>
+    <path class="arrow-neutral" d="M487,222 L481,226 L487,230" stroke-width="1.3"/>
+    <text class="ink-muted" x="502" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">notice</text>
   </g>
 
   <!-- ==================== STAGE 3: TICKETBOARD & WATCHDOG ==================== -->
   <g transform="translate(526, 54)">
-    <rect x="0" y="0" width="168" height="284" rx="10" fill="#111111" stroke="#3F3F46" stroke-width="1.2"/>
-    <text x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600" fill="#EDEDED">票据与控制回路</text>
+    <rect class="panel-control" x="0" y="0" width="168" height="284" rx="10" stroke-width="1.2"/>
+    <text class="ink-strong" x="16" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600">票据与控制回路</text>
 
-    <!-- TicketBoard -->
-    <rect x="12" y="44" width="144" height="70" rx="7" fill="#171717" stroke="#27272A" stroke-width="1"/>
-    <text x="22" y="64" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#FFFFFF">TicketBoard</text>
-    <text x="22" y="83" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">CAS 版本号防丢写</text>
-    <text x="22" y="101" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">派生 stage · 重启恢复</text>
+    <rect class="card-neutral" x="12" y="44" width="144" height="70" rx="7" stroke-width="1"/>
+    <text class="ink-title" x="22" y="64" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">TicketBoard</text>
+    <text class="ink-body" x="22" y="83" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">CAS 版本号防丢写</text>
+    <text class="ink-body" x="22" y="101" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">派生 stage · 重启恢复</text>
 
-    <!-- WorkerPool -->
-    <rect x="12" y="124" width="144" height="72" rx="7" fill="#171717" stroke="#27272A" stroke-width="1"/>
-    <text x="22" y="144" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#FFFFFF">WorkerPool</text>
-    <text x="22" y="163" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">maxWorkers 普通并发槽</text>
-    <text x="22" y="181" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">+1 保留槽专供用户追问</text>
+    <rect class="card-neutral" x="12" y="124" width="144" height="72" rx="7" stroke-width="1"/>
+    <text class="ink-title" x="22" y="144" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">WorkerPool</text>
+    <text class="ink-body" x="22" y="163" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">maxWorkers 普通并发槽</text>
+    <text class="ink-body" x="22" y="181" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">+1 保留槽专供用户追问</text>
 
-    <!-- Watchdog -->
-    <rect x="12" y="206" width="144" height="64" rx="7" fill="#171717" stroke="#27272A" stroke-width="1"/>
-    <text x="22" y="226" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#FFFFFF">Watchdog (5s)</text>
-    <text x="22" y="244" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">检测日志 cursor 停滞</text>
-    <text x="22" y="260" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A1A1AA">超预算降级 · 催促交付</text>
+    <rect class="card-neutral" x="12" y="206" width="144" height="64" rx="7" stroke-width="1"/>
+    <text class="ink-title" x="22" y="226" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700">Watchdog (5s)</text>
+    <text class="ink-body" x="22" y="244" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">检测日志 cursor 停滞</text>
+    <text class="ink-body" x="22" y="260" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">超预算降级 · 催促交付</text>
   </g>
 
   <!-- ARROWS: TICKETBOARD <-> WORKERS -->
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="696" y1="154" x2="736" y2="154" stroke="#10B981" stroke-width="1.4"/>
-    <path d="M731,150 L737,154 L731,158" stroke="#10B981" stroke-width="1.4"/>
-    <text x="716" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#34D399">spawn</text>
+    <line class="arrow-emerald" x1="696" y1="154" x2="736" y2="154" stroke-width="1.4"/>
+    <path class="arrow-emerald" d="M731,150 L737,154 L731,158" stroke-width="1.4"/>
+    <text class="ink-worker-hi" x="716" y="145" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">spawn</text>
 
-    <line x1="738" y1="226" x2="698" y2="226" stroke="#10B981" stroke-width="1.3"/>
-    <path d="M703,222 L697,226 L703,230" stroke="#10B981" stroke-width="1.3"/>
-    <text x="717" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5" fill="#34D399">report</text>
+    <line class="arrow-emerald" x1="738" y1="226" x2="698" y2="226" stroke-width="1.3"/>
+    <path class="arrow-emerald" d="M703,222 L697,226 L703,230" stroke-width="1.3"/>
+    <text class="ink-worker-hi" x="717" y="217" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.5">report</text>
   </g>
 
   <!-- ==================== STAGE 4: ISOLATED WORKERS ==================== -->
   <g transform="translate(740, 54)">
-    <!-- Stacked shadow card -->
-    <rect x="6" y="6" width="184" height="278" rx="10" fill="#0B1813" stroke="#065F46" stroke-width="1"/>
-    <rect x="0" y="0" width="184" height="278" rx="10" fill="#0D1914" stroke="#10B981" stroke-width="1.25"/>
+    <rect class="panel-worker-back" x="6" y="6" width="184" height="278" rx="10" stroke-width="1"/>
+    <rect class="panel-worker" x="0" y="0" width="184" height="278" rx="10" stroke-width="1.25"/>
 
-    <text x="15" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600" fill="#FFFFFF">Workers · 执行层</text>
+    <text class="ink-title" x="15" y="26" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13.5" font-weight="600">Workers · 执行层</text>
     <rect x="130" y="12" width="42" height="19" rx="5" fill="#10B981"/>
-    <text x="151" y="25" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700" fill="#052E16">PTC</text>
+    <text class="badge-ptc-text" x="151" y="25" text-anchor="middle" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700">PTC</text>
 
-    <!-- Box 1 -->
-    <rect x="12" y="44" width="160" height="70" rx="7" fill="#111C17" stroke="#183328" stroke-width="1"/>
-    <text x="22" y="64" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">独立取消信号</text>
-    <text x="22" y="83" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#9CA3AF">独立 AbortController</text>
-    <text x="22" y="101" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#34D399">群内插话不中断后台执行</text>
+    <rect class="card-worker" x="12" y="44" width="160" height="70" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="22" y="64" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">独立取消信号</text>
+    <text class="ink-worker-sub" x="22" y="83" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">独立 AbortController</text>
+    <text class="ink-worker-hi" x="22" y="101" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">群内插话不中断后台执行</text>
 
-    <!-- Box 2 -->
-    <rect x="12" y="124" width="160" height="74" rx="7" fill="#111C17" stroke="#183328" stroke-width="1"/>
-    <text x="22" y="144" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">全量工具 + 代码编排</text>
-    <text x="22" y="163" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#9CA3AF">run_code / bash / pwsh</text>
-    <text x="22" y="182" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#9CA3AF">读写工作区 · 网页检索</text>
+    <rect class="card-worker" x="12" y="124" width="160" height="74" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="22" y="144" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">全量工具 + 代码编排</text>
+    <text class="ink-worker-sub" x="22" y="163" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">run_code / bash / pwsh</text>
+    <text class="ink-worker-sub" x="22" y="182" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">读写工作区 · 网页检索</text>
 
-    <!-- Box 3 -->
-    <rect x="12" y="208" width="160" height="56" rx="7" fill="#111C17" stroke="#183328" stroke-width="1"/>
-    <text x="22" y="228" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#EDEDED">单向回报（无发信权）</text>
-    <text x="22" y="248" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#9CA3AF">仅调 super110_report</text>
+    <rect class="card-worker" x="12" y="208" width="160" height="56" rx="7" stroke-width="1"/>
+    <text class="ink-strong" x="22" y="228" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">单向回报（无发信权）</text>
+    <text class="ink-worker-sub" x="22" y="248" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">仅调 super110_report</text>
   </g>
 
   <!-- ==================== BOTTOM STRIP: SIDECARS ==================== -->
   <g transform="translate(32, 356)">
-    <rect x="0" y="0" width="896" height="68" rx="9" fill="#111111" stroke="url(#panel-border)" stroke-width="1"/>
+    <rect class="panel-neutral" x="0" y="0" width="896" height="68" rx="9" stroke="url(#panel-border)" stroke-width="1"/>
 
-    <g stroke="#242424" stroke-width="1">
+    <g class="hairline-div" stroke-width="1">
       <line x1="179" y1="12" x2="179" y2="56"/>
       <line x1="358" y1="12" x2="358" y2="56"/>
       <line x1="537" y1="12" x2="537" y2="56"/>
       <line x1="716" y1="12" x2="716" y2="56"/>
     </g>
 
-    <g font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#EDEDED">
+    <g class="ink-strong" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600">
       <text x="20" y="27">@super110/memory</text>
       <text x="199" y="27">@super110/dreaming</text>
       <text x="378" y="27">@super110/impression</text>
@@ -194,7 +266,7 @@
       <text x="736" y="27">panel · md2img</text>
     </g>
 
-    <g font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#888888">
+    <g class="ink-body" font-family="'Geist', system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11">
       <text x="20" y="48">主题记忆文件与索引召回</text>
       <text x="199" y="48">离线提炼会话日志落盘</text>
       <text x="378" y="48">按人归档印象供只读查询</text>

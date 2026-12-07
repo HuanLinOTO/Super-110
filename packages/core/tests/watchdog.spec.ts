@@ -6,7 +6,6 @@ import { Watchdog } from '../src/watchdog/watchdog.ts'
 const T0 = 1_700_000_000_000
 const policy = {
   heartbeatTimeoutMs: 60_000,
-  superTurnTimeoutMs: 900_000,
   workerStallTimeoutMs: 180_000,
 }
 
@@ -24,10 +23,9 @@ function draft(overrides: Partial<NewTicket> = {}): NewTicket {
 }
 
 function harness(
-  options: { superRunning?: boolean; superStartedAt?: number; progress?: number } = {},
+  options: { superRunning?: boolean; progress?: number } = {},
 ) {
   const board = new TicketBoard()
-  const cancelled: string[] = []
   const woke: string[][] = []
   /** What a worker's session cursor says; a test moves it to mean "still working". */
   const cursor: { at?: number } = { at: options.progress }
@@ -36,10 +34,6 @@ function harness(
     {
       board,
       superRunning: () => options.superRunning ?? false,
-      superTurnStartedAt: () => options.superStartedAt,
-      cancelSuper: (reason) => {
-        cancelled.push(reason)
-      },
       wakeSuper: (tickets) => {
         woke.push(tickets.map((ticket) => ticket.id))
       },
@@ -53,7 +47,6 @@ function harness(
   return {
     board,
     watchdog,
-    cancelled,
     woke,
     setProgress(at: number | undefined) {
       cursor.at = at
@@ -288,32 +281,6 @@ describe('Watchdog budget', () => {
     h.board.report('tk-1', { kind: 'progress', text: '一', at: T0 }, T0)
     h.board.report('tk-1', { kind: 'progress', text: '二', at: T0 }, T0)
     expect((await h.watchdog.sweep())[0]).toMatchObject({ kind: 'demote', reason: 'turn budget exhausted' })
-  })
-})
-
-describe('Watchdog super session', () => {
-  it('cancels a Super turn that has run too long', async () => {
-    const h = harness({ superRunning: true, superStartedAt: T0 })
-    h.advance(900_001)
-    const actions = await h.watchdog.sweep()
-    expect(actions.some((a) => a.kind === 'cancel-super')).toBe(true)
-    expect(h.cancelled).toHaveLength(1)
-  })
-
-  it('leaves an idle session alone and does not cancel a short turn', async () => {
-    const idle = harness({ superRunning: false, superStartedAt: T0 })
-    idle.advance(1_000_000)
-    expect((await idle.watchdog.sweep()).filter((a) => a.kind === 'cancel-super')).toEqual([])
-
-    const quick = harness({ superRunning: true, superStartedAt: T0 })
-    quick.advance(1000)
-    expect((await quick.watchdog.sweep()).filter((a) => a.kind === 'cancel-super')).toEqual([])
-  })
-
-  it('never cancels a session whose turn start is unknown', async () => {
-    const h = harness({ superRunning: true, superStartedAt: undefined })
-    h.advance(10_000_000)
-    expect((await h.watchdog.sweep()).filter((a) => a.kind === 'cancel-super')).toEqual([])
   })
 })
 

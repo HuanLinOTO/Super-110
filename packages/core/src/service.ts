@@ -216,8 +216,6 @@ export class Orchestrator {
   }
   /** Attachments of the message being answered, so "session" can mean the picture they just sent. */
   private lastAttachments: string[] = []
-  /** When the resident session's current turn was last woken. */
-  private lastWakeAt: number | undefined
   /**
    * Global tools the router is denied, which is exactly what its workers have
    * and it does not.
@@ -333,12 +331,6 @@ export class Orchestrator {
       {
         board: this.board,
         superRunning: () => this.superSession.peek()?.status === 'running',
-        superTurnStartedAt: () => this.lastWakeAt,
-        cancelSuper: (reason) => {
-          const agent = this.superSession.peek()
-          // Queued input survives: the turn is what is wedged, not the request.
-          agent?.cancel({ kind: 'hook', reason }, { keepInbox: true })
-        },
         wakeSuper: (tickets) => {
           this.nudgeSuper(tickets)
         },
@@ -347,7 +339,6 @@ export class Orchestrator {
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
-        superTurnTimeoutMs: config.superTurnTimeoutMs,
         workerStallTimeoutMs: config.workerStallTimeoutMs,
       },
     )
@@ -778,7 +769,7 @@ export class Orchestrator {
             for (const action of actions) {
               if (action.kind === 'stalled') this.stalls.set(action.ticketId, action.reason)
               if (action.kind === 'resumed') this.stalls.delete(action.ticketId)
-              this.hostLog(action.kind === 'cancel-super' || action.kind === 'stalled' ? 'warn' : 'info', 'watchdog: ' + action.kind)
+              this.hostLog(action.kind === 'stalled' ? 'warn' : 'info', 'watchdog: ' + action.kind)
             }
           })
           .catch((error: unknown) => {
@@ -1119,7 +1110,6 @@ export class Orchestrator {
     }
     this.startTurn([trigger.thread])
     if (called && !peer) this.unhandledWakes.set(replyAddress(trigger.thread), wake.id)
-    this.lastWakeAt = Date.now()
     agent.followup(wake)
     if (slash?.kind === 'skill') agent.followup(slash.message)
     if (called && !peer) void this.remindUnansweredTurn(agent, trigger.thread, wake.id)
@@ -1143,7 +1133,7 @@ export class Orchestrator {
   private async runCommand(thread: ThreadRef, name: string, run: (signal: AbortSignal) => Promise<CommandResult>): Promise<void> {
     let text: string
     try {
-      const result = await run(AbortSignal.timeout(this.options.config.superTurnTimeoutMs))
+      const result = await run(AbortSignal.timeout(this.options.config.commandTimeoutMs))
       text = result.text?.trim() || (result.kind === 'success' ? `Command /${name} completed.` : `Command /${name} failed.`)
     } catch (error: unknown) {
       this.hostLog('warn', `command /${name} failed: ${errorMessage(error)}`)
@@ -1456,10 +1446,6 @@ export class Orchestrator {
     const agent = this.superSession.peek()
     if (agent === undefined) return
     this.startTurn(threads)
-    // A notice starts a turn too, so the watchdog's clock for "how long has
-    // this turn been running" starts here rather than inheriting the age of the
-    // turn that finished before it.
-    this.lastWakeAt = Date.now()
     const wake = createUserMessage({
       content: [{ type: 'text', text }],
       source: {

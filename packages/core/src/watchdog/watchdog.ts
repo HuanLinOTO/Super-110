@@ -24,8 +24,6 @@ export function ticketBudgetExhaustion(ticket: Ticket, now: number): string | un
 export interface WatchdogPolicy {
   /** A running ticket with no heartbeat for this long is stalled. */
   readonly heartbeatTimeoutMs: number
-  /** A Super turn running longer than this is cancelled. */
-  readonly superTurnTimeoutMs: number
   /**
    * A running worker whose session has not advanced for this long looks stuck.
    *
@@ -44,7 +42,6 @@ export type WatchdogAction =
    */
   | { readonly kind: 'note'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'demote'; readonly ticketId: string; readonly to: 'review' | 'dropped'; readonly reason: string }
-  | { readonly kind: 'cancel-super'; readonly reason: string }
   /**
    * Settled work is waiting to be told to somebody: a worker finished and nobody
    * has delivered what it produced.
@@ -60,9 +57,6 @@ export interface WatchdogDeps {
   readonly includeFailures?: boolean
   /** Whether the resident session is currently running a turn. */
   readonly superRunning: () => boolean
-  /** When the resident session's current turn started, epoch ms. */
-  readonly superTurnStartedAt: () => number | undefined
-  readonly cancelSuper: (reason: string) => void
   /**
    * Ask the resident session to look at results nobody has delivered.
    *
@@ -117,17 +111,6 @@ export class Watchdog {
       }
       const progress = await this.inspectProgress(ticket, now)
       if (progress !== undefined) actions.push(progress)
-    }
-
-    const startedAt = this.deps.superTurnStartedAt()
-    if (
-      this.deps.superRunning() &&
-      startedAt !== undefined &&
-      now - startedAt > this.policy.superTurnTimeoutMs
-    ) {
-      const reason = `super turn exceeded ${this.policy.superTurnTimeoutMs}ms`
-      this.deps.cancelSuper(reason)
-      actions.push({ kind: 'cancel-super', reason })
     }
 
     const nudged = this.nudge(actions)
@@ -265,7 +248,6 @@ export class Watchdog {
         }), undefined, now)
         return
       }
-      case 'cancel-super':
       case 'stalled':
       case 'resumed':
         // Recorded by the caller. Reporting on the ticket here would move its

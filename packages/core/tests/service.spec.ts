@@ -18,7 +18,7 @@ function config(overrides: Partial<Config> = {}): Config {
     maxWorkers: 3,
     heartbeatTimeoutMs: 60_000,
     workerStallTimeoutMs: 180_000,
-    superTurnTimeoutMs: 900_000,
+    commandTimeoutMs: 900_000,
     maxToolRounds: 20,
     workerWorkspace: '',
     leadUpCount: 8,

@@ -85,8 +85,8 @@ export interface Config {
   heartbeatTimeoutMs: number
   /** Watchdog: a running worker whose session log has not advanced for this long looks stuck. */
   workerStallTimeoutMs: number
-  /** Watchdog: a Super turn running longer than this is cancelled. */
-  superTurnTimeoutMs: number
+  /** How long one slash command or skill invocation may run. */
+  commandTimeoutMs: number
   /** How often the watchdog sweeps. */
   watchdogIntervalMs: number
   /** Tool rounds allowed in one Super turn. */
@@ -223,10 +223,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('会话停滞')
     .comment('工人的会话日志多久没有新事件算真卡住；只提醒不打断（毫秒）')
     .default(180_000),
-  superTurnTimeoutMs: Schema.natural()
+  commandTimeoutMs: Schema.natural()
     .min(1000)
-    .description('上级思考超时')
-    .comment('十一灵一次思考最多多久（毫秒）')
+    .description('命令超时')
+    .comment('斜杠命令和技能调用最多跑多久（毫秒）')
     .default(900_000),
   watchdogIntervalMs: Schema.natural()
     .min(500)
@@ -336,7 +336,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
     fields: [
       'heartbeatTimeoutMs',
       'workerStallTimeoutMs',
-      'superTurnTimeoutMs',
+      'commandTimeoutMs',
       'watchdogIntervalMs',
     ],
   },

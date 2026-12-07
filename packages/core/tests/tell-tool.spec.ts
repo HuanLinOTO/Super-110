@@ -306,16 +306,12 @@ describe('Dispatcher.tell', () => {
     expect(await h.dispatcher.tell(id, '用纯文本', answer)).toMatchObject({ ok: true, queued: true })
     const watchdog = new Watchdog({
       board: h.board,
-      spawner: { interrupt: () => {} },
       superRunning: () => false,
-      superTurnStartedAt: () => undefined,
-      cancelSuper: () => {},
       wakeSuper: () => {},
       progressOf: async () => undefined,
       now: () => NOW + 700_000,
     }, {
       heartbeatTimeoutMs: 800_000,
-      superTurnTimeoutMs: 800_000,
       workerStallTimeoutMs: 800_000,
     })
     await watchdog.sweep()

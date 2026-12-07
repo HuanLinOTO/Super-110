@@ -11,7 +11,7 @@ function config(overrides: Partial<Config> = {}): Config {
     maxWorkers: 2,
     heartbeatTimeoutMs: 60_000,
     workerStallTimeoutMs: 180_000,
-    superTurnTimeoutMs: 900_000,
+    commandTimeoutMs: 900_000,
     watchdogIntervalMs: 5000,
     maxToolRounds: 20,
     workerWorkspace: '',

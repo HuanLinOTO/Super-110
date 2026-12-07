@@ -121,7 +121,7 @@
         maxWorkers: 3
         heartbeatTimeoutMs: 60000
         workerStallTimeoutMs: 180000
-        superTurnTimeoutMs: 900000
+        commandTimeoutMs: 900000
         maxToolRounds: 20
         workerWorkspace: ''
         md2imgMaxMarkdownChars: 8000

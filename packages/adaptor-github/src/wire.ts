@@ -73,11 +73,16 @@ export interface GitHubComment {
  * adapter does not need to tell them apart to address a thread.
  */
 export interface GitHubIssue {
+  readonly id: number
   readonly number: number
   readonly title: string
+  /** The opening: the words the thread was started with, which are not a comment. */
+  readonly body: string
   readonly html_url: string
   /** REST address of the thread itself, which is what its comments hang off. */
   readonly url: string
+  /** How many comments the thread has collected. Zero means the opening is all there is. */
+  readonly comments: number
   /** ISO instant of the thread's last activity; the only field a poll compares. */
   readonly updated_at: string
   /** Present exactly when this "issue" is also a pull request. */

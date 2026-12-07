@@ -79,6 +79,7 @@ deploy/                 容器构建与部署：Dockerfile、compose、生产 pr
 - **GitHub 接入**：
   - 使用账号令牌以普通用户身份收发评论（如需独立机器人身份，换用机器人账号的令牌并配置 `mention`）。会话地址为 `owner/repo#12`，Issue 与 PR 共用编号。
   - 默认每 60 秒轮询 `/notifications` 并按 `since` 拉取增量评论。GitHub 不会为「自己在自有仓库下发布的评论」生成通知；若需监听自有仓库，将其写入 `repos`，适配器会直接轮询 `/repos/<owner>/<repo>/issues?since=…`（配置 `repos` 后通知流也仅处理所列仓库）。
+  - 入站消息就是评论；但一个还没人评论的线程，它的正文（Issue / PR 的描述）也会被读一次——正文里 `@` 到本账号同样是请求，而它永远不在评论流里。有了评论之后正文只算上下文，重启也不会重答。
   - 凭据可留空以直接复用本机已登录的 `gh auth token`，或填入勾选 `repo, workflow, notifications, read:org, gist` 权限的 [classic PAT](https://github.com/settings/tokens/new?scopes=repo,workflow,notifications,read:org,gist&description=Super-110)。
   - 额外注册全局工具 `github`（将参数直接传给本机 `gh` CLI），并在 `SUPERVISOR_ALLOW` 中对 Super 放行，可在 Issue / PR 会话中直接查询仓库状态。
 - **NearBot 会话桥接**：

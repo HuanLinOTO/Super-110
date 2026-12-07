@@ -31,6 +31,7 @@ import {
   GITHUB_KIND,
   historyEntryOf,
   normalizeComment,
+  normalizeIssueBody,
   parseChannelId,
   threadOf,
   type GitHubSelf,
@@ -80,6 +81,13 @@ export interface GitHubSourceOptions {
 function issueNumberIn(url: string): string | undefined {
   const tail = url.slice(url.lastIndexOf('/') + 1)
   return /^[0-9]+$/.test(tail) ? tail : undefined
+}
+
+/** `owner/repo` as its two halves, or undefined when it is not one. */
+function splitRepo(fullName: string): { readonly owner: string; readonly repo: string } | undefined {
+  const cut = fullName.indexOf('/')
+  if (cut <= 0 || cut === fullName.length - 1) return undefined
+  return { owner: fullName.slice(0, cut), repo: fullName.slice(cut + 1) }
 }
 
 export class GitHubSource implements Source {
@@ -347,8 +355,8 @@ export class GitHubSource implements Source {
   private async watchRepos(): Promise<void> {
     for (const fullName of this.options.repos) {
       if (this.aborted.signal.aborted) return
-      const cut = fullName.indexOf('/')
-      if (cut <= 0 || cut === fullName.length - 1) {
+      const address = splitRepo(fullName)
+      if (address === undefined) {
         // Once each, not once a minute: a typo in a form should not become a
         // log that scrolls itself.
         if (!this.misnamed.has(fullName)) {
@@ -363,7 +371,7 @@ export class GitHubSource implements Source {
       this.repoSince.set(fullName, new Date().toISOString())
       let issues: GitHubIssue[]
       try {
-        issues = await this.api.issues(fullName.slice(0, cut), fullName.slice(cut + 1), since)
+        issues = await this.api.issues(address.owner, address.repo, since)
       } catch (error) {
         // One unreachable repository is not every repository: the others still
         // deserve their turn, and the next tick retries this one.
@@ -375,7 +383,9 @@ export class GitHubSource implements Source {
         if (this.aborted.signal.aborted) return
         const settled = Date.parse(issue.updated_at)
         if (!Number.isFinite(settled)) continue
-        await this.visit(fullName, String(issue.number), issue.url, settled, baseline)
+        // The issue itself is handed down: listing it already answered what its
+        // opening says, so the first visit need not ask again.
+        await this.visit(fullName, String(issue.number), issue.url, settled, { baseline, issue })
       }
     }
   }
@@ -387,26 +397,27 @@ export class GitHubSource implements Source {
    * @param number - issue or pull request number.
    * @param issueUrl - REST address of the thread itself.
    * @param settled - the thread's `updated_at`, in epoch ms.
-   * @param baseline - where the bookmark starts when this thread is being met for
-   *   the first time, in epoch ms. Absent means "as of now", which is right for a
-   *   thread a notification delivered — its backlog is history. A watched
-   *   repository has a real start instant instead, so everything after it is new
-   *   and nothing before it is.
+   * @param details - where the bookmark starts when this thread is being met
+   *   for the first time (absent means "as of now", which is right for a thread
+   *   a notification delivered), plus the issue when the caller already listed
+   *   it and so already knows what its opening says.
    */
   private async visit(
     fullName: string,
     number: string,
     issueUrl: string,
     settled: number,
-    baseline?: number,
+    details: { readonly baseline?: number; readonly issue?: GitHubIssue } = {},
   ): Promise<void> {
     const channelId = fullName + '#' + number
     if (this.floors.get(channelId) === undefined) {
-      // A bot that arrives mid-conversation must not answer the backlog — and it
-      // must not spend a request learning that either. A deployment watching
-      // fifty threads would otherwise open fifty calls before it could answer
-      // anyone.
-      this.floors.set(channelId, baseline ?? settled)
+      // A bot that arrives mid-conversation must not answer the backlog, and it
+      // must not open a comment stream to learn that either: most threads it
+      // meets are silent, and a page of somebody's history is not a trigger.
+      // The opening is read here and only here, because a thread a person just
+      // started has nothing else in it.
+      this.floors.set(channelId, details.baseline ?? settled)
+      await this.opening(fullName, number, details.issue)
     }
     const floor = this.floors.get(channelId) as number
     // Nothing moved, or nothing moved since this adapter started watching. That
@@ -414,6 +425,8 @@ export class GitHubSource implements Source {
     // having spent one request for the entire account.
     if (settled <= floor) return
 
+    const address = splitRepo(fullName)
+    if (address === undefined) return
     const comments = await this.api.comments(issueUrl, { perPage: 100, since: new Date(floor).toISOString() })
     const thread = threadOf(this.normalizeOptions, fullName, number)
     const known = this.watermarks.get(channelId) ?? 0
@@ -429,7 +442,11 @@ export class GitHubSource implements Source {
         // An eye before the work. The person who wrote the comment is staring at
         // a thread that a model will take a while to answer, and "somebody read
         // this" is the one true thing that can be said right away.
-        if (event.addressed) await this.acknowledge(fullName, comment.id)
+        if (event.addressed) {
+          await this.acknowledge('comment ' + String(comment.id), () =>
+            this.api.react(address.owner, address.repo, String(comment.id), 'eyes'),
+          )
+        }
         this.inbound.hit()
         await this.host.ingest(event)
       }
@@ -441,23 +458,61 @@ export class GitHubSource implements Source {
   }
 
   /**
-   * Mark one comment as seen, and never let that be the reason it is lost.
+   * Mark what called the bot as seen, and never let that be the reason it is lost.
    *
-   * A reaction can fail for reasons the message path does not care about — a
+   * A reaction can fail for reasons the message path does not care about: a
    * token without write access, a locked thread, a hiccup. All of those are
-   * logged and dropped: the eye is a courtesy, not a precondition.
+   * logged and dropped, because the eye is a courtesy and not a precondition.
    *
-   * @param fullName - `owner/repo` as the notification named it.
-   * @param commentId - the comment that carried the mention.
+   * @param what - the thing being reacted to, for the log line.
+   * @param react - the call that puts the eye there.
    */
-  private async acknowledge(fullName: string, commentId: number): Promise<void> {
-    const cut = fullName.indexOf('/')
-    if (cut <= 0) return
+  private async acknowledge(what: string, react: () => Promise<unknown>): Promise<void> {
     try {
-      await this.api.react(fullName.slice(0, cut), fullName.slice(cut + 1), String(commentId), 'eyes')
+      await react()
     } catch (error) {
-      this.host.log('warn', 'could not react to comment ' + String(commentId), error)
+      this.host.log('warn', 'could not react to ' + what, error)
     }
+  }
+
+  /**
+   * Read a thread's opening, when the opening is all the thread has to say.
+   *
+   * An issue is started with a body, and an `@` written there is the most
+   * direct way a person ever asks this bot for something. It is not a comment
+   * though, and nothing in the comment stream carries it: a source that only
+   * reads comments steps over the one request a fresh thread contains.
+   *
+   * The judgement itself lives in `normalizeIssueBody`, which refuses a thread
+   * people have already commented on: there the opening is context, and
+   * handing it over again on the next start would be this bot answering a
+   * conversation it already had.
+   *
+   * @param fullName - `owner/repo`.
+   * @param number - issue or pull request number.
+   * @param known - the issue, when the caller listed it and already has it.
+   */
+  private async opening(fullName: string, number: string, known?: GitHubIssue): Promise<void> {
+    const address = splitRepo(fullName)
+    if (address === undefined) return
+    let issue = known
+    if (issue === undefined) {
+      try {
+        issue = await this.api.issue(address.owner, address.repo, number)
+      } catch (error) {
+        // The comment path does not depend on this, so a refused read is a
+        // missed opening rather than a broken tick.
+        this.host.log('warn', 'reading the opening of ' + fullName + '#' + number + ' failed', error)
+        return
+      }
+    }
+    const event = normalizeIssueBody(issue, threadOf(this.normalizeOptions, fullName, number), this.normalizeOptions)
+    if (event === undefined) return
+    await this.acknowledge('the opening of ' + fullName + '#' + number, () =>
+      this.api.reactToIssue(address.owner, address.repo, number, 'eyes'),
+    )
+    this.inbound.hit()
+    await this.host.ingest(event)
   }
 
   /** The options every normalization needs, assembled once. */

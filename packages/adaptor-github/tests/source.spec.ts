@@ -101,7 +101,7 @@ describe('GitHubSource', () => {
     expect(h.github.calls).toEqual([])
   })
 
-  it('says nothing about a thread it has just met, and spends no request doing it', async () => {
+  it('says nothing about a thread it has just met, and opens no comment stream for it', async () => {
     const h = harness()
     h.github.addComment('acme/widgets', '12', '@octocat 一个月前的问题', { at: '2026-01-01T00:00:00Z' })
     h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
@@ -111,10 +111,58 @@ describe('GitHubSource', () => {
     // A bot that arrives mid-conversation and answers the backlog is a bot that
     // looks broken to everybody who had already moved on.
     expect(h.events).toEqual([])
-    // And reading the notification already said where the thread stood: opening
-    // its comment stream to learn nothing is a request per watched thread, per
-    // start.
+    // The opening is read once; the comment stream is not opened at all, because
+    // a page of somebody's history is not a trigger and every watched thread
+    // would cost one.
     expect(h.github.calls.some((call) => call.path.includes('/comments'))).toBe(false)
+  })
+
+  it('hands over an opening addressed to it, which no comment would ever carry', async () => {
+    const h = harness()
+    h.github.open('acme/widgets', '12', '@octocat 帮我看看这个仓库', { at: '2026-01-01T00:00:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:00:00Z')
+    await h.source.start()
+    await waitUntil(() => h.events.length > 0)
+    await h.source.stop()
+    // An issue is started with a body and GitHub notifies the account an @ names,
+    // but the body is not a comment: a source that only reads comments never
+    // hears the one request a fresh thread contains.
+    expect(h.events[0]).toMatchObject({
+      eventId: 'issue:900012',
+      text: '@octocat 帮我看看这个仓库',
+      addressed: true,
+      origin: 'person',
+      sender: { id: '777', name: 'someone' },
+      thread: { source: 'github', instance: 'default', channel: 'issue', channelId: 'acme/widgets#12' },
+    })
+    expect(h.github.openingReactions).toEqual([{ channelId: 'acme/widgets#12', content: 'eyes' }])
+  })
+
+  it('leaves an opening alone once people are talking in the thread', async () => {
+    const h = harness()
+    h.github.open('acme/widgets', '12', '@octocat 帮我看看这个仓库', { at: '2026-01-01T00:00:00Z' })
+    h.github.addComment('acme/widgets', '12', '两个人自己聊', { at: '2026-01-01T00:05:00Z' })
+    h.github.notify('acme/widgets', '12', '2026-01-01T00:05:00Z')
+    await h.source.start()
+    await listening(h)
+    await h.source.stop()
+    // Once there are comments the opening is context, and answering it again on
+    // the next start would be the bot replying to its own conversation.
+    expect(h.events).toEqual([])
+    expect(h.github.openingReactions).toEqual([])
+  })
+
+  it('reads the opening of an issue it found by polling a repository', async () => {
+    // The shape of a person filing an issue in their own repository: GitHub tells
+    // the account nothing about its own repository's traffic, so nobody is
+    // notified and only the direct poll finds the thread.
+    const h = harness({ repos: ['me/own'] })
+    await h.source.start()
+    await waitUntil(() => h.github.calls.some((call) => call.path.startsWith('/repos/me/own/issues?')))
+    h.github.open('me/own', '1', '@octocat 审一下这个仓库')
+    await waitUntil(() => h.events.length > 0, 5000)
+    await h.source.stop()
+    expect(h.events[0]).toMatchObject({ text: '@octocat 审一下这个仓库', addressed: true, thread: { channelId: 'me/own#1' } })
   })
 
   it('hands over a comment said after it started listening', async () => {

@@ -2,15 +2,15 @@
  * A GitHub stand-in that replaces the network boundary.
  *
  * It answers the same JSON payloads at the same paths, so every path in the
- * source — /user, /notifications, the comment stream, posting a comment — runs
- * for real with no port, no token and no flakiness from a live API. Paths are
- * still parsed, so a wrong endpoint shows up as a failure rather than passing
- * silently.
+ * source — /user, /notifications, the issue itself, the comment stream, posting
+ * a comment — runs for real with no port, no token and no flakiness from a live
+ * API. Paths are still parsed, so a wrong endpoint shows up as a failure rather
+ * than passing silently.
  *
  * @module @super110/adaptor-github/testing/mock-github
  */
 
-import type { GitHubComment, GitHubIssue, GitHubNotification } from '../wire.ts'
+import type { GitHubComment, GitHubIssue, GitHubNotification, GitHubUser } from '../wire.ts'
 
 /** One request, recorded as this fake server understood it. */
 export interface MockCall {
@@ -32,14 +32,25 @@ function keyOfIssue(owner: string, repo: string, number: string): string {
   return owner + '/' + repo + '#' + number
 }
 
+/** A thread's opening: the words it was started with, which are not a comment. */
+interface Opening {
+  readonly body: string
+  readonly user: GitHubUser
+  readonly createdAt: string
+}
+
 export class MockGitHub {
   readonly calls: MockCall[] = []
   /** Comments per thread, oldest first. */
   readonly threads = new Map<string, GitHubComment[]>()
+  /** Openings per thread, for the ones a test started with a body. */
+  readonly openings = new Map<string, Opening>()
   /** Repository full name per thread, so a notification can be synthesized from a key. */
   readonly repoOf = new Map<string, string>()
   /** Every reaction this account put on a comment, in order. */
   readonly reactions: { commentId: string; content: string }[] = []
+  /** Every reaction this account put on a thread opening, in order. */
+  readonly openingReactions: { channelId: string; content: string }[] = []
   readonly login: string
   private readonly notifications: GitHubNotification[] = []
   private nextCommentId = 1000
@@ -52,6 +63,7 @@ export class MockGitHub {
   notify(fullName: string, number: string, at: string, type = 'Issue'): void {
     const channelId = fullName + '#' + number
     const existing = this.notifications.findIndex((n) => n.repository.full_name + '#' + String(n.subject.url?.split('/').pop()) === channelId)
+    const last = this.threads.get(channelId)?.at(-1)
     const notification: GitHubNotification = {
       id: String(this.notifications.length + 1),
       unread: true,
@@ -61,12 +73,23 @@ export class MockGitHub {
         title: 'thread ' + channelId,
         url: 'https://api.github.com/repos/' + fullName + '/issues/' + number,
         type,
-        latest_comment_url: null,
+        latest_comment_url: last?.html_url ?? null,
       },
       repository: { full_name: fullName },
     }
     if (existing === -1) this.notifications.push(notification)
     else this.notifications[existing] = notification
+  }
+
+  /** Start one thread the way a person does: a title and a body, and no comments. */
+  open(fullName: string, number: string, body: string, options: { login?: string; at?: string } = {}): void {
+    const channelId = fullName + '#' + number
+    this.repoOf.set(channelId, fullName)
+    this.openings.set(channelId, {
+      body,
+      user: { login: options.login ?? 'someone', id: 777, avatar_url: 'https://example.test/a.png' },
+      createdAt: options.at ?? new Date().toISOString(),
+    })
   }
 
   /** Append one comment to a thread; returns what was stored. */
@@ -78,12 +101,30 @@ export class MockGitHub {
       body,
       user: { login: options.login ?? 'someone', id: 777, avatar_url: 'https://example.test/a.png' },
       created_at: options.at ?? new Date().toISOString(),
-      html_url: 'https://github.test/' + channelId + '#comment',
+      html_url: 'https://github.test/' + channelId + '#comment-' + String(this.nextCommentId),
     }
     const list = this.threads.get(channelId)
     if (list === undefined) this.threads.set(channelId, [comment])
     else list.push(comment)
     return comment
+  }
+
+  /** One thread as GitHub reports it, opening and comment count included. */
+  private issueOf(fullName: string, number: string): GitHubIssue {
+    const channelId = fullName + '#' + number
+    const opening = this.openings.get(channelId)
+    const list = this.threads.get(channelId) ?? []
+    return {
+      id: 900_000 + Number(number),
+      number: Number(number),
+      title: 'thread ' + channelId,
+      body: opening?.body ?? '',
+      html_url: 'https://github.test/' + channelId,
+      url: 'https://api.github.com/repos/' + fullName + '/issues/' + number,
+      comments: list.length,
+      updated_at: list.at(-1)?.created_at ?? opening?.createdAt ?? '2026-01-01T00:00:00Z',
+      user: opening?.user ?? null,
+    }
   }
 
   /** The `fetch` this adapter should be handed. */
@@ -109,23 +150,19 @@ export class MockGitHub {
       const full = (issuesMatch[1] ?? '') + '/' + (issuesMatch[2] ?? '')
       const since = url.searchParams.get('since')
       const listed: GitHubIssue[] = []
-      for (const [key, list] of this.threads) {
+      for (const key of new Set([...this.openings.keys(), ...this.threads.keys()])) {
         if (!key.startsWith(full + '#')) continue
-        const last = list[list.length - 1]
-        if (last === undefined) continue
         const number = key.slice(full.length + 1)
-        listed.push({
-          number: Number(number),
-          title: 'thread ' + key,
-          html_url: 'https://github.test/' + key,
-          url: 'https://api.github.com/repos/' + full + '/issues/' + number,
-          updated_at: last.created_at,
-          user: last.user,
-        })
+        listed.push(this.issueOf(full, number))
       }
       listed.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at))
       const fresh = since === null ? listed : listed.filter((issue) => Date.parse(issue.updated_at) > Date.parse(since))
       return json(fresh)
+    }
+    const oneIssueMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/([0-9]+)$/.exec(url.pathname)
+    if (oneIssueMatch !== null && method === 'GET') {
+      const full = (oneIssueMatch[1] ?? '') + '/' + (oneIssueMatch[2] ?? '')
+      return json(this.issueOf(full, oneIssueMatch[3] ?? '0'))
     }
     const commentsMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/([0-9]+)\/comments$/.exec(url.pathname)
     if (commentsMatch !== null) {
@@ -151,6 +188,14 @@ export class MockGitHub {
       const content = String(body.content ?? '')
       this.reactions.push({ commentId: reactionsMatch[3] ?? '', content })
       return json({ id: this.reactions.length, content }, 201)
+    }
+    const openingReactionsMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/([0-9]+)\/reactions$/.exec(url.pathname)
+    if (openingReactionsMatch !== null && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { content?: unknown }
+      const content = String(body.content ?? '')
+      const channelId = (openingReactionsMatch[1] ?? '') + '/' + (openingReactionsMatch[2] ?? '') + '#' + (openingReactionsMatch[3] ?? '')
+      this.openingReactions.push({ channelId, content })
+      return json({ id: this.openingReactions.length, content }, 201)
     }
     const oneMatch = /^\/repos\/([^/]+)\/([^/]+)\/issues\/comments\/([0-9]+)$/.exec(url.pathname)
     if (oneMatch !== null && method === 'GET') {

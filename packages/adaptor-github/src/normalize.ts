@@ -9,7 +9,7 @@
  */
 
 import type { AttachmentRef, HistoryEntry, InboundEvent, ThreadRef } from '@super110/core'
-import type { GitHubComment, GitHubUser } from './wire.ts'
+import type { GitHubComment, GitHubIssue, GitHubUser } from './wire.ts'
 
 /** The kind this source registers as.
  * Note that a thread channel is always `issue`: GitHub keeps issues and pull
@@ -164,5 +164,52 @@ export function historyEntryOf(comment: GitHubComment): HistoryEntry {
     },
     text: comment.body,
     attachments: [],
+  }
+}
+
+/**
+ * A thread's opening, when it was addressed to this account.
+ *
+ * An issue is started with a body, and an `@` written there is the most direct
+ * way a person ever asks this bot for something — GitHub sends the mention
+ * notification for it. It is not a comment, though: nothing in the comment
+ * stream carries it, so a source that only reads comments never hears the one
+ * request a fresh thread contains.
+ *
+ * Only a thread nobody has commented on is read this way. Once people are
+ * talking, the opening is context, and handing it over again on the next start
+ * would be the bot answering a conversation it already had.
+ *
+ * @param issue - the thread as GitHub reported it.
+ * @param thread - the conversation it belongs to.
+ * @param options - instance, self and trigger handle.
+ * @returns the trigger, or undefined when the opening is not addressed here.
+ */
+export function normalizeIssueBody(
+  issue: GitHubIssue,
+  thread: ThreadRef,
+  options: NormalizeOptions,
+): InboundEvent | undefined {
+  if (issue.comments > 0) return undefined
+  // Same rule as a comment: this adapter is a person's account, and a body it
+  // wrote itself cannot be a request to itself.
+  if (issue.user !== null && issue.user.login.toLowerCase() === options.self.login.toLowerCase()) {
+    return undefined
+  }
+  const mention = options.mention === '' ? options.self.login : options.mention
+  if (!addressedTo(issue.body, mention)) return undefined
+  return {
+    // Prefixed so an opening and the first comment of the same thread cannot
+    // ever share an id: the two id spaces are unrelated.
+    eventId: 'issue:' + String(issue.id),
+    thread,
+    sender: {
+      id: issue.user === null ? 'ghost' : String(issue.user.id),
+      name: nameOf(issue.user),
+    },
+    text: issue.body,
+    attachments: [],
+    addressed: true,
+    origin: 'person',
   }
 }

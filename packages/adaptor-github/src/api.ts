@@ -141,6 +141,21 @@ export class GitHubApi {
   }
 
   /**
+   * Read one issue or pull request.
+   *
+   * The body is what a notification cannot carry: it describes a thread, not a
+   * message, so the opening of a thread nobody has commented on only exists
+   * behind this call.
+   *
+   * @param owner - repository owner.
+   * @param repo - repository name.
+   * @param number - issue or pull request number.
+   */
+  issue(owner: string, repo: string, number: string): Promise<GitHubIssue> {
+    return this.get<GitHubIssue>('/repos/' + owner + '/' + repo + '/issues/' + number)
+  }
+
+  /**
    * Post one comment.
    *
    * @param owner - repository owner.
@@ -169,6 +184,22 @@ export class GitHubApi {
    */
   react(owner: string, repo: string, commentId: string, content: string): Promise<unknown> {
     const path = '/repos/' + owner + '/' + repo + '/issues/comments/' + commentId + '/reactions'
+    return this.send<unknown>('POST ' + path, 'POST', path, { content })
+  }
+
+  /**
+   * Put one reaction on a thread's opening.
+   *
+   * A mention written in a body has no comment to react to, and the eye still
+   * means the same thing: somebody read this and is working on it.
+   *
+   * @param owner - repository owner.
+   * @param repo - repository name.
+   * @param number - issue or pull request number.
+   * @param content - GitHub's reaction name, for example `eyes`.
+   */
+  reactToIssue(owner: string, repo: string, number: string, content: string): Promise<unknown> {
+    const path = '/repos/' + owner + '/' + repo + '/issues/' + number + '/reactions'
     return this.send<unknown>('POST ' + path, 'POST', path, { content })
   }
 

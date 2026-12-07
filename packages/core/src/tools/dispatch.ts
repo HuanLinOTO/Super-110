@@ -174,7 +174,7 @@ export function retryTool(options: DispatchToolOptions) {
   return defineTool({
     name: 'super110_retry',
     description:
-      '重试一张出了问题的票。如果还有未送达的澄清答复，优先向原下属重投；原会话无法恢复时，把原任务和答复一起交给新下属。不要另派票，那会丢掉原来的票据号、历史回报和跟这个会话的关联。',
+      '重跑或接续一张票：下属丢了、票被叫停、或要按原任务再来一次时用它。原票号、历史回报、验收标准和下属会话都保留；原会话无法恢复时按原任务换一个新下属。不要另派票，那会丢掉这些。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '要重跑的票据号。' },
       reason: { type: 'string', description: '可选。为什么要重跑，一句话，会记在票上。' },
@@ -187,9 +187,9 @@ export function retryTool(options: DispatchToolOptions) {
       const id = args.ticket_id.trim()
       if (id === '') return { ok: false, reason: 'empty-id', message: 'ticket_id 不能为空。' }
       const reason = (args.reason ?? '').trim()
-      const ticket = await options.dispatcher.retry(id, reason === '' ? '重试：按原任务再跑一次' : reason)
+      const ticket = await options.dispatcher.retry(id, reason === '' ? '接续：按原任务再跑一次' : reason)
       if (ticket === undefined) {
-        return { ok: false, reason: 'not-retryable', message: '这张票不存在或已经结束了，没法重跑。' }
+        return { ok: false, reason: 'not-retryable', message: '这张票不存在，没法重跑。' }
       }
       return {
         ok: true,

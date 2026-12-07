@@ -195,6 +195,8 @@ export const ticketSchema = z.object({
   }),
   /** Absolute epoch-ms deadline, when the requester set one. */
   deadline: z.number().int().nonnegative().optional(),
+  /** When this run of the budget started. A resumed ticket gets a fresh clock. */
+  budgetSince: z.number().int().nonnegative().optional(),
   /**
    * Threads this ticket follows. A trigger on one of them fans out straight to
    * the worker instead of waking Super again.

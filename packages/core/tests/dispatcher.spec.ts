@@ -463,14 +463,6 @@ describe('Dispatcher retry', () => {
     expect(h.spawner.jobs[0]?.task).toBe(h.board.get(first.ticket.id)?.plan)
   })
 
-  it('refuses to retry a ticket that is already closed', async () => {
-    const h = harness()
-    const first = await h.dispatcher.dispatch(request())
-    await h.dispatcher.cancel(first.ticket.id, '不用了')
-    expect(await h.dispatcher.retry(first.ticket.id)).toBeUndefined()
-    expect(h.spawner.jobs).toHaveLength(1)
-  })
-
   it('does not start a second worker beside a live one', async () => {
     const h = harness()
     const first = await h.dispatcher.dispatch(request())
@@ -497,6 +489,64 @@ describe('Dispatcher cancel', () => {
     const ticket = await h.dispatcher.cancel(queued.ticket.id, '不用了')
     expect(ticket.status).toBe('ended')
     expect(h.pool.waiting).toEqual([])
+  })
+})
+
+describe('Dispatcher resume', () => {
+  it('reopens a cancelled ticket and keeps its worker session', async () => {
+    const h = harness()
+    const first = await h.dispatcher.dispatch(request())
+    const sessionId = first.ticket.workerSessionId
+    const ended = await h.dispatcher.cancel(first.ticket.id, '先停一下')
+    expect(ended.status).toBe('ended')
+    const back = await h.dispatcher.retry(first.ticket.id, '接续：用户改主意了')
+    expect(back?.status).toBe('open')
+    expect(back?.ended).toBeUndefined()
+    expect(back?.workerSessionId).toBe(sessionId)
+    expect(back?.reports.at(-1)).toMatchObject({ kind: 'progress', text: '接续：用户改主意了' })
+    expect(h.spawner.jobs.at(-1)?.existingSessionId).toBe(sessionId)
+  })
+
+  it('restarts the budget clock so a resumed ticket is not demoted at once', async () => {
+    let now = NOW
+    const board = new TicketBoard()
+    const pool = new WorkerPool(2)
+    const spawner = fakeSpawner()
+    const dispatcher = new Dispatcher({ board, pool, spawner, now: () => now })
+    const first = await dispatcher.dispatch(request())
+    await dispatcher.cancel(first.ticket.id, '停')
+    now += 500_000
+    const back = await dispatcher.retry(first.ticket.id, '接续')
+    expect(back?.budgetSince).toBe(now)
+    const watchdog = new Watchdog({
+      board,
+      superRunning: () => false,
+      wakeSuper: () => {},
+      progressOf: async () => undefined,
+      now: () => now,
+    }, { heartbeatTimeoutMs: 60_000, workerStallTimeoutMs: 180_000 })
+    // 700s since the ticket was created, past the 600s wall clock it was given;
+    // the resumed run gets a clock of its own.
+    now += 200_000
+    expect(await watchdog.sweep()).not.toContainEqual(expect.objectContaining({ kind: 'demote' }))
+  })
+
+  it('starts a fresh worker when the old session cannot be resumed', async () => {
+    const h = harness()
+    const first = await h.dispatcher.dispatch(request())
+    const sessionId = first.ticket.workerSessionId
+    await h.dispatcher.cancel(first.ticket.id, '停')
+    const original = h.spawner.spawn
+    h.spawner.spawn = async (job) => {
+      if (job.existingSessionId !== undefined) {
+        throw Object.assign(new Error('session is gone'), { code: 'NOT_RESUMABLE' })
+      }
+      return original(job)
+    }
+    const back = await h.dispatcher.retry(first.ticket.id, '接续')
+    expect(back?.status).toBe('open')
+    expect(h.spawner.jobs.filter((job) => job.existingSessionId === sessionId)).toHaveLength(0)
+    expect(h.spawner.jobs.filter((job) => job.existingSessionId === undefined)).toHaveLength(2)
   })
 })
 

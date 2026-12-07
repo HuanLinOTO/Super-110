@@ -268,23 +268,39 @@ export class Dispatcher {
   }
 
   /**
-   * Start a ticket again after its worker disappeared.
+   * Start a ticket again, whether its worker vanished or a person stopped it.
    *
    * This is what startup recovery needs: a worker is a subagent activation, so
    * nothing about it survives the process that spawned it. The ticket does, and
    * it remembers the exact task the worker was given — so recovery is "run it
    * again with the same task", not a reconstruction from prose.
    *
+   * A ticket a person called off is resumable on purpose: its id, history,
+   * acceptance criteria and worker session are all still there, and throwing
+   * them away because somebody said "stop for now" is how a person ends up
+   * typing the same request twice.
+   *
    * @param id - ticket id.
    * @param note - recorded on the ticket, so the next reader sees why it restarted.
-   * @returns the ticket afterwards, or undefined when it does not exist or is closed.
+   * @returns the ticket afterwards, or undefined when it does not exist.
    */
   async retry(id: string, note = 'worker restarted', reattach = false): Promise<Ticket | undefined> {
     const { board, pool } = this.deps
-    const ticket = board.get(id)
-    if (!ticket || ticket.status !== 'open') return undefined
+    let ticket = board.get(id)
+    if (!ticket) return undefined
     // Already live: a retry must never run a second worker beside the first.
     if (this.controllers.has(id) || this.remoteCancellations.has(id)) return ticket
+    let resumed = false
+    if (ticket.status === 'ended') {
+      ticket = board.update(id, (current) => ({
+        ...current,
+        status: 'open',
+        ended: undefined,
+        budgetSince: this.now,
+        assignment: { status: 'queued', slot: false },
+      }), undefined, this.now)
+      resumed = true
+    }
     if (ticket.clarificationDelivery !== undefined) {
       if (!pool.waiting.includes(id) && !pool.holds(id)) await this.deliverClarification(ticket, true)
       return board.get(id)
@@ -294,7 +310,7 @@ export class Dispatcher {
       if (reattach && ticket.remoteWorkerAttempt === undefined &&
           (ticket.assignment?.status === 'running' || ticket.workerSessionId !== undefined)) {
         board.update(id, (current) => ({ ...current, remoteWorkerAttempt: 0 }), undefined, this.now)
-      } else if (!reattach && ticket.assignment?.status === 'ended') {
+      } else if (!reattach && (resumed || ticket.assignment?.status === 'ended')) {
         await this.stopRemoteAttempt(ticket)
         const current = board.get(id)
         if (current?.status !== 'open' || this.controllers.has(id) || this.remoteCancellations.has(id) ||
@@ -599,6 +615,16 @@ export class Dispatcher {
       )
     } catch (error: unknown) {
       if (this.controllers.get(ticketId) !== controller) return
+      // A session that cannot be rebuilt is not a ticket that cannot run: drop
+      // the pointer and let the same task start a fresh worker instead of
+      // failing a resume on the first try.
+      const resuming = board.get(ticketId)
+      if (!spawner.remote && !resumable(error) && resuming?.workerSessionId !== undefined) {
+        board.update(ticketId, (current) => ({ ...current, workerSessionId: undefined }), undefined, this.now)
+        this.controllers.delete(ticketId)
+        await this.launch(ticketId)
+        return
+      }
       // A worker that never started is a failed ticket, not a queued one: the
       // slot is released and the reason is recorded.
       //

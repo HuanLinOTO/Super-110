@@ -15,10 +15,11 @@ import type { Ticket } from '../domain/model.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
 
 export function ticketBudgetExhaustion(ticket: Ticket, now: number): string | undefined {
-  const since = ticket.assignment?.startedAt ?? ticket.createdAt
+  const since = ticket.assignment?.startedAt ?? ticket.budgetSince ?? ticket.createdAt
   if (ticket.reports.filter((report) => report.at >= since).length >= ticket.budget.maxTurns) return 'turn budget exhausted'
   if (ticket.deadline !== undefined && now > ticket.deadline) return 'deadline passed'
-  if (ticket.budget.wallMs > 0 && now - ticket.createdAt > ticket.budget.wallMs) return 'time budget exhausted'
+  const startedFrom = ticket.budgetSince ?? ticket.createdAt
+  if (ticket.budget.wallMs > 0 && now - startedFrom > ticket.budget.wallMs) return 'time budget exhausted'
 }
 
 export interface WatchdogPolicy {

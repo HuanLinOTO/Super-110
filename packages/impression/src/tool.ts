@@ -18,7 +18,14 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ImpressionStore } from './store.ts'
 
-export function impressionTool(store: ImpressionStore) {
+/**
+ * Build the read-only dossier tool.
+ *
+ * The store arrives as a function: which Bot a call belongs to is decided at
+ * call time, and a store captured here would answer for whichever Bot happened
+ * to be mounted first.
+ */
+export function impressionTool(store: () => ImpressionStore | undefined) {
   return defineTool({
     name: 'super110_impression',
     description:
@@ -44,7 +51,11 @@ export function impressionTool(store: ImpressionStore) {
       if (who === '') {
         return { ok: false, reason: 'empty-who', message: 'who 不能为空。' } as unknown as JsonValue
       }
-      const people = store.query(who, args.thread)
+      const dossiers = store()
+      if (dossiers === undefined) {
+        return { ok: false, reason: 'no-store', message: '这个部署没有印象档案。' } as unknown as JsonValue
+      }
+      const people = dossiers.query(who, args.thread)
       if (people.length === 0) {
         return { ok: true, people: [], message: '没有这个人的档案。' } as unknown as JsonValue
       }

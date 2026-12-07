@@ -21,7 +21,7 @@ function setup() {
     evidence: [{ id: 'super110-super#1', role: 'owner' }],
     updated: '2026-12-06',
   })
-  const tool = impressionTool(store)
+  const tool = impressionTool(() => store)
   const ask = async (args: { who: string; thread?: string }): Promise<Answer> =>
     (await tool.execute(args, {} as never)) as unknown as Answer
   return { tool, ask, cleanup: () => rmSync(dir, { recursive: true, force: true }) }

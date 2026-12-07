@@ -41,7 +41,7 @@ export const name = 'super110-impression'
 export const inject = ['tools', 'super110', 'dreamTasks']
 
 export interface Config {
-  /** Where the dossiers live. Empty resolves to `<memory>/people`. */
+  /** Where the dossiers live. Empty follows the memory tree beside them. */
   root: string
   /** Days since the last pass before a quiet window is still worth reading. */
   idleDays: number
@@ -55,6 +55,15 @@ export interface Config {
   model: string
   /** Agent preset the impression session mounts; it needs a file reader. */
   agentPreset: string
+}
+
+/** One Bot, as far as dossiers are concerned. */
+interface BotLike {
+  readonly stateDir: string
+  /** False when this Bot keeps its own subtree under `bots/<id>`. */
+  readonly legacyState?: boolean
+  /** The memory tree this Bot published, when the memory package is mounted. */
+  readonly memory?: MemoryStore
 }
 
 declare module '@super110/core' {
@@ -78,29 +87,55 @@ export function apply(ctx: Context, config: Config): void {
     groups: CONFIG_GROUPS,
   })
 
-  const core: Super110 = ctx.super110
-  // Resolved per call: the memory package publishes its own root during its
-  // `apply`, which may run after this one, and a dossier written beside the
-  // wrong tree is a dossier nobody reads.
-  const memoryRoot = (): string => memoryRootOf(core, config.root)
-  const store = new ImpressionStore({
-    root: () => join(memoryRoot(), 'people'),
-    isTombstoned: (entry) => memoryStoreOf(core)?.isTombstoned(entry) ?? false,
-  })
+  const core = ctx.super110 as Super110 & {
+    readonly bots?: { list(): readonly string[]; get(id: string): unknown }
+    useBots?(hook: (bot: BotLike) => () => void): () => void
+  }
 
-  Object.defineProperty(core, 'impressions', { value: store, configurable: true, enumerable: false })
+  // Dossiers belong to a Bot, exactly like the memory tree beside them. The
+  // panel asks a Bot-scoped service for them, so a store parked on the
+  // container would be a directory nobody looks at.
+  const mountBot = (bot: BotLike): (() => void) => {
+    const store = new ImpressionStore({
+      root: () => join(memoryRootOf(bot, bot.legacyState === false ? '' : config.root), 'people'),
+      isTombstoned: (entry) => bot.memory?.isTombstoned(entry) ?? false,
+    })
+    Object.defineProperty(bot, 'impressions', { value: store, configurable: true, enumerable: false })
+    return () => Reflect.deleteProperty(bot, 'impressions')
+  }
+  if (typeof core.useBots === 'function') {
+    ctx.effect(() => core.useBots!((bot) => mountBot(bot)))
+  } else {
+    ctx.effect(() => mountBot(core as unknown as BotLike))
+  }
+
+  /**
+   * The dossiers a conversation is talking about.
+   *
+   * One Bot per deployment is the shape every deployment has today, and a tool
+   * body cannot see which Bot its caller belongs to — the execution context
+   * stops at the tool, well above the agent. So the single Bot is the answer,
+   * with `default` preferred when a deployment really does run several.
+   */
+  const storeInUse = (): ImpressionStore | undefined => {
+    if (core.bots === undefined) return core.impressions
+    const ids = core.bots.list()
+    const id = ids.length === 1 ? ids[0] : ids.includes('default') ? 'default' : ids[0]
+    if (id === undefined) return undefined
+    return (core.bots.get(id) as { impressions?: ImpressionStore } | undefined)?.impressions
+  }
 
   // Global registration, on purpose: a worker is as likely to need "how do I
   // talk to this person" as the router is, and a preset cannot hand a tool to
   // one side without the other. The router reaches it through SUPERVISOR_ALLOW.
-  ctx.effect(() => ctx.tools.register(impressionTool(store)))
+  ctx.effect(() => ctx.tools.register(impressionTool(storeInUse)))
 
   const tasks = (ctx as unknown as { dreamTasks?: DreamTaskRegistry }).dreamTasks
   if (tasks === undefined) return
   ctx.effect(() =>
     tasks.add(
       impressionTask({
-        store: () => store,
+        store: storeInUse,
         idleDays: config.idleDays,
         minEvents: config.minEvents,
         maxPeople: config.maxPeople,
@@ -131,15 +166,10 @@ export const Config: Schema<Config> = Schema.object({
  *
  * An explicit root wins; empty follows the memory tree, which is the tree a
  * person actually reads. Two answers to "where does memory live" is how a
- * deployment ends up with dossiers nobody looks at.
+ * deployment ends up with dossiers nobody opens.
  */
-function memoryRootOf(core: Super110, configured: string): string {
+function memoryRootOf(bot: BotLike, configured: string): string {
   const trimmed = configured.trim()
   if (trimmed !== '') return resolve(trimmed)
-  return memoryStoreOf(core)?.root ?? join(core.stateDir, 'memory')
-}
-
-/** The memory tree, when this profile mounted the memory package. */
-function memoryStoreOf(core: Super110): MemoryStore | undefined {
-  return (core as { memory?: MemoryStore }).memory
+  return bot.memory?.root ?? join(bot.stateDir, 'memory')
 }

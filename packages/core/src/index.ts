@@ -83,10 +83,6 @@ export interface Config {
   maxWorkers: number
   /** Watchdog: a ticket whose heartbeat is older than this is stalled. */
   heartbeatTimeoutMs: number
-  /** Watchdog: wall clock allowed for one worker turn. */
-  workerTurnTimeoutMs: number
-  /** Watchdog: background jobs are reaped after this long. */
-  backgroundJobLimitMs: number
   /** Watchdog: a running worker whose session log has not advanced for this long looks stuck. */
   workerStallTimeoutMs: number
   /** Watchdog: a Super turn running longer than this is cancelled. */
@@ -222,21 +218,11 @@ export const Config: Schema<Config> = Schema.object({
     .description('卡住判定')
     .comment('票据超过这么久没有回报就算卡住（毫秒）')
     .default(60_000),
-  workerTurnTimeoutMs: Schema.natural()
-    .min(1000)
-    .description('单个工人超时')
-    .comment('一个工人一次最多干多久（毫秒）')
-    .default(600_000),
   workerStallTimeoutMs: Schema.natural()
     .min(1000)
     .description('会话停滞')
     .comment('工人的会话日志多久没有新事件算真卡住；只提醒不打断（毫秒）')
     .default(180_000),
-  backgroundJobLimitMs: Schema.natural()
-    .min(1000)
-    .description('后台任务回收')
-    .comment('后台任务跑过这么久就被收掉（毫秒）')
-    .default(1_800_000),
   superTurnTimeoutMs: Schema.natural()
     .min(1000)
     .description('上级思考超时')
@@ -349,9 +335,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
     title: '超时与巡检',
     fields: [
       'heartbeatTimeoutMs',
-      'workerTurnTimeoutMs',
       'workerStallTimeoutMs',
-      'backgroundJobLimitMs',
       'superTurnTimeoutMs',
       'watchdogIntervalMs',
     ],

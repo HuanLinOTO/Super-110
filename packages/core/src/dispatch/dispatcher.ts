@@ -687,17 +687,6 @@ export class Dispatcher {
     return true
   }
 
-  timeoutRemoteWorker(ticket: Ticket, reason: string): void {
-    const { id, workerSessionId } = ticket
-    const handle = this.handles.get(id)
-    this.controllers.get(id)?.abort(new Error(reason))
-    this.controllers.delete(id)
-    this.handles.delete(id)
-    if (handle !== undefined) void handle.dispose().catch(() => undefined)
-    else if (workerSessionId !== undefined) void this.deps.spawner.interrupt(workerSessionId)
-    this.release(id)
-  }
-
   detachRemoteWorkers(): void {
     this.detached = true
     for (const controller of this.controllers.values()) controller.abort()

@@ -332,8 +332,6 @@ export class Orchestrator {
     this.watchdog = new Watchdog(
       {
         board: this.board,
-        spawner: this.spawner,
-        ...(this.spawner.remote ? { onWorkerTimeout: (ticket: Ticket, reason: string) => this.dispatcher.timeoutRemoteWorker(ticket, reason) } : {}),
         superRunning: () => this.superSession.peek()?.status === 'running',
         superTurnStartedAt: () => this.lastWakeAt,
         cancelSuper: (reason) => {
@@ -349,7 +347,6 @@ export class Orchestrator {
       },
       {
         heartbeatTimeoutMs: config.heartbeatTimeoutMs,
-        workerTurnTimeoutMs: config.workerTurnTimeoutMs,
         superTurnTimeoutMs: config.superTurnTimeoutMs,
         workerStallTimeoutMs: config.workerStallTimeoutMs,
       },

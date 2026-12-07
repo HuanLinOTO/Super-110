@@ -45,8 +45,6 @@ describe('Config', () => {
     expect(parsed.stateDir).toBe('')
     expect(parsed.maxWorkers).toBe(3)
     expect(parsed.heartbeatTimeoutMs).toBe(60_000)
-    expect(parsed.workerTurnTimeoutMs).toBe(600_000)
-    expect(parsed.backgroundJobLimitMs).toBe(1_800_000)
     expect(parsed.superTurnTimeoutMs).toBe(900_000)
     expect(parsed.maxToolRounds).toBe(20)
     expect(parsed.md2imgMaxMarkdownChars).toBe(8_000)

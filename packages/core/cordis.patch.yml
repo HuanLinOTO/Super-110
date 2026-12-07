@@ -120,9 +120,7 @@
         stateDir: ''
         maxWorkers: 3
         heartbeatTimeoutMs: 60000
-        workerTurnTimeoutMs: 600000
         workerStallTimeoutMs: 180000
-        backgroundJobLimitMs: 1800000
         superTurnTimeoutMs: 900000
         maxToolRounds: 20
         workerWorkspace: ''

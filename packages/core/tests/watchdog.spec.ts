@@ -6,7 +6,6 @@ import { Watchdog } from '../src/watchdog/watchdog.ts'
 const T0 = 1_700_000_000_000
 const policy = {
   heartbeatTimeoutMs: 60_000,
-  workerTurnTimeoutMs: 600_000,
   superTurnTimeoutMs: 900_000,
   workerStallTimeoutMs: 180_000,
 }
@@ -28,7 +27,6 @@ function harness(
   options: { superRunning?: boolean; superStartedAt?: number; progress?: number } = {},
 ) {
   const board = new TicketBoard()
-  const interrupts: string[] = []
   const cancelled: string[] = []
   const woke: string[][] = []
   /** What a worker's session cursor says; a test moves it to mean "still working". */
@@ -37,11 +35,6 @@ function harness(
   const watchdog = new Watchdog(
     {
       board,
-      spawner: {
-        interrupt: (sessionId) => {
-          interrupts.push(sessionId)
-        },
-      },
       superRunning: () => options.superRunning ?? false,
       superTurnStartedAt: () => options.superStartedAt,
       cancelSuper: (reason) => {
@@ -60,7 +53,6 @@ function harness(
   return {
     board,
     watchdog,
-    interrupts,
     cancelled,
     woke,
     setProgress(at: number | undefined) {
@@ -184,7 +176,6 @@ describe('Watchdog heartbeat', () => {
     // from a subagent to this board. Interrupting on that silence cancelled real
     // work in production, so it is now only worth a log line.
     expect(actions[0]?.kind).toBe('note')
-    expect(h.interrupts).toEqual([])
     expect(h.board.get('tk-1')?.status).toBe('open')
     // No report written: touching the ticket here would be a fake heartbeat.
     expect(h.board.get('tk-1')?.reports).toHaveLength(0)
@@ -201,7 +192,6 @@ describe('Watchdog heartbeat', () => {
     )
     h.advance(30_000)
     expect(await h.watchdog.sweep()).toEqual([])
-    expect(h.interrupts).toEqual([])
   })
 
   it('ignores a queued ticket, which by definition has no heartbeat to miss', async () => {
@@ -213,28 +203,15 @@ describe('Watchdog heartbeat', () => {
   })
 })
 
-describe('Watchdog turn limit', () => {
-  it('fails a worker turn that ran past the wall clock, and releases its assignment', async () => {
+describe('Watchdog demotion', () => {
+  it('says a drop once, not once per sweep', async () => {
     const h = harness()
-    h.board.create(draft(), T0)
-    h.board.update(
-      'tk-1',
-      (t) => ({ ...t, assignment: { status: 'running', startedAt: T0, slot: true }, workerSessionId: 'w-1' }),
-      undefined,
-      T0,
-    )
-    // Heartbeat stays fresh so only the turn limit trips.
-    for (let i = 0; i < 11; i++) {
-      h.advance(60_000)
-      h.board.touch('tk-1', h.at())
-      const actions = await h.watchdog.sweep()
-      if (actions.length > 0) {
-        expect(actions[0]?.kind).toBe('fail-ticket')
-        break
-      }
-    }
-    expect(h.board.get('tk-1')?.reports.at(-1)?.kind).toBe('failed')
-    expect(h.board.get('tk-1')?.assignment?.status).toBe('ended')
+    h.board.create(draft({ budget: { maxTurns: 30, wallMs: 1000 } }), T0)
+    h.advance(2000)
+    expect((await h.watchdog.sweep())[0]).toMatchObject({ kind: 'demote', to: 'dropped' })
+    h.advance(5000)
+    expect(await h.watchdog.sweep()).toEqual([])
+    expect(h.board.get('tk-1')?.reports).toHaveLength(1)
   })
 })
 

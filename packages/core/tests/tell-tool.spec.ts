@@ -315,7 +315,6 @@ describe('Dispatcher.tell', () => {
       now: () => NOW + 700_000,
     }, {
       heartbeatTimeoutMs: 800_000,
-      workerTurnTimeoutMs: 800_000,
       superTurnTimeoutMs: 800_000,
       workerStallTimeoutMs: 800_000,
     })

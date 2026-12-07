@@ -13,7 +13,6 @@
 
 import type { Ticket } from '../domain/model.ts'
 import type { TicketBoard } from '../dispatch/tickets.ts'
-import type { WorkerSpawner } from '../dispatch/spawner.ts'
 
 export function ticketBudgetExhaustion(ticket: Ticket, now: number): string | undefined {
   const since = ticket.assignment?.startedAt ?? ticket.createdAt
@@ -25,8 +24,6 @@ export function ticketBudgetExhaustion(ticket: Ticket, now: number): string | un
 export interface WatchdogPolicy {
   /** A running ticket with no heartbeat for this long is stalled. */
   readonly heartbeatTimeoutMs: number
-  /** Wall clock allowed for one worker turn. */
-  readonly workerTurnTimeoutMs: number
   /** A Super turn running longer than this is cancelled. */
   readonly superTurnTimeoutMs: number
   /**
@@ -46,8 +43,6 @@ export type WatchdogAction =
    * a worker is not evidence of a wedge — a worker that is busy does not talk.
    */
   | { readonly kind: 'note'; readonly ticketId: string; readonly reason: string }
-  | { readonly kind: 'interrupt-worker'; readonly ticketId: string; readonly reason: string }
-  | { readonly kind: 'fail-ticket'; readonly ticketId: string; readonly reason: string }
   | { readonly kind: 'demote'; readonly ticketId: string; readonly to: 'review' | 'dropped'; readonly reason: string }
   | { readonly kind: 'cancel-super'; readonly reason: string }
   /**
@@ -62,8 +57,6 @@ export type WatchdogAction =
 
 export interface WatchdogDeps {
   readonly board: TicketBoard
-  readonly spawner: Pick<WorkerSpawner, 'interrupt'>
-  readonly onWorkerTimeout?: (ticket: Ticket, reason: string) => void
   readonly includeFailures?: boolean
   /** Whether the resident session is currently running a turn. */
   readonly superRunning: () => boolean
@@ -180,38 +173,26 @@ export class Watchdog {
   private inspectTicket(ticket: Ticket, now: number): WatchdogAction | undefined {
     const running = ticket.assignment?.status === 'running'
 
-    // 1. The wall clock is the only honest limit this system has: a worker's
-    //    liveness is invisible from here, so the length of its turn decides.
-    if (running && ticket.assignment?.startedAt !== undefined) {
-      const elapsed = now - ticket.assignment.startedAt
-      if (elapsed > this.policy.workerTurnTimeoutMs) {
-        return {
-          kind: 'fail-ticket',
-          ticketId: ticket.id,
-          reason: `worker turn ran ${elapsed}ms, over the ${this.policy.workerTurnTimeoutMs}ms limit`,
-        }
-      }
-    }
-
-    // 2. Silence is reported, never punished.
-    //
-    //    `heartbeatAt` only moves when a worker reports, and a worker doing a
-    //    long job is silent by construction — there is no progress channel from
-    //    a subagent back to this board. Interrupting on that silence cancelled
-    //    real work in production: a research task that needed three minutes was
-    //    aborted at sixty seconds, twice, and each abort looked like a bug in
-    //    the worker.
+    // Silence is reported, never punished: `heartbeatAt` only moves when a
+    // worker reports, and a worker doing a long job is silent by construction —
+    // there is no progress channel from a subagent back to this board.
+    // Interrupting on that silence cancelled real work in production: a research
+    // task that needed three minutes was aborted at sixty seconds, twice, and
+    // each abort looked like a bug in the worker.
     if (running && now - ticket.heartbeatAt > this.policy.heartbeatTimeoutMs) {
       return { kind: 'note', ticketId: ticket.id, reason: `no report for ${now - ticket.heartbeatAt}ms` }
     }
 
     if (ticket.clarificationDelivery !== undefined) return undefined
 
-    // 3. A ticket that ran out of the budget it was given. Reaching a limit is
-    //    not a failure of the worker; it demotes to a person, who decides. A
-    //    finished result already awaits that person and stays the one delivered.
+    // A ticket that ran out of the budget it was given. Reaching a limit is not
+    // a failure of the worker; it demotes to a person, who decides. A finished
+    // result already awaits that person and stays the one delivered.
     const latest = ticket.reports.at(-1)
     if (latest?.kind === 'ready') return undefined
+    // Already demoted: the decision is with a person now, and re-reporting it
+    // every sweep grows the report list without changing anything.
+    if (latest?.kind === 'dropped') return undefined
     const reason = ticketBudgetExhaustion(ticket, now)
     if (reason !== undefined) {
       const produced = latest?.kind === 'progress'
@@ -266,26 +247,11 @@ export class Watchdog {
   }
 
   private apply(ticket: Ticket, action: WatchdogAction, now: number): void {
-    const { board, spawner } = this.deps
+    const { board } = this.deps
     switch (action.kind) {
       case 'note':
         // Nothing to do: the sweep's caller logs it. Touching the ticket here
         // would be a fake heartbeat.
-        return
-      case 'interrupt-worker':
-        if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
-        board.report(ticket.id, { kind: 'progress', text: `watchdog: ${action.reason}`, at: now }, now)
-        return
-      case 'fail-ticket':
-        board.report(ticket.id, { kind: 'failed', text: `watchdog: ${action.reason}`, at: now }, now)
-        board.update(
-          ticket.id,
-          (current) => ({ ...current, assignment: { status: 'ended', endedAt: now, slot: false } }),
-          undefined,
-          now,
-        )
-        if (this.deps.onWorkerTimeout) this.deps.onWorkerTimeout(ticket, action.reason)
-        else if (ticket.workerSessionId !== undefined) spawner.interrupt(ticket.workerSessionId)
         return
       case 'demote': {
         const report = { kind: action.to === 'review' ? 'ready' : 'dropped', text: `watchdog: ${action.reason}`, at: now } as const

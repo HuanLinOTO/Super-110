@@ -500,36 +500,6 @@ describe('Dispatcher cancel', () => {
   })
 })
 
-it('hands off a timed-out remote slot and ignores a late result without freeing another slot', async () => {
-  let now = NOW
-  const board = new TicketBoard()
-  const pool = new WorkerPool(1, false)
-  const spawner = { ...fakeSpawner(), remote: true as const }
-  const dispatcher = new Dispatcher({ board, pool, spawner, now: () => now })
-  const watchdog = new Watchdog({
-    board, spawner, now: () => now,
-    onWorkerTimeout: (ticket, reason) => dispatcher.timeoutRemoteWorker(ticket, reason),
-    superRunning: () => false, superTurnStartedAt: () => undefined, cancelSuper: () => {},
-    wakeSuper: () => {}, progressOf: async () => undefined,
-  }, {
-    heartbeatTimeoutMs: 1_000, workerTurnTimeoutMs: 100,
-    superTurnTimeoutMs: 1_000, workerStallTimeoutMs: 1_000,
-  })
-  const first = await dispatcher.dispatch(request())
-  const second = await dispatcher.dispatch(request())
-  const third = await dispatcher.dispatch(request())
-  now += 101
-  const actions = await watchdog.sweep()
-  expect(actions).toContainEqual(expect.objectContaining({ kind: 'fail-ticket', ticketId: first.ticket.id }))
-  expect(spawner.disposed).toEqual([first.ticket.id])
-  expect(pool.active).toEqual([second.ticket.id])
-  expect(pool.waiting).toEqual([third.ticket.id])
-  expect(dispatcher.receiveRemoteResult(first.ticket.id + ':1', first.ticket.workerSessionId!, 'late', 'completed', 'Too late', () => {})).toBe(true)
-  expect(board.get(first.ticket.id)?.reports.at(-1)?.kind).toBe('failed')
-  expect(pool.active).toEqual([second.ticket.id])
-  expect(pool.waiting).toEqual([third.ticket.id])
-})
-
 describe('Dispatcher stage', () => {
   it('reports working while a worker runs and person/review once it is ready', async () => {
     const h = harness()

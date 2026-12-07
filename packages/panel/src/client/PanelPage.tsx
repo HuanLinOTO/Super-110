@@ -565,7 +565,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
         /* The internals, in the order they are read: what this process is, what
            it remembers, and the one action worth pressing from here. */
         <div className="s110-main" data-single="">
-          <div className="s110-col" data-narrow="">
+          <div className="s110-col" data-debug="">
             <section className="s110-card">
               <header><span>运行时</span></header>
               <dl className="s110-kv" data-left="">
@@ -592,32 +592,6 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
                     : spanText(Date.now() - memory.lastSuccessAt) + '前'}
                 </dd>
               </dl>
-            </section>
-
-            <section className="s110-card">
-              <header><span>人物</span></header>
-              {dossiers === undefined
-                ? <div className="s110-empty">读不到</div>
-                : dossiers.people.length === 0
-                  ? <div className="s110-meta">还没有人物档案</div>
-                  : dossiers.people.map((row) => (
-                    <details className="s110-dossier" key={row.person}>
-                      <summary>
-                        <span>{row.name === '' ? row.person : row.name}</span>
-                        <span className="s110-dossier-meta">{row.traits.length} 条 · {row.updated}</span>
-                      </summary>
-                      <div className="s110-meta">{row.person}{row.scope === 'thread' ? ' · 只在本会话' : ''}</div>
-                      <ul className="s110-traits">
-                        {row.traits.map((trait) => <li key={trait}>{trait}</li>)}
-                      </ul>
-                      {row.evidence.length === 0
-                        ? <div className="s110-warn">没有证据</div>
-                        : <div className="s110-meta">证据 {row.evidence.map((item) => item.id).join(' ')}</div>}
-                    </details>
-                  ))}
-              {dossiers?.root === undefined
-                ? null
-                : <div className="s110-path" title={dossiers.root}>{dossiers.root}</div>}
             </section>
 
             <section className="s110-card">
@@ -653,6 +627,34 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
                       <div className="s110-path" title={dream.outputPath}>{dream.outputPath}</div>
                     </>
                   )}
+            </section>
+
+            <section className="s110-card" data-wide="">
+              <header><span>人物</span></header>
+              {dossiers === undefined
+                ? <div className="s110-empty">读不到</div>
+                : dossiers.people.length === 0
+                  ? <div className="s110-meta">还没有人物档案</div>
+                  : dossiers.people.map((row) => (
+                    /* One person, one row, one impression. The row states who and
+                       what the bot thinks of them at a glance; the paragraph is
+                       the card's only content and opens on the row it belongs to. */
+                    <details className="s110-dossier" key={row.person}>
+                      <summary>
+                        <span className="s110-dossier-name">{row.name === '' ? row.person : row.name}</span>
+                        <span className="s110-dossier-lead">{row.impression}</span>
+                        <span className="s110-dossier-meta">{row.updated}</span>
+                      </summary>
+                      <p className="s110-impression">{row.impression}</p>
+                      <div className="s110-meta">
+                        {row.person}
+                        {row.evidence.length === 0 ? ' · 没有证据' : ' · 证据 ' + row.evidence.map((item) => item.id).join(' ')}
+                      </div>
+                    </details>
+                  ))}
+              {dossiers?.root === undefined
+                ? null
+                : <div className="s110-path" title={dossiers.root}>{dossiers.root}</div>}
             </section>
           </div>
         </div>

@@ -2,7 +2,7 @@
  * `super110_impression` — what the bot knows about one person.
  *
  * A tool rather than a pushed block for the same measured reason recall is:
- * injecting dossiers into every turn would put somebody's file in front of a
+ * injecting impressions into every turn would put somebody's file in front of a
  * conversation that is not about them. What the model gets is the ability to
  * look when a message is actually from somebody it should recognise.
  *
@@ -19,7 +19,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ImpressionStore } from './store.ts'
 
 /**
- * Build the read-only dossier tool.
+ * Build the read-only impression tool.
  *
  * The store arrives as a function: which Bot a call belongs to is decided at
  * call time, and a store captured here would answer for whichever Bot happened
@@ -29,17 +29,14 @@ export function impressionTool(store: () => ImpressionStore | undefined) {
   return defineTool({
     name: 'super110_impression',
     description:
-      '查某个人的印象档案：这人是谁、最近在干什么、怎么跟他说话、什么会惹到他。返回条目和证据 id，' +
-      '命中的条目可以有多条（同名的人），按 person 区分。没有档案就直说没有，不要凭这段对话现编。',
+      '查某人在你这里的印象：他是谁、最近在干什么、怎么跟他说话、什么会惹到他。一人一段话，' +
+      '附上支撑它的事件 id；同名的人会有多条，按 person（platform:user_id）区分。' +
+      '没有档案就直说没有，不要凭这段对话现编。',
     parameters: {
       who: {
         type: 'string',
         required: true,
-        description: 'uid、显示名，或 source:uid（如 onebot:10001）。',
-      },
-      thread: {
-        type: 'string',
-        description: '可选。当前会话地址；填了会一并带出只属于这个会话的档案。',
+        description: 'platform:user_id（如 onebot:10001），或单独的 uid、显示名。',
       },
     },
     output: {
@@ -55,7 +52,7 @@ export function impressionTool(store: () => ImpressionStore | undefined) {
       if (dossiers === undefined) {
         return { ok: false, reason: 'no-store', message: '这个部署没有印象档案。' } as unknown as JsonValue
       }
-      const people = dossiers.query(who, args.thread)
+      const people = dossiers.query(who)
       if (people.length === 0) {
         return { ok: true, people: [], message: '没有这个人的档案。' } as unknown as JsonValue
       }

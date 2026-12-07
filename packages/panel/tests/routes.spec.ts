@@ -564,21 +564,23 @@ describe('GET /api/debug', () => {
 })
 
 describe('GET /api/impressions', () => {
-  it('lists the dossiers newest first, with where they live', async () => {
+  it('lists people newest first, one impression each, with where they live', async () => {
     const service = new FakeService()
     service.impressions = {
       root: 'D:/state/memory/people',
       all: () => [
-        { person: 'onebot:1', name: '旧的', scope: 'platform', updated: '2026-12-01', traits: ['a'], evidence: [{ id: 's#1' }] },
-        { person: 'onebot:2', name: '新的', scope: 'platform', updated: '2026-12-06', traits: ['b'], evidence: [{ id: 's#2', role: 'owner' }] },
+        { person: 'onebot:1', name: '旧的', updated: '2026-12-01', impression: '旧的一段。', evidence: [{ id: 's#1' }] },
+        { person: 'onebot:2', name: '新的', updated: '2026-12-06', impression: '新的一段。', evidence: [{ id: 's#2', role: 'owner' }] },
       ],
     }
     const panel = panelOf(service)
     const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/impressions' })
     expect(response.status).toBe(200)
-    const board = json as { root?: string; people: { person: string }[] }
+    const board = json as { root?: string; people: { person: string; impression: string }[] }
     expect(board.root).toBe('D:/state/memory/people')
     expect(board.people.map((row) => row.person)).toEqual(['onebot:2', 'onebot:1'])
+    // The paragraph travels whole: the card's job is to show it, not to summarise it.
+    expect(board.people[0]?.impression).toBe('新的一段。')
   })
 
   it('answers an empty board when the package is not mounted', async () => {

@@ -7,7 +7,7 @@ import { impressionTool } from '../src/tool.ts'
 
 interface Answer {
   readonly ok: boolean
-  readonly people: readonly { readonly person: string; readonly traits: readonly string[] }[]
+  readonly people: readonly { readonly person: string; readonly impression: string }[]
   readonly message?: string
 }
 
@@ -17,12 +17,12 @@ function setup() {
   store.write({
     person: 'onebot:10001',
     name: '小明',
-    traits: ['说话很短'],
+    impression: '说话很短。',
     evidence: [{ id: 'super110-super#1', role: 'owner' }],
     updated: '2026-12-06',
   })
   const tool = impressionTool(() => store)
-  const ask = async (args: { who: string; thread?: string }): Promise<Answer> =>
+  const ask = async (args: { who: string }): Promise<Answer> =>
     (await tool.execute(args, {} as never)) as unknown as Answer
   return { tool, ask, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
@@ -34,12 +34,12 @@ describe('super110_impression', () => {
     s.cleanup()
   })
 
-  it('answers with the dossier it has', async () => {
+  it('answers with the impression it has', async () => {
     const s = setup()
     const answer = await s.ask({ who: '10001' })
     expect(answer.ok).toBe(true)
     expect(answer.people[0]?.person).toBe('onebot:10001')
-    expect(answer.people[0]?.traits).toEqual(['说话很短'])
+    expect(answer.people[0]?.impression).toBe('说话很短。')
     s.cleanup()
   })
 
@@ -62,7 +62,7 @@ describe('super110_impression', () => {
   it('takes no write parameter, because a claim about a person is made at night', () => {
     const s = setup()
     const schema = (s.tool as unknown as { parameters?: { properties?: Record<string, unknown> } }).parameters
-    expect(Object.keys(schema?.properties ?? {}).sort()).toEqual(['thread', 'who'])
+    expect(Object.keys(schema?.properties ?? {})).toEqual(['who'])
     s.cleanup()
   })
 })

@@ -1,20 +1,20 @@
 /**
- * One file per person, and the three reads a conversation needs from it.
+ * One file per person: `{platform}:{user_id}` → one impression.
  *
  * The memory tree next door answers "what is true about this situation"; this
- * one answers "who am I talking to". The two are different shapes of the same
- * idea and are kept apart on purpose: a rule is scoped to a conversation and
- * expires when the situation changes, a person is the same person in every
- * room and keeps changing. Merging them would make one index carry two
- * lifetimes.
+ * one answers "who am I talking to". The split that matters is the shape: a
+ * person is one row, not a growing list of observations. A dossier that only
+ * accumulates turns three unlucky nights into a permanent belief, and a list of
+ * bullet points is not an impression — it is a log. So the value is one
+ * paragraph, rewritten whole every time, sitting beside the event ids it was
+ * built from.
  *
- * What lands here is what a night observed — who they are, what they have been
- * doing, how they talk, what sets them off — never a conclusion the model
- * invented. Every file carries the event ids it was built from, so "why do you
- * think that" is answered by reading the transcript rather than by trusting the
- * file.
+ * Nothing in the live conversation writes here: the model may *ask*
+ * ({@link ImpressionStore.query}) and a night may *decide* (the dream task). The
+ * noise a file was built from stays readable, so "why do you think that" is
+ * answered by reading the transcript rather than by trusting the file.
  *
- * Superseded is not deleted, same as the memory tree: a file that was rewritten
+ * Superseded is not deleted, same as the memory tree: a file that was retired
  * keeps its text, drops out of every read, and can be read back when somebody
  * asks what the bot used to think.
  *
@@ -25,31 +25,24 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { parseFrontmatter, type Frontmatter, type FrontmatterItem } from '@super110/memory'
 
-/** One line is one observation; longer than this is a paragraph wearing a bullet. */
-const TRAIT_MAX_CHARS = 200
-
-/** How many lines one file may carry before the night has written an essay. */
-const TRAITS_MAX = 30
+/** One impression, capped so one night cannot write a chapter. */
+const IMPRESSION_MAX_CHARS = 1200
 
 /** Statuses that stay on disk but out of every answer. */
 const HIDDEN_STATUSES = ['superseded', 'archived']
 
-/** One observation, as a reader gets it. */
+/** One person, as a reader gets them. */
 export interface ImpressionHit {
-  /** `source:uid`, the stable id the file is filed under. */
+  /** `platform:user_id`, the key the file is filed under. */
   readonly person: string
   /** Display name as last seen, for matching and for the model to recognise. */
   readonly name: string
-  /** `platform` (shared across a platform) or `thread` (one conversation only). */
-  readonly scope: string
-  /** Present only for `scope: thread`. */
-  readonly thread?: string
   /** Local date this file was last rewritten. */
   readonly updated: string
   /** `active` or `superseded`. */
   readonly status: string
-  /** The observations themselves, in the order they were written. */
-  readonly traits: readonly string[]
+  /** The impression: one paragraph, the whole of what is believed about them. */
+  readonly impression: string
   /** Recorded events this file was built from. */
   readonly evidence: readonly FrontmatterItem[]
   /** Absolute path, so a reader can open the file it was told about. */
@@ -58,14 +51,13 @@ export interface ImpressionHit {
 
 /** One person as a writer hands them over. */
 export interface ImpressionDraft {
+  /** `platform:user_id`. */
   readonly person: string
   readonly name: string
-  /** `platform` | `thread`; empty means `platform`. */
-  readonly scope?: string
-  readonly thread?: string
-  readonly traits: readonly string[]
+  /** The impression itself, replacing whatever the file said before. */
+  readonly impression: string
   readonly evidence: readonly FrontmatterItem[]
-  /** Local date the observations end at (`YYYY-MM-DD`). */
+  /** Local date the evidence ends at (`YYYY-MM-DD`). */
   readonly updated: string
 }
 
@@ -112,21 +104,18 @@ export class ImpressionStore {
   /**
    * Who a query is about.
    *
-   * `who` may be the full `source:uid`, the bare uid, or a display name: the
-   * model reads all three out of a transcript and should not have to know which
-   * one the file is keyed on. A thread-scoped file only answers a caller that
-   * says which conversation it is in.
+   * `who` may be the full `platform:user_id`, the bare uid, or a display name:
+   * the model reads all three out of a transcript and should not have to know
+   * which one the file is keyed on.
    *
    * @param who - what the caller knows about the person.
-   * @param thread - the conversation asking, as `threadKey` or a full address.
    * @returns every matching file, exact matches first.
    */
-  query(who: string, thread?: string): ImpressionHit[] {
+  query(who: string): ImpressionHit[] {
     const wanted = who.trim().toLowerCase()
     if (wanted === '') return []
     const matched: { hit: ImpressionHit; rank: number }[] = []
     for (const hit of this.people()) {
-      if (hit.scope === 'thread' && !sameThread(hit.thread ?? '', thread ?? '')) continue
       const rank = rankOf(hit, wanted)
       if (rank === 0) continue
       matched.push({ hit, rank })
@@ -138,7 +127,7 @@ export class ImpressionStore {
     return matched.map((entry) => entry.hit)
   }
 
-  /** Every live file, for a debug view or a test. */
+  /** Every live file, for the debug view or a test. */
   all(): readonly ImpressionHit[] {
     return this.people()
   }
@@ -146,8 +135,8 @@ export class ImpressionStore {
   /**
    * Write one person, creating the file or replacing what it said.
    *
-   * Replacing rather than appending is the whole design: a dossier that only
-   * grows turns one wrong night into a permanent belief.
+   * Replacing rather than appending is the whole design: an impression that
+   * only grows is a log, and a log of somebody is a file nobody reads twice.
    *
    * @param draft - the person as the writer understands them.
    * @returns where it landed, and whether it was new.
@@ -155,22 +144,17 @@ export class ImpressionStore {
   write(draft: ImpressionDraft): ImpressionWriteResult {
     const person = draft.person.trim()
     if (person === '') return { ok: false, reason: 'unnamed' }
-    const traits = normaliseTraits(draft.traits)
-    if (traits.length === 0) return { ok: false, reason: 'empty' }
+    const impression = normaliseImpression(draft.impression)
+    if (impression === '') return { ok: false, reason: 'empty' }
     // The owner's forget-list wins over anything a model decided overnight.
     if (this.isTombstoned(person)) return { ok: false, reason: 'tombstoned' }
 
     const path = join(this.root, slugOf(person) + '.md')
     const created = !existsSync(path)
-    const scope = draft.scope === 'thread' ? 'thread' : 'platform'
     const lines = [
       '---',
       'person: ' + person,
       'name: ' + draft.name.trim(),
-      'scope: ' + scope,
-      ...(scope === 'thread' && draft.thread !== undefined && draft.thread.trim() !== ''
-        ? ['thread: ' + draft.thread.trim()]
-        : []),
       'status: active',
       'updated: ' + draft.updated,
       ...(draft.evidence.length === 0
@@ -180,7 +164,7 @@ export class ImpressionStore {
           )]),
       '---',
       '',
-      ...traits.map((trait) => '- ' + trait),
+      impression,
       '',
     ]
     mkdirSync(this.root, { recursive: true })
@@ -194,21 +178,18 @@ export class ImpressionStore {
    * Same rule as the memory tree: nothing is physically deleted, so a night
    * that got somebody wrong can be undone by editing one frontmatter field.
    *
-   * @param person - the `source:uid` the file is keyed on.
+   * @param person - the `platform:user_id` the file is keyed on.
    * @param reason - one line saying why, written into the file.
    * @returns whether a live file was retired.
    */
   retire(person: string, reason: string): ImpressionWriteResult {
-    const file = slugOf(person.trim()) + '.md'
-    const path = join(this.root, file)
+    const path = join(this.root, slugOf(person.trim()) + '.md')
     if (!existsSync(path)) return { ok: false, reason: 'missing' }
     const { meta, body } = parseFrontmatter(readFileSync(path, 'utf8'))
     const lines = [
       '---',
       'person: ' + (scalar(meta, 'person') === '' ? person : scalar(meta, 'person')),
       ...(scalar(meta, 'name') === '' ? [] : ['name: ' + scalar(meta, 'name')]),
-      'scope: ' + (scalar(meta, 'scope') === '' ? 'platform' : scalar(meta, 'scope')),
-      ...(scalar(meta, 'thread') === '' ? [] : ['thread: ' + scalar(meta, 'thread')]),
       'status: superseded',
       'superseded_reason: ' + reason.replace(/[\r\n]+/g, ' ').trim(),
       ...(scalar(meta, 'updated') === '' ? [] : ['updated: ' + scalar(meta, 'updated')]),
@@ -244,15 +225,12 @@ export class ImpressionStore {
       const { meta, body } = parseFrontmatter(raw)
       const status = scalar(meta, 'status') === '' ? 'active' : scalar(meta, 'status')
       if (HIDDEN_STATUSES.includes(status)) continue
-      const thread = scalar(meta, 'thread')
       hits.push({
         person: scalar(meta, 'person') === '' ? file.replace(/\.md$/, '') : scalar(meta, 'person'),
         name: scalar(meta, 'name'),
-        scope: scalar(meta, 'scope') === '' ? 'platform' : scalar(meta, 'scope'),
-        ...(thread === '' ? {} : { thread }),
         updated: scalar(meta, 'updated'),
         status,
-        traits: traitsOf(body),
+        impression: impressionOf(body),
         evidence: list(meta, 'evidence'),
         path: join(this.root, file),
       })
@@ -279,35 +257,43 @@ function rankOf(hit: ImpressionHit, wanted: string): number {
   return 0
 }
 
-/** Bullet lines under the frontmatter, in order. */
-function traitsOf(body: string): string[] {
-  const traits: string[] = []
-  for (const line of body.replace(/\r\n/g, '\n').split('\n')) {
-    const bullet = /^\s*[-*]\s+(.+)$/.exec(line)
-    if (bullet === null) continue
-    const text = (bullet[1] ?? '').trim()
-    if (text === '') continue
-    traits.push(text)
-    if (traits.length >= TRAITS_MAX) break
+/**
+ * The impression in a file.
+ *
+ * One paragraph is the shape. Files written before the store settled on that
+ * shape are bullet lists, and they are read as one run-on sentence rather than
+ * shown as a plan: an old file is a file a night has not rewritten yet, not a
+ * second format to support.
+ */
+function impressionOf(body: string): string {
+  const lines = body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  if (lines.length === 0) return ''
+  if (lines.every((line) => /^[-*]\s+/.test(line))) {
+    return lines.map((line) => line.replace(/^[-*]\s+/, '')).join('；')
   }
-  return traits
+  return lines.join('\n')
 }
 
 /**
  * Clean what a night wrote before it reaches the disk.
  *
- * One line per observation, no empty bullets, no essays: a dossier that grows
- * paragraphs stops being a dossier and becomes a transcript nobody re-reads.
+ * Whitespace inside a line is collapsed, blank lines are kept, and the whole
+ * thing is capped: the model is told a paragraph, and a night that ignored that
+ * should not be able to push a card off the page.
  */
-function normaliseTraits(traits: readonly string[]): string[] {
-  const out: string[] = []
-  for (const trait of traits) {
-    const text = trait.replace(/\s+/g, ' ').trim().replace(/^[-*]\s+/, '')
-    if (text === '') continue
-    out.push([...text].length <= TRAIT_MAX_CHARS ? text : [...text].slice(0, TRAIT_MAX_CHARS).join('') + '…')
-    if (out.length >= TRAITS_MAX) break
-  }
-  return out
+function normaliseImpression(impression: string): string {
+  const paragraphs = impression
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter((line) => line !== '')
+  const text = paragraphs.join('\n').trim()
+  const chars = [...text]
+  return chars.length <= IMPRESSION_MAX_CHARS ? text : chars.slice(0, IMPRESSION_MAX_CHARS).join('') + '…'
 }
 
 /** A file name for a person: readable, legal everywhere, and stable. */
@@ -330,30 +316,4 @@ function scalar(meta: Frontmatter, key: string): string {
 function list(meta: Frontmatter, key: string): readonly FrontmatterItem[] {
   const value = meta[key]
   return Array.isArray(value) ? value : []
-}
-
-/**
- * Whether two thread addresses name the same conversation.
- *
- * The core writes `source/instance/channel:channelId`; a file may carry either
- * spelling. Only the first three joints are separators, because a channel id can
- * itself contain a slash (a GitHub repository) or a colon.
- */
-function sameThread(left: string, right: string): boolean {
-  if (left === '' || right === '') return false
-  return left === right || jointKey(left) === jointKey(right)
-}
-
-function jointKey(value: string): string {
-  let out = ''
-  let joints = 0
-  for (const char of value.trim().toLowerCase()) {
-    if ((char === '/' || char === ':') && joints < 3) {
-      out += '|'
-      joints += 1
-      continue
-    }
-    out += char
-  }
-  return out
 }

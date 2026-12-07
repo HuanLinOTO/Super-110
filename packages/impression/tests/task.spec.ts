@@ -46,12 +46,10 @@ const CHANGES = [
   'action: add',
   'topic: onebot:10001',
   'name: 小明',
-  'scope: platform',
   'evidence: [super110-super#1, super110-super#2]',
   '原因：三条自己说的话',
   '',
-  '- 说话很短，长回复会被打断',
-  '- 在做一个 QQ 机器人',
+  '说话很短，长回复会被他打断；在做一个 QQ 机器人，问起进展会认真回答。',
 ].join('\n')
 
 describe('impressionTask.input', () => {
@@ -75,7 +73,7 @@ describe('impressionTask.input', () => {
     s.cleanup()
   })
 
-  it('carries the existing dossier so a quiet week does not erase it', () => {
+  it('carries the existing impression so a quiet week does not erase it', () => {
     const s = scenario([
       msg(1, '10001', '小明', '太长了'),
       msg(2, '10001', '小明', '在做一个机器人'),
@@ -83,18 +81,18 @@ describe('impressionTask.input', () => {
     s.store.write({
       person: 'onebot:10001',
       name: '小明',
-      traits: ['上次记下的一条旧观察'],
+      impression: '上一轮记下的印象。',
       evidence: [{ id: 'super110-super#0' }],
       updated: '2026-12-01',
     })
     const text = s.task.input(s.ctx) ?? ''
-    expect(text).toContain('- 上次记下的一条旧观察')
+    expect(text).toContain('上一轮记下的印象。')
     s.cleanup()
   })
 })
 
 describe('impressionTask.apply', () => {
-  it('writes the dossier the session asked for', () => {
+  it('writes the impression the session asked for', () => {
     const s = scenario([])
     const applied = s.task.apply(CHANGES, s.ctx)
     expect(applied).toEqual([
@@ -102,8 +100,20 @@ describe('impressionTask.apply', () => {
     ])
     const [hit] = s.store.query('10001')
     expect(hit?.name).toBe('小明')
-    expect(hit?.traits).toEqual(['说话很短，长回复会被打断', '在做一个 QQ 机器人'])
+    expect(hit?.impression).toBe('说话很短，长回复会被他打断；在做一个 QQ 机器人，问起进展会认真回答。')
     expect(hit?.updated).toBe(DATE)
+    s.cleanup()
+  })
+
+  it('flattens bullets a session wrote anyway', () => {
+    const s = scenario([])
+    const bullets = CHANGES.replace(
+      '说话很短，长回复会被他打断；在做一个 QQ 机器人，问起进展会认真回答。',
+      '- 说话很短\n- 在做一个 QQ 机器人',
+    )
+    expect(s.task.apply(bullets, s.ctx)[0]?.ok).toBe(true)
+    const [hit] = s.store.query('10001')
+    expect(hit?.impression).toBe('说话很短；在做一个 QQ 机器人')
     s.cleanup()
   })
 
@@ -148,13 +158,17 @@ describe('impressionTask.due', () => {
 })
 
 describe('impressionTask.prompt', () => {
-  it('names its own files and repeats the two rules code enforces', () => {
+  it('names its own files and asks for one paragraph, not a list', () => {
     const s = scenario([])
     const prompt = s.task.prompt({ ...s.ctx, inputPath: '/tmp/input.md', outputPath: '/tmp/changes.md' })
     expect(prompt).toContain('/tmp/input.md')
     expect(prompt).toContain('/tmp/changes.md')
     expect(prompt).toContain('evidence')
     expect(prompt).toContain('## 变更')
+    // The key, and the shape of the value: a person is one row, and the value is
+    // one paragraph. A prompt that asks for bullets gets a log back.
+    expect(prompt).toContain('platform:user_id')
+    expect(prompt).toContain('一段话')
     // The categories a person asked for, in the prompt rather than in a comment
     // nobody reads.
     expect(prompt).toContain('最近在干什么')

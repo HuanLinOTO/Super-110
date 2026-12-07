@@ -1,11 +1,12 @@
 /**
- * The nightly pass that keeps the dossiers true.
+ * The nightly pass that keeps the impressions true.
  *
  * A person is not a topic: nobody says "remember that I am terse", they say it
  * by leaving after the third long paragraph. So this pass does not look for
  * rules, it looks for *people* — everything a name did and said in the window,
- * gathered per person, handed over once, and written back as one file per
- * person.
+ * gathered per person, handed over once, and written back as one impression per
+ * person: the whole of what is believed about them, in a paragraph, keyed by
+ * `platform:user_id`.
  *
  * It is registered as a dream task rather than owning a clock, because it needs
  * exactly what a dream has: the collected window, a disposable session, and one
@@ -149,9 +150,9 @@ function renderTaskInput(ctx: DreamTaskContext, groups: readonly PersonGroup[], 
       lines.push('- [' + event.id + '] ' + stamp(event.at) + ' · ' + event.text)
     }
     const existing = store?.query(group.person)[0]
-    if (existing !== undefined && existing.traits.length > 0) {
-      lines.push('', '现有档案（重写它；没被这一轮否掉的条目照旧保留）：')
-      for (const trait of existing.traits) lines.push('- ' + trait)
+    if (existing !== undefined && existing.impression !== '') {
+      lines.push('', '现有印象（在它基础上改写；仍然成立的信息照旧保留）：')
+      for (const line of existing.impression.split('\n')) lines.push('> ' + line)
     }
     lines.push('')
   }
@@ -189,20 +190,19 @@ function renderTaskPrompt(ctx: DreamTaskPromptContext, options: ImpressionTaskOp
     '## 变更 1',
     '',
     'action: add | update | delete',
-    'topic: <source:uid>（档案的键；和现有档案同名就是重写）',
+    'topic: <platform:user_id>（档案的键；和现有档案同名就是重写）',
     'name: <显示名>',
-    'scope: platform | thread',
     'evidence: [事件 id, 事件 id, …]',
     '原因：一句话说明这批证据说明了什么',
     '',
-    '- 一条观察',
-    '- 一条观察',
+    '<这个人的印象，一段话，100–250 字>',
     '```',
     '',
     '- `add`：这个人还没有档案。',
-    '- `update`：已有档案的重写。正文写**完整的**新档案，旧条目没被否掉就照抄回来。',
+    '- `update`：已有档案的重写。正文写**完整的新印象**，旧印象里仍然成立的部分揉进这段话里。',
     '- `delete`：这个人的档案被这一轮证伪了（认错人、信息全错）。',
-    '- 一条观察一行，不超过 60 字，写具体的事，不写总结。',
+    '- 正文是**一段话**，不是清单：不要 `- ` 开头，不要小标题，不要分点。',
+    '- 这一段要能让人读完就知道怎么跟他说话——他是个什么样的人、在忙什么、怎么称呼他、什么话别说。',
     '- 这一轮没有值得写的人，就写「本轮无变更」。',
     '',
     '## 硬规则',
@@ -213,7 +213,7 @@ function renderTaskPrompt(ctx: DreamTaskPromptContext, options: ImpressionTaskOp
     '| 至少 2 条证据 | `evidence` 必须是被记的人自己在窗口里的发言 id |',
     '| 不写凭据 | 密码、token、电话、住址、身份证、私聊内容一律不写 |',
     '| 不写评价 | 「水平不行」「很小气」这类判断不写；写他做了什么、说了什么 |',
-    '| 一人一份 | 同一个人在窗口里换过名字，也合成一份 |',
+    '| 一人一份 | 同一个人在窗口里换过名字，也合成一份；键永远是 platform:user_id，不用名字做键 |',
     '| 由程序落盘 | 你只写这一份变更文件，不直接改 people 目录 |',
     '',
     '做完只回一句：写了几个人。不要解释过程。',
@@ -244,17 +244,14 @@ function applyImpressions(changes: readonly ReturnType<typeof parseChanges>[numb
       applied.push({ action: change.action, topic: change.topic, ok: false, detail: '没有证据' })
       continue
     }
-    const traits = change.body
-      .split('\n')
-      .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
-      .filter((line) => line !== '')
     const existing = store.query(change.topic)[0]
     const result = store.write({
       person: change.topic,
       name: change.name ?? existing?.name ?? '',
-      scope: change.scope === 'thread' ? 'thread' : 'platform',
-      ...(change.thread === undefined ? {} : { thread: change.thread }),
-      traits,
+      // The body is the impression: one paragraph, replacing the last one whole.
+      // Bullets a session wrote anyway are flattened by the store rather than
+      // refused — a night's work is worth more than the shape it came in.
+      impression: change.body,
       evidence: change.evidence,
       updated: ctx.date,
     })

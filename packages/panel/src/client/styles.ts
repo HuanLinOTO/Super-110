@@ -104,7 +104,12 @@ export const STYLES = [
   // Debug readings are a terminal, not a table: the value sits next to its name
   // instead of being flung to the far edge of a full-width card, and the column
   // is capped so a long path does not push the label off-screen.
-  '.s110-col[data-narrow] { max-width: 560px; }',
+  // The debug column is a dashboard, not a document: three short readings share a
+  // row when there is room, and the people card — the only one whose content is
+  // prose — takes the whole row. On a narrow screen everything stacks, which is
+  // the same layout one column wide.
+  '.s110-col[data-debug] { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }',
+  '.s110-col[data-debug] > .s110-card[data-wide] { grid-column: 1 / -1; }',
   '.s110-kv[data-left] { grid-template-columns: max-content minmax(0, 1fr); }',
   '.s110-kv[data-left] dd { text-align: left; }',
   // One line, ellipsised: a goal written by a model can run for a paragraph,
@@ -134,15 +139,25 @@ export const STYLES = [
   '.s110-pre { margin: 0; max-height: 340px; overflow: auto; padding: 10px 12px; border-radius: 9px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, currentColor 6%, transparent); }',
   // A bare word that acts: for the one secondary action a card header carries,
   // a bordered button would compete with the card's own title.
-  // One person, folded. A dossier is five to fifteen lines and there may be a
-  // dozen of them, so the card lists names and opens the one being read.
-  '.s110-dossier { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding: 8px 0 2px; }',
+  // One person, folded: the name, the first line of the impression, the date it
+  // was rewritten. A dozen people fit on one screen because none of them is a
+  // paragraph until it is opened. Every part is allowed to shrink — a row that
+  // pushes its own card wider than the column is a row nobody can read.
+  '.s110-dossier { min-width: 0; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding: 8px 0 2px; }',
   '.s110-dossier:first-of-type { border-top: 0; padding-top: 0; }',
-  '.s110-dossier summary { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; cursor: pointer; }',
+  '.s110-dossier summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; cursor: pointer; }',
   // The platform's own triangle is a chrome-coloured glyph from another decade.
   '.s110-dossier summary::-webkit-details-marker { display: none; }',
-  '.s110-dossier-meta { margin-left: auto; font-size: 11.5px; opacity: .5; font-variant-numeric: tabular-nums; }',
-  '.s110-traits { margin: 6px 0 6px; padding-left: 18px; font-size: 12px; line-height: 1.65; }',
+  '.s110-dossier-name { flex: none; max-width: 45%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.s110-dossier-lead { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .45; }',
+  '.s110-dossier-meta { flex: none; font-size: 11.5px; opacity: .5; font-variant-numeric: tabular-nums; }',
+  // A row with nothing clickable has no affordance, so the whole line answers the
+  // pointer; once open, the lead goes away because the paragraph below is it.
+  '.s110-dossier summary:hover { border-radius: 6px; background: color-mix(in srgb, currentColor 5%, transparent); }',
+  '.s110-dossier[open] .s110-dossier-lead { display: none; }',
+  // The impression itself: a paragraph, wrapped, never clipped. This is the one
+  // place in the debug view where the text is the answer rather than a reading.
+  '.s110-impression { margin: 7px 0 5px; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }',
   '.s110-text { font: inherit; font-size: 12px; font-weight: 400; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; color: #2563eb; cursor: pointer; }',
   '.s110-text:hover { text-decoration: underline; }',
   // A whole card that opens the settings view: a button element keeps it focusable.

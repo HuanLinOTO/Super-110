@@ -208,10 +208,9 @@ export async function fetchDebug(botId = 'default'): Promise<DebugView> {
 export interface ImpressionRow {
   readonly person: string
   readonly name: string
-  /** `platform` | `thread`. */
-  readonly scope: string
   readonly updated: string
-  readonly traits: readonly string[]
+  /** The impression itself: one paragraph. */
+  readonly impression: string
   readonly evidence: readonly { readonly id: string; readonly role?: string }[]
 }
 

@@ -158,11 +158,10 @@ export interface ImpressionRowView {
   /** `source:uid`, the key the file is filed under. */
   readonly person: string
   readonly name: string
-  /** `platform` | `thread`. */
-  readonly scope: string
   /** Local date the file was last rewritten. */
   readonly updated: string
-  readonly traits: readonly string[]
+  /** The impression itself: one paragraph. */
+  readonly impression: string
   readonly evidence: readonly { readonly id: string; readonly role?: string }[]
 }
 

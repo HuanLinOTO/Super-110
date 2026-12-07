@@ -23,11 +23,13 @@ describe('compaction wiring', () => {
     })
   }
 
-  it('keeps the threshold on the own scale of the meter', () => {
-    // The meter prices this deployment's Chinese at 4 characters per token: one
-    // live session measured 92k by the heuristic and 594k by provider usage.
-    // The default 0.8 threshold never fires; 0.1 lands the checkpoint.
-    expect(row('compaction-basic')).toContain('thresholdRatio: 0.1')
+  it('keeps the threshold on the provider scale, not the character heuristic', () => {
+    // The meter adopts the provider's reported usage the moment a request
+    // reports one, so the threshold is priced in real tokens — 0.8 of the 600k
+    // window is 480k. Tightening it to 0.1 was a workaround for the old
+    // 4-characters-per-token heuristic never reaching the default: that premise
+    // is gone, and a live session was compacted down to 60k every day instead.
+    expect(row('compaction-basic')).toContain('thresholdRatio: 0.8')
     expect(row('compaction-basic')).toContain('retainRatio: 0.03')
   })
 })

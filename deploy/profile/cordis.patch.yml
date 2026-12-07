@@ -287,10 +287,12 @@
   name: "@deepseek-ai/dsh-compaction-basic"
   disabled: false
   config:
-    # meter 把中文按 4 字符/token 计价：同一份会话它算 9.2 万，网关报 59.4 万。
-    # 0.8 的默认阈值永远打不到，所以这里按这把尺子收紧；@super110/core 另有
-    # 一道按 provider 真实用量的兜底。
-    thresholdRatio: 0.1
+    # 这把尺子量的是 provider 上报的真实 token：token-meter 一旦拿到网关的
+    # usage 就直接采用，不再按 4 字符/token 把中文低估五倍。0.8 → 48 万触发，
+    # 给 pi-ai 在 60 万上报 CONTEXT_WINDOW_EXCEEDED 留 12 万缓冲。曾经收紧到
+    # 0.1 是因为旧 meter 永远打不到默认阈值，那个前提已经不成立：线上实测
+    # prompt 峰值被压在 6 万，常驻会话一天压 10~25 次。
+    thresholdRatio: 0.8
     retainRatio: 0.03
 - id: command-compact
   name: "@deepseek-ai/dsh-command-compact"

@@ -19,6 +19,7 @@ import {
   botUrl,
   fetchChoices,
   fetchDebug,
+  fetchImpressions,
   fetchModels,
   fetchSettings,
   fetchSources,
@@ -29,6 +30,7 @@ import {
   type ChoiceTable,
   type DebugView,
   type DreamView,
+  type ImpressionBoard,
   type ModelCatalog,
   type SettingsSnapshot,
   type SourceHealth,
@@ -283,6 +285,7 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
   const [error, setError] = useState<string | undefined>(undefined)
   const [view, setView] = useState<'dashboard' | 'tickets' | 'settings' | 'debug'>('dashboard')
   const [debug, setDebug] = useState<DebugView | undefined>(undefined)
+  const [dossiers, setDossiers] = useState<ImpressionBoard | undefined>(undefined)
   const [dream, setDream] = useState<DreamView | undefined>(undefined)
   const [dreamError, setDreamError] = useState<string | undefined>(undefined)
   const [dreaming, setDreaming] = useState(false)
@@ -361,6 +364,17 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
     }
   }, [botId])
 
+  // Sibling of the debug read, not part of it: the dossiers are a directory of
+  // files rather than a number, and a deployment without the package answers
+  // with an empty board instead of failing the whole view.
+  const refreshImpressions = useCallback(async (): Promise<void> => {
+    try {
+      setDossiers(await fetchImpressions())
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [])
+
   // A dream is a whole model session, so the button stays disabled until it
   // answers; the debug read that follows is what turns the fresh memory state
   // into what the cards show.
@@ -432,7 +446,8 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
   useEffect(() => {
     if (view !== 'debug') return
     void refreshDebug()
-  }, [view, refreshDebug])
+    void refreshImpressions()
+  }, [view, refreshDebug, refreshImpressions])
 
   const openSettings = (id: string): void => {
     setSection(id)
@@ -577,6 +592,32 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
                     : spanText(Date.now() - memory.lastSuccessAt) + '前'}
                 </dd>
               </dl>
+            </section>
+
+            <section className="s110-card">
+              <header><span>人物</span></header>
+              {dossiers === undefined
+                ? <div className="s110-empty">读不到</div>
+                : dossiers.people.length === 0
+                  ? <div className="s110-meta">还没有人物档案</div>
+                  : dossiers.people.map((row) => (
+                    <details className="s110-dossier" key={row.person}>
+                      <summary>
+                        <span>{row.name === '' ? row.person : row.name}</span>
+                        <span className="s110-dossier-meta">{row.traits.length} 条 · {row.updated}</span>
+                      </summary>
+                      <div className="s110-meta">{row.person}{row.scope === 'thread' ? ' · 只在本会话' : ''}</div>
+                      <ul className="s110-traits">
+                        {row.traits.map((trait) => <li key={trait}>{trait}</li>)}
+                      </ul>
+                      {row.evidence.length === 0
+                        ? <div className="s110-warn">没有证据</div>
+                        : <div className="s110-meta">证据 {row.evidence.map((item) => item.id).join(' ')}</div>}
+                    </details>
+                  ))}
+              {dossiers?.root === undefined
+                ? null
+                : <div className="s110-path" title={dossiers.root}>{dossiers.root}</div>}
             </section>
 
             <section className="s110-card">

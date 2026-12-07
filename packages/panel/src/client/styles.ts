@@ -134,6 +134,15 @@ export const STYLES = [
   '.s110-pre { margin: 0; max-height: 340px; overflow: auto; padding: 10px 12px; border-radius: 9px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, currentColor 6%, transparent); }',
   // A bare word that acts: for the one secondary action a card header carries,
   // a bordered button would compete with the card's own title.
+  // One person, folded. A dossier is five to fifteen lines and there may be a
+  // dozen of them, so the card lists names and opens the one being read.
+  '.s110-dossier { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding: 8px 0 2px; }',
+  '.s110-dossier:first-of-type { border-top: 0; padding-top: 0; }',
+  '.s110-dossier summary { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; cursor: pointer; }',
+  // The platform's own triangle is a chrome-coloured glyph from another decade.
+  '.s110-dossier summary::-webkit-details-marker { display: none; }',
+  '.s110-dossier-meta { margin-left: auto; font-size: 11.5px; opacity: .5; font-variant-numeric: tabular-nums; }',
+  '.s110-traits { margin: 6px 0 6px; padding-left: 18px; font-size: 12px; line-height: 1.65; }',
   '.s110-text { font: inherit; font-size: 12px; font-weight: 400; padding: 2px 4px; border: 0; border-radius: 6px; background: transparent; color: #2563eb; cursor: pointer; }',
   '.s110-text:hover { text-decoration: underline; }',
   // A whole card that opens the settings view: a button element keeps it focusable.

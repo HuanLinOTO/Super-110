@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import type {
   DreamingView,
   GroupPolicyView,
+  ImpressionsView,
   MessageRecordView,
   PanelRequest,
   PanelResponse,
@@ -54,6 +55,8 @@ export class FakeService implements PanelService {
   reconnectError: Error | undefined = undefined
   /** The dreaming handle the debug view reads; left undefined, the deployment has none. */
   dreaming: DreamingView | undefined = undefined
+  /** The dossiers the people card reads; left undefined, the deployment has none. */
+  impressions: ImpressionsView | undefined = undefined
   /** Where the state tree lives; left undefined, the debug view says so. */
   stateDir: string | undefined = undefined
   /** The ledger the message feed reads; empty means nothing has happened. */

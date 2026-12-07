@@ -204,6 +204,32 @@ export async function fetchDebug(botId = 'default'): Promise<DebugView> {
   return readJson<DebugView>(await fetch(botUrl('/api/debug', botId)), '读取调试信息')
 }
 
+/** One person's dossier, as the card draws it. */
+export interface ImpressionRow {
+  readonly person: string
+  readonly name: string
+  /** `platform` | `thread`. */
+  readonly scope: string
+  readonly updated: string
+  readonly traits: readonly string[]
+  readonly evidence: readonly { readonly id: string; readonly role?: string }[]
+}
+
+/** Every live dossier, plus where the files live. */
+export interface ImpressionBoard {
+  readonly people: readonly ImpressionRow[]
+  readonly root?: string
+}
+
+/**
+ * Read who the bot thinks it is talking to.
+ *
+ * @returns the dossiers, newest first.
+ */
+export async function fetchImpressions(): Promise<ImpressionBoard> {
+  return readJson<ImpressionBoard>(await fetch(BASE + '/api/impressions'), '读取人物档案')
+}
+
 /**
  * Run one dream and wait for it.
  *

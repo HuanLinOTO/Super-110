@@ -153,6 +153,33 @@ export interface DreamingView {
   run(force?: boolean): Promise<DreamRunView>
 }
 
+/** One person's dossier, as the impression package stores it. */
+export interface ImpressionRowView {
+  /** `source:uid`, the key the file is filed under. */
+  readonly person: string
+  readonly name: string
+  /** `platform` | `thread`. */
+  readonly scope: string
+  /** Local date the file was last rewritten. */
+  readonly updated: string
+  readonly traits: readonly string[]
+  readonly evidence: readonly { readonly id: string; readonly role?: string }[]
+}
+
+/**
+ * The dossiers, when this profile mounted the impression package.
+ *
+ * Structural like {@link DreamingView}: the page reads what the service
+ * published rather than importing the package that published it, so a
+ * deployment without impression simply has no such property.
+ */
+export interface ImpressionsView {
+  /** Every live dossier. */
+  all(): readonly ImpressionRowView[]
+  /** The people directory, so the card can say where they live. */
+  readonly root?: string
+}
+
 /** One line of the message ledger: a message in, or a message out. */
 export interface MessageRecordView {
   /** Epoch milliseconds. */
@@ -280,6 +307,8 @@ export interface PanelService {
   readonly session?: { readonly sessionId: string }
   /** The dreaming package, when this profile mounted it. */
   readonly dreaming?: DreamingView
+  /** The impression package's dossiers, when this profile mounted it. */
+  readonly impressions?: ImpressionsView
 }
 
 /**

@@ -563,6 +563,42 @@ describe('GET /api/debug', () => {
   })
 })
 
+describe('GET /api/impressions', () => {
+  it('lists the dossiers newest first, with where they live', async () => {
+    const service = new FakeService()
+    service.impressions = {
+      root: 'D:/state/memory/people',
+      all: () => [
+        { person: 'onebot:1', name: '旧的', scope: 'platform', updated: '2026-12-01', traits: ['a'], evidence: [{ id: 's#1' }] },
+        { person: 'onebot:2', name: '新的', scope: 'platform', updated: '2026-12-06', traits: ['b'], evidence: [{ id: 's#2', role: 'owner' }] },
+      ],
+    }
+    const panel = panelOf(service)
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/impressions' })
+    expect(response.status).toBe(200)
+    const board = json as { root?: string; people: { person: string }[] }
+    expect(board.root).toBe('D:/state/memory/people')
+    expect(board.people.map((row) => row.person)).toEqual(['onebot:2', 'onebot:1'])
+  })
+
+  it('answers an empty board when the package is not mounted', async () => {
+    const panel = panelOf(new FakeService())
+    const { response, json } = await call((req, res) => panel.handler(req, res), { url: BASE + '/api/impressions' })
+    expect(response.status).toBe(200)
+    expect(json).toEqual({ people: [] })
+  })
+
+  it('refuses a write, because a dossier is written at night', async () => {
+    const panel = panelOf(new FakeService())
+    const { response } = await call((req, res) => panel.handler(req, res), {
+      url: BASE + '/api/impressions',
+      method: 'POST',
+    })
+    expect(response.status).toBe(405)
+    expect(response.headers['Allow']).toBe('GET')
+  })
+})
+
 describe('POST /api/dream', () => {
   it('runs one dream, forced, and reports what it wrote', async () => {
     const service = new FakeService()

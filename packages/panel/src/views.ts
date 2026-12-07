@@ -8,7 +8,7 @@
  * @module @super110/panel/views
  */
 
-import type { PanelService, TicketView } from './contract.ts'
+import type { ImpressionRowView, PanelService, TicketView } from './contract.ts'
 
 /** The board, in the order a person should read it. */
 export interface TicketSections {
@@ -74,4 +74,31 @@ export function sectionsOf(service: PanelService, endedLimit: number): TicketSec
     working: open.filter((ticket) => !needsPerson(ticket.stage)).sort((a, b) => a.createdAt - b.createdAt),
     ended: endingFirst,
   }
+}
+
+/** The dossiers, in the order a person reads them. */
+export interface ImpressionBoard {
+  readonly people: readonly ImpressionRowView[]
+  /** Where the markdown lives; absent when the package cannot say. */
+  readonly root?: string
+}
+
+/**
+ * Read the dossiers.
+ *
+ * Newest first, then by id, so two page loads agree on the order and the file a
+ * night just rewrote is the one at the top. A deployment without the impression
+ * package answers with an empty board rather than an error: the card then says
+ * there is nothing to show, which is true.
+ *
+ * @param service - the panel service.
+ * @returns every live dossier, plus where it lives.
+ */
+export function impressionsOf(service: PanelService): ImpressionBoard {
+  const store = service.impressions
+  if (store === undefined) return { people: [] }
+  const people = [...store.all()].sort(
+    (left, right) => right.updated.localeCompare(left.updated) || left.person.localeCompare(right.person),
+  )
+  return store.root === undefined ? { people } : { people, root: store.root }
 }

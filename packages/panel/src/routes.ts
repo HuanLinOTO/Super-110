@@ -36,7 +36,7 @@ import {
   type SectionRegistry,
 } from './settings.ts'
 import { mergeFlow } from './flow.ts'
-import { sectionsOf, type TicketSections } from './views.ts'
+import { impressionsOf, sectionsOf, type TicketSections } from './views.ts'
 import { accept, parseCancel, parseSettingsWrite, reject, type Validated } from './validate.ts'
 import { errorMessage } from '@super110/core'
 
@@ -686,6 +686,18 @@ export function createPanel(options: PanelOptions): Panel {
           return
         }
         send(200, debugView(service))
+        return
+      }
+
+      // Who the bot thinks it is talking to. Read-only and unfiltered: there are
+      // tens of these files, and the card is the only place a person can see
+      // what a night decided about somebody without opening the tree by hand.
+      if (rest === '/api/impressions') {
+        if (method !== 'GET') {
+          methodNotAllowed('GET')
+          return
+        }
+        send(200, impressionsOf(service))
         return
       }
 

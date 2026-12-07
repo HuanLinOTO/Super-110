@@ -33,7 +33,7 @@
     "@super110/core": "workspace:^",
     "@super110/dreaming": "workspace:^",
     "@super110/memory": "workspace:^",
-    "@deepseek-ai/dsh-util-values": "0.2.2-rc.1"
+    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
@@ -42,7 +42,7 @@
     "@super110/core": "workspace:^",
     "@super110/dreaming": "workspace:^",
     "@super110/memory": "workspace:^",
-    "@deepseek-ai/dsh-util-values": "0.2.2-rc.1"
+    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

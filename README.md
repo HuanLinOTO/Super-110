@@ -1,286 +1,142 @@
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="Super-110 — 基于 DeepSeek Harness 的多渠道机器人套件" width="100%" />
+</p>
+
 # Super-110
 
-> **Super** 取自 Super Agent：不是「超级」，是**上级**——与 sub 相对，它位于调度层，负责管理与派发 SubAgent。
-> **110** 是机器人名：十一个「灵」，简称**十一灵**。
+**Super** 取自 Super Agent，与 sub 相对，指位于调度层的上级代理；**110** 是机器人名字「十一灵」的简称。
 
-一个跑在 DeepSeek Harness 上的聊天机器人，先接 QQ，再接别的平台。它的核心是分工，而不是更聪明的单体：
+Super-110 是一套运行在 DeepSeek Harness（DSH）上的多渠道聊天机器人插件。它把「即时接话」和「耗时干活」拆进两类独立的会话：
 
-- **Super** 只做四件事：收消息、判断要不要派活、回话、兜底。它不干活。
-- **Worker** 在隔离的 SubAgent 里做长任务，上下文互不污染。
-- 用户随时插话都能立刻得到回复：Super 的 turn 被打断，但 worker 在后台照跑。
-- 全部群共享同一个 Super 上下文，但每个 worker 都拿到足够的会话信息（平台 / 群 / 用户）。
+- **Super（常驻调度会话）**：接收各平台消息、判断是否派单、回复用户、汇总进度。预设中不挂载 Shell，文件系统只读，所有接入群聊与私聊共用同一个 Super 上下文，通过 `<msg source=… channel_id=… sender=…>` 标签区分消息来源。
+- **Worker（隔离执行子代理）**：在独立的 SubAgent 中执行长任务，拥有 Bash / PowerShell、文件读写、网页检索以及 PTC（`run_code` 编程编排工具调用），只向票据写入结构化报告，不具备直接向聊天平台发信的工具。
+- **插话不中断后台任务**：用户在群里追问或插话时，Super 当前轮次会立即取消并优先回话；运行中的 Worker 绑定在票据独立的 `AbortController` 上，继续在后台执行。
+- **零源码侵入**：所有扩展均建立在 DSH 的 `ctx.*` 服务注册与拦截接口上，直接复用 DSH 现有的 Shell、检索、FTS5 会话查询、输出落盘、上下文压缩、定时任务与 WebUI 模块加载器。
 
-## 为什么这样切
+## 架构概览
 
-单个 ReAct 循环撑不住「连续 / 高效 / 主动 / 持久」这四条。要同时满足它们，及时回复的人与长任务执行的活必须是**两条命**。
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Super-110 系统架构图" width="100%" />
+</p>
+
+入站消息经各平台适配器归一化为 `Trigger` 后交由内核准入与去重；需要执行的任务写入 `TicketBoard`，由 `WorkerPool`（含 1 个专供用户推进已有票据的保留槽）分配并发槽位，并由独立时钟的 `Watchdog`（默认 5 秒）巡检会话日志游标停滞、超时降级与待交付提醒。完整数据流与状态派生规则见 [docs/architecture.md](docs/architecture.md)。
 
 ## 仓库结构
 
-```
+```text
 packages/
-├── core/              @super110/core              编排层：ctx.super110、Super 会话、派发、票据、调度、Watchdog
-├── adaptor-onebot/    @super110/adaptor-onebot    QQ，OneBot v11（正/反向 WS）
-├── adaptor-telegram/  @super110/adaptor-telegram  Telegram Bot API（长轮询）
-├── adaptor-matrix/    @super110/adaptor-matrix    Matrix CS API（/sync 长轮询）
-├── adaptor-slack/     @super110/adaptor-slack     Slack（Socket Mode）
-├── adaptor-discord/   @super110/adaptor-discord   Discord（Gateway v10）
-├── adaptor-feishu/    @super110/adaptor-feishu    飞书 / Lark（HTTP 回调）
-├── adaptor-dingtalk/  @super110/adaptor-dingtalk  钉钉（Stream）
-├── adaptor-wecom/     @super110/adaptor-wecom     企业微信（智能机器人长连接）
-├── adaptor-qqbot/     @super110/adaptor-qqbot     QQ 开放平台官方机器人
-├── adaptor-github/    @super110/adaptor-github    GitHub issue / PR 评论（REST 轮询）
-├── panel/             @super110/panel             WebUI 面板（票据 / 群策略）
-├── tool-md2img/       @super110/tool-md2img       markdown → 图片（Super 用它回长内容）
-├── memory/            @super110/memory            长期记忆：主题文件、索引注入、recall
-├── dreaming/          @super110/dreaming          离线巩固：把日志提炼成记忆并直接落地
-├── impression/        @super110/impression        人物档案：按人记录印象，super 与 worker 只读查询
-├── speculative/       @super110/speculative       投机执行：旁听没人叫它的会话，查清楚了才开口
-├── preset/            @super110/preset            声明 agent 预设（worker / router / dreamer）
-├── worker-prompt/     @super110/worker-prompt     下属的干活准则（挂在 worker 预设里）
-└── bundle/            @super110/bundle            汇总 patch，一次挂载全部
+├── core/               @super110/core               编排内核：ctx.super110、常驻会话、派单、票据、调度、Watchdog
+├── preset/             @super110/preset             Agent 预设声明（router / worker / dreamer）
+├── worker-prompt/      @super110/worker-prompt      Worker 执行准则提示词组件
+├── adaptor-onebot/     @super110/adaptor-onebot     QQ（OneBot v11 正向 / 反向 WebSocket）
+├── adaptor-qqbot/      @super110/adaptor-qqbot      QQ 开放平台官方机器人（WebSocket）
+├── adaptor-telegram/   @super110/adaptor-telegram   Telegram Bot API（长轮询）
+├── adaptor-matrix/     @super110/adaptor-matrix     Matrix Client-Server API（/sync 长轮询）
+├── adaptor-slack/      @super110/adaptor-slack      Slack（Socket Mode）
+├── adaptor-discord/    @super110/adaptor-discord    Discord（Gateway v10）
+├── adaptor-feishu/     @super110/adaptor-feishu     飞书 / Lark（默认 WebSocket 长连接，可选 HTTP 回调）
+├── adaptor-dingtalk/   @super110/adaptor-dingtalk   钉钉（Stream 长连接）
+├── adaptor-wecom/      @super110/adaptor-wecom      企业微信（智能机器人 WebSocket）
+├── adaptor-github/     @super110/adaptor-github     GitHub Issue / PR 评论（REST 轮询 + gh 工具）
+├── adaptor-nearbot/    @super110/adaptor-nearbot    NearBot 会话桥接与 Sandbox 托管 Worker
+├── memory/             @super110/memory             长期记忆：主题文件、索引注入、recall
+├── dreaming/           @super110/dreaming           离线巩固：后台提炼会话日志并写入记忆
+├── impression/         @super110/impression         人物档案：按人归档印象，供 Super 与 Worker 只读查询
+├── speculative/        @super110/speculative        投机执行：旁听未点名会话，确认有结论再递交（默认关闭）
+├── panel/              @super110/panel              WebUI 看板（票据管理 / 群策略 / 出站预览）
+├── tool-md2img/        @super110/tool-md2img        Markdown 渲染转图片工具
+├── computer-use/       @super110/computer-use       X11 桌面控制工具（供具备桌面环境的 Worker 使用）
+└── bundle/             @super110/bundle             聚合 patch，一次性挂载整套插件栈
 
-deploy/                容器部署：Dockerfile、compose、production profile 模板、反代配置
+deploy/                 容器构建与部署：Dockerfile、compose、生产 profile 种子、Nginx 反代模板
 ```
 
-每个 adaptor 都带一个假服务端（`./testing` 导出），测试不打真实平台。
+各聊天与代码托管适配器均内置离线模拟服务端，单元与集成测试不请求外部真实平台。
 
-DSH 已经有的能力一律不重造：bash / web / 浏览器 / 子代理 / 后台任务 / 会话检索 / spill / 压缩 / 待答问题 / 定时任务 / 面板组件，全部用现成包。
+## 接入平台
 
-## 平台
+平台侧只负责实现 [Source 契约](docs/cookbook-add-source.md)（收发消息与可选的上下文回读），准入名单、派单与票据统一留在内核。11 个适配器按需启用，可同时挂载：
 
-对平台只承诺一件事：[Source 契约](docs/cookbook-add-source.md)。收发是平台自己的能力，准入、派发、票据全在内核——所以换平台是加一个包，不是改一遍。
-
-| 平台 | 传输入口 | 要填的凭据 | 只需出站 |
+| 平台 | 传输方式 | 必填凭据 | 仅需出站连接 |
 |---|---|---|---|
-| QQ（OneBot） | OneBot v11，正向 / 反向 WebSocket | `endpoint` / `token` / `selfId` | 反向模式除外 |
-| QQ（官方） | 开放平台机器人 API，WebSocket | `appId` + `clientSecret` | 是 |
+| QQ（OneBot） | OneBot v11 正向 / 反向 WebSocket | `endpoint`、`token`、`selfId` | 正向模式是；反向模式需入站监听 |
+| QQ（官方） | 开放平台机器人 WebSocket | `appId`、`clientSecret` | 是 |
 | Telegram | Bot API 长轮询 | `token` | 是 |
 | Matrix | CS API `/sync` 长轮询 | `homeserverUrl` + `accessToken`（或 `userId` + `password`） | 是 |
-| Slack | Socket Mode | `botToken`（`xoxb-`）+ `appToken`（`xapp-`） | 是 |
+| Slack | Socket Mode | `botToken`（`xoxb-`）、`appToken`（`xapp-`） | 是 |
 | Discord | Gateway v10 | `token` | 是 |
-| 飞书 | HTTP 回调 | `appId` + `appSecret` + `verificationToken` | **否，要公网地址** |
-| 钉钉 | Stream | `clientId` + `clientSecret` + `robotCode` | 是 |
-| 企业微信 | 智能机器人 WebSocket | `botId` + `botSecret` + `botName` | 是 |
-| GitHub | REST 轮询 `/notifications` | `token`，留空就借本机 `gh` 已登录的那个 | 是 |
+| 飞书 / Lark | WebSocket 长连接（默认）或 HTTP 回调 | `appId`、`appSecret`（回调模式另配 `verificationToken` / `encryptKey`） | 长连接是；回调模式需公网可达 |
+| 钉钉 | Stream 长连接 | `clientId`、`clientSecret`、`robotCode` | 是 |
+| 企业微信 | 智能机器人 WebSocket | `botId`、`botSecret`、`botName` | 是 |
+| GitHub | REST 轮询 `/notifications`（可选 `repos`） | `token`（留空则读取本机 `gh auth token`） | 是 |
+| NearBot | Bridge HTTP 轮询 | `url`、`token`（实例级或 Sandbox 级） | 是 |
 
-十个可以同时挂，一个包只接一位。飞书默认走长连接，也可以改成 HTTP 回调——**只有回调模式**需要外面能打进来（反代或内网穿透）；其余全部是出站连接，跑在任何 NAT 后面都行。
+除飞书切换为 `mode: callback` 及 OneBot 反向 WebSocket 模式外，其余接入方式均为纯出站连接，可直接部署在 NAT 内网环境。
 
-GitHub 这一位和别的不一样：它用的是**人的账号**，不是机器人账号。适配器发出去的评论、头像、用户名，在 issue 里看起来就是这个人本人在说话。GitHub 上没有便宜的「装一个 bot」路径（GitHub App 要装进仓库、要私钥、要回调地址），所以这边直接借账号的令牌——换成机器人账号的令牌，再把 `mention` 设成那个账号名，身份也就换了。
+### 平台差异与接入说明
 
-它的入站也不是长连接：GitHub 不主动推，适配器轮询 `/notifications` 问「哪里有动静」，再用 `since` 拉增量评论。代价是延迟等于轮询间隔（默认 60 秒），好处是同样不需要公网。会话地址是 `owner/repo#12`——issue 和 PR 共用一套编号，所以不用分开写。
+- **两种 QQ 适配器可并存**：`adaptor-onebot` 对接 OneBot v11 实现（支持个人号，用户 ID 为 QQ 号）；`adaptor-qqbot` 对接官方开放平台 API（需审核机器人，用户 ID 为机器人维度的 `openid`）。两者 `kind` 独立，`owners` 与监听名单按各自 ID 体系填写。
+- **GitHub 接入**：
+  - 使用账号令牌以普通用户身份收发评论（如需独立机器人身份，换用机器人账号的令牌并配置 `mention`）。会话地址为 `owner/repo#12`，Issue 与 PR 共用编号。
+  - 默认每 60 秒轮询 `/notifications` 并按 `since` 拉取增量评论。GitHub 不会为「自己在自有仓库下发布的评论」生成通知；若需监听自有仓库，将其写入 `repos`，适配器会直接轮询 `/repos/<owner>/<repo>/issues?since=…`（配置 `repos` 后通知流也仅处理所列仓库）。
+  - 凭据可留空以直接复用本机已登录的 `gh auth token`，或填入勾选 `repo, workflow, notifications, read:org, gist` 权限的 [classic PAT](https://github.com/settings/tokens/new?scopes=repo,workflow,notifications,read:org,gist&description=Super-110)。
+  - 额外注册全局工具 `github`（将参数直接传给本机 `gh` CLI），并在 `SUPERVISOR_ALLOW` 中对 Super 放行，可在 Issue / PR 会话中直接查询仓库状态。
+- **NearBot 会话桥接**：
+  - **单实例令牌模式**：启用 `super110-nearbot`，在 `instances` 中为每个预留 Sandbox 配置 `id`、`botId`、`url` 与 24 小时有效期的 bridge `token`，并在 `super110-core` 的 `bots`（及可选 `sources: [nearbot/<id>]`）中声明对应 Bot。白名单条目格式为 `nearbot:<instance>:session:<sessionId>`。每条入站消息仅接受一次纯文本结论（上限 16,000 UTF-8 字节），不支持主动发信、进度消息或附件；同一会话有多条未回消息时需传入各自的 `reply_to`。具备权限的 Worker 可用 `super110_nearbot_request_approval` 向 NearBot Inbox 提交审批提议。
+  - **Sandbox 生命周期托管模式**：配置 `nearbot: { url, token }` 后，适配器通过 `POST /api/bridge/commands` 接收带租约的 `bot.create`、`bot.delete` 与 `session.message` 命令，处理后向 `POST /api/bridge/events` 回传 `command.ack`（动态配置保存在 `<stateDir>/nearbot-bots.json`，不含 token，且不接管静态配置的 Bot）。托管 Bot 派单时由 NearBot Control 分配独立沙箱运行 `super110-entrypoint --worker`，重启后按票据记录的 Session ID 与尝试序号重连原沙箱；此模式不支持 Bot 级审批提议。
+- **企业微信协议现状**：企业微信文档页为前端渲染页，当前 `adaptor-wecom` 的帧结构对照两份开源实现交叉整理而成，尚未经真实机器人联调（例如 `aibot_send_msg` 是否必带整数 `chat_type` 需实测核对，详见 `packages/adaptor-wecom/src/wire.ts`）。
 
-**通知覆盖不到的地方要填 `repos`**。GitHub 不会把「你自己仓库里你自己发的评论」通知给你——在自己的 issue 里 @ 机器人，通知流是空的，等一辈子也不会有反应。把仓库写进 `repos`，适配器就每轮直接问一次 `/repos/o/r/issues?since=…`，一个仓库一次请求，没人通知也看得见。填了之后通知流也只跟这几个仓库，不填就还是只跟通知走。
+各平台接口支持范围不同，平台未提供的读能力由内核降级为文字提示：
 
-**凭据两个来源，挑一个**。本机装过 `gh` 并 `gh auth login` 过，就借那一份（`gh auth token`），一个字都不用填；或者填一个 classic PAT——[这个链接](https://github.com/settings/tokens/new?scopes=repo,workflow,notifications,read:org,gist&description=Super-110)已经把该勾的五个 scope 勾好了。令牌只喂给这个插件，你自己的 `gh` 用的还是你登录的那个账号。
-
-它比别的适配器多一样东西：一个 `github` 工具，跑的就是 `gh` 命令行本身（`["pr","list","--repo","owner/repo"]` 这样的参数原样传下去）。没有重新实现一遍 gh 的打算——那会是一份手抄的、永远跟不上上游的副本。它注册在全局层，worker 直接继承；router 本来一条全局工具都看不见，`SUPERVISOR_ALLOW` 里给它开了口子，因为 GitHub 的会话本身就是活儿，「帮我看下那个 PR」不该为此唤醒一个工人再等它汇报。
-
-两个 QQ 是不同的东西：`adaptor-onebot` 走 OneBot 实现，私人号也能用，身份是 QQ 号；`adaptor-qqbot` 走开放平台官方 API，要审核过的机器人，**身份是 openid**——同一个人在不同机器人下 openid 不同，所以 `owners` 和听力名单里填的是 openid，不是 QQ 号。两者 `kind` 不同，可以并存。
-
-听力名单只有一张，两个长度。写全 `feishu:default:private:oc_000000000000` 就只开这一个会话；只写 id 就是每个平台、每种会话都算，单平台部署一个字都不用改。四个部分各自防一种冒充：平台（Telegram 的私聊 id 就是用户 id，而用户 id 是一个 QQ 号也可能是的数字）、实例、会话种类（群和私聊可以是同一个号码）、会话 id。
-
-两段、三段的半截地址不算数——读它就得猜省掉的是哪一段，而这个猜测决定机器人在哪些房间里说话。会话 id 是第三个冒号之后的全部，所以 GitHub 的 `owner/repo#12`、Matrix 的 `!abc:server` 里自带的分隔符不会被拆开。
-
-每个平台能读到的东西不一样。读不到的内核会降级成一句人话，不会编：
-
-| 能力 | 谁有 |
+| 读侧 / 媒体能力 | 平台支持情况 |
 |---|---|
-| 按 id 读回原句 | Matrix / Slack / Discord / 飞书 / GitHub（飞书还靠本进程发出的 id 集合，重启后失效）。Telegram 只能读随消息送来的那一份；QQ 两种、钉钉、企业微信都没有这个接口 |
-| 读上文 | Matrix / Slack / Discord / 飞书 / GitHub |
-| 展开合并转发 | 只有 OneBot QQ —— 别的平台没有这种元素 |
-| 发文件 | 全部，但钉钉只发 URL 图片，企业微信只记附件类型不下载，GitHub 只能贴 URL（评论没有上传） |
+| 按 ID 读回被引用原消息 | Matrix、Slack、Discord、GitHub、飞书（飞书依赖本进程记录的已发消息集合，重启后失效）；Telegram 仅能读取随当前消息附带的引用体；两种 QQ、钉钉、企业微信无此接口 |
+| 拉取上文历史 | Matrix、Slack、Discord、飞书、GitHub |
+| 展开合并转发 | 仅 OneBot QQ |
+| 发送文件与图片 | 全平台支持基础发信；钉钉仅发图片 URL，企业微信仅记录入站附件类型不下载，GitHub 评论仅附链接 |
 
-### 参考
+### 相关项目与取舍
 
-多平台这条路不是这条项目先走的。[**xmanrui/dsh-im**](https://github.com/xmanrui/dsh-im) 把微信 / 飞书 / 钉钉 / 企微 / QQ / Slack / Telegram / Discord / WhatsApp / iMessage / Matrix 十一个渠道装进一个 DSH 插件，是本项目判断「渠道适配器该怎么切、什么该留在内核、什么该让给平台」时最直接的一面镜子，也是「这件事值得做」的证据。
+多渠道适配的切分参考了 [xmanrui/dsh-im](https://github.com/xmanrui/dsh-im)（单插件内置 11 个 IM 渠道，带扫码配置与独立工作区）。Super-110 采用单渠道单包、内核统一准入的结构，额外覆盖了 QQ 官方机器人与 GitHub Issue / PR，未接入以下三个渠道：
 
-代码没有复用，形态也不同。dsh-im 是一个插件管十一个内置渠道：扫码配机器人、流式过程卡片、每个机器人独立的工作区与模型。这边是一个渠道一个包，只走 Source 契约，不碰平台富文本，准入是内核一张表。同一批平台被切成两种形状——多一面镜子，就能看出哪条缝是必须的，哪条只是习惯。
-
-它有的十一个渠道里，这边接了八个（QQ 两种接法都做了）。**没接的三个，理由都说在明处**：
-
-- **微信** — dsh-im 走的是腾讯 iLink 通道，那条没有公开文档。照猜实现一遍，就是用一个会随时失效的协议换一个「支持」的名分。
-- **WhatsApp** — 多设备协议是 Signal 双棘轮加 Noise 握手，非挂 Baileys 那类库不可。这个仓库的传输层要能注入、能自己测，引进来两头都保不住。
-- **iMessage** — 只能从 macOS 上通过 Messages.app，本仓库在 Windows 上开发。
-
-反过来，这边比它多接了两件事。一件是 QQ 的两种接法同时存在：`adaptor-onebot` 走 OneBot 实现（私人号也能用），`adaptor-qqbot` 走开放平台官方 API（要审核过的机器人，身份是 openid 不是 QQ 号）。两个包并存，`kind` 不同，名单也分得开。
-
-另一件是 GitHub。dsh-im 的十一个渠道全是即时通讯，没有代码托管那一侧；这边的 `adaptor-github` 把 issue / PR 评论当成会话来接——因为对很多人来说，「这个 bug 谁跟一下」本来就发生在 issue 里，而不是在群里。它验证的是同一件事：Source 契约不假设平台长得像聊天软件，只假设平台上有「一个地方」和「往那个地方放一条消息」。
-
-**一个诚实的缺口**：`adaptor-wecom` 的帧格式不是从官方文档抄来的——企业微信那个说明页是单页应用，正文抓不到。格式是靠对照两个独立开源实现交叉核对出来的，**没有真实机器人验证过**。最可能需要实地校对的一处：`aibot_send_msg` 到底要不要带 `chat_type`（整数 1/2）—— 两个开源实现一个有、一个没有，这边跟着有的那个。其余逐条假设都在 `wire.ts` 和那一行自己的 patch 注释里。传输层能离线测的部分都测了；帧本身是一份查得很认真的猜测。
-
-## 开发
-
-```sh
-pnpm install
-pnpm check          # typecheck + test
-pnpm run build
-```
-
-### 起一个实例：`pnpm dev`
-
-```sh
-pnpm run link:dev   # 第一次：把每个包链进 .dsh-dev 的 dev profile
-pnpm dev            # 构建后在前台起实例，Ctrl-C 停
-```
-
-`dev` 只做三件事，都不该由你手工记：
-
-1. **先构建**。dsh 加载的是 `lib/`，而 `tsc -b` 是增量的 —— 忘了重建就得到「我改了代码但没反应」，和真实 bug 长得一模一样。
-2. **固定 `DSH_HOME=.dsh-dev`**，绝不碰操作员自己的 `~/.dsh`。
-3. **密钥从 profile 的凭据文件读**（`.dsh-dev/.credentials.yaml` 的 `refs:`），转成环境变量再启动。密钥不进 shell 历史，也不进仓库。
-
-### 改完代码怎么办：`pnpm run build`
-
-**不用重启。** dsh 的原生 HMR 会原地换掉插件（pid 不变、token 不变、插件自己再 apply 一次）。前提是 profile 里这三样同时到位，dev profile 已经写好：
-
-```yaml
-- id: hmr
-  config:
-    root: [ 'D:/Projects/Super-110/packages' ]
-    # 默认 ignored 里有 '**/.*'，而 DSH 拿「相对 profile 目录」的路径去匹配：
-    # profile 之外的模块转出来是 '../../../packages/...'，'..' 以点开头，
-    # 正好被当成隐藏路径忽略——文件变了，watcher 一声不响。
-    ignored: [ '**/node_modules', 'cache', 'data' ]
-```
-
-所以改代码的循环就是一句 `pnpm run build`。这三条缺一条都是**静默失效**，没有报错也没有日志，细节和判定方法在 `docs/STATUS.md` #39。
-
-第一次起实例、或改了 `root`/`ignored`/`dev-run.mjs` 这类只在进程启动时读的东西，才需要重启：
-
-```powershell
-# 停
-Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }
-# 起（后台；日志写在 .dsh-dev/）
-Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WindowStyle Hidden `
-  -RedirectStandardOutput '.dsh-dev/dev.out.log' -RedirectStandardError '.dsh-dev/dev.err.log'
-```
-
-`pnpm dev` 故意是前台阻塞的（和 `vite` / `next dev` 一致）；要后台跑就用上面那条 `Start-Process`。试过自带 detach 的 `dev:bg`：Windows 上 pnpm 会一直等那个脱离的子进程，命令永不返回 —— 后台化是 shell 的职责。
-
-`dev-run.mjs` 给 node 加了 `--expose-internals`：没有它 `@deepseek-ai/dsh-hmr` 的构造函数直接抛错（`if (!this.ctx.loader.internal) throw`），而 profile 里那一行**照旧显示为存在** —— 服务没有、行还在，看起来一切正常，实际上什么都没在监听。
-
-日志里的 `dsh web: http://127.0.0.1:3100/?token=…` 就是 GUI 地址，**每次重启 token 都会变**。停止：`Get-NetTCPConnection -LocalPort 3100 -State Listen | % { Stop-Process -Id $_.OwningProcess -Force }`。
-
-### 本地开发：**必须**用独立的 DSH_HOME
-
-`dev` 已经替你做了，手工启动时等价于：
-
-```sh
-export DSH_HOME="$PWD/.dsh-dev"        # PowerShell: $env:DSH_HOME = "$PWD\.dsh-dev"
-export SUPER110_LLM_API_KEY='…'
-dsh --profile dev --no-open
-```
-
-`link:dev` 做的是那串 `dsh plugin --profile dev add link:packages/*`，写在 `scripts/dev-link.mjs` 里。
-为什么必须隔离：共用一个 `DSH_HOME` 会和操作员的日常实例抢 credentials、抢 state 目录、抢端口；他的 profile 里也会混进不属于他的东西。
-
-### NearBot 会话
-
-在 NearBot 中创建 Bot，在 Resources 为它预留 Sandbox 并签发 bridge token。
-启用 bundle 的 `super110-nearbot` 行（独立安装：`dsh plugin add @super110/adaptor-nearbot`），
-并把每个 token 配到一个 Super-110 Bot：
-
-```yaml
-- id: super110-nearbot
-  disabled: false
-  config:
-    instances:
-      - id: support-inbox
-        botId: support
-        url: https://neartoken.example.com
-        token: <support 的 NearBot bridge token>
-```
-
-在 `super110-core` 的 `bots` 中配置 `id: support`；如设置了 `sources`，加入
-`nearbot/support-inbox`。每个实例使用不同的 token；本地 Bot ID 不必与 NearBot 的 Bot ID 相同。
-令牌只写到私有 profile，不提交到 Git；24 小时到期后换新令牌。远端连接使用 HTTPS。
-如设置了监听白名单，用 `nearbot:support-inbox:session:<sessionId>` 放行会话。
-
-每条 NearBot 消息只接受一次纯文本结论（最多 16,000 UTF-8 字节）；不支持主动发送、
-进度消息或附件。同一会话有多条未回复消息时，复制消息各自的 `reply_to`，不要只填会话 ID。
-未回复的消息保留在 NearBot 队列；在同一个 Super-110 进程中续租或重新连接不会重复唤醒 Bot。
-进程重启后，未完成的命令仍可能重投。`super110_nearbot_request_approval` 可让有该工具
-权限的 worker 向对应 NearBot 的 Inbox 提交提议；它不会执行提议的操作。
-
-若 NearBot 部署支持 Sandbox 级生命周期桥接，可改用一个 Sandbox token 管理该租户的 Bot：
-
-```yaml
-- id: super110-nearbot
-  config:
-    nearbot:
-      url: https://nearbot.example.com
-      token: <Sandbox 级 bridge token>
-```
-
-适配器通过 `POST /api/bridge/commands` 接收带有 `id`、`leaseId`、`leaseUntil`、`botId` 的命令：
-`bot.create`（带 `name`、`persona`，可选 `model: { provider, model }`，省略时不改变模型）创建或更新 Bot，
-`bot.delete` 删除 Bot（不存在也成功）。处理后向 `POST /api/bridge/events` 发送
-`{type: "command.ack", commandId, leaseId, ok, error?}`，预期 HTTP 204。
-`session.message` 按 `botId` 路由；Bot 未就绪时不答复，等待命令重新租用。
-
-动态 Bot 配置和已处理命令写入 `<stateDir>/nearbot-bots.json`，不含 token。
-重启恢复 Bot；删除 Bot 会停止其工作和连接，但保留 `<stateDir>/bots/<botId>`。
-桥接只管理它创建的 Bot，不会接管静态配置中的 Bot。该模式不支持 Bot 级审批提议。
-
-该模式需要支持 Worker 执行的 NearBot Control：已托管 Bot 派活时会创建独立的
-Worker Session，Control 负责沙箱配额、启动和释放。票据记录 Session ID 和尝试次数，重启时以同一尝试的请求 ID
-重新连接，不创建第二个沙箱。静态 Bot 和每 Bot token 实例仍使用进程内 worker。
-Worker 模板使用同一 Super-110 镜像，由 relay 注入 `NEARBOT_URL`、
-`NEARBOT_WORKER_TOKEN`、`NEARBOT_SESSION_ID`、`SUPER110_LLM_API_KEY` 后启动
-`super110-entrypoint --worker`。Worker 在会话中发布进展、UTF-8 文本产物和结果；
-被阻塞时由 Bot 转达澄清问题，答复回到同一个 Worker。
-
-### 验证上游 provider
-
-这个项目依赖 provider 的四件事，而它们恰恰是最容易因部署而异的地方：
-
-```sh
-SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
-# 无 key 时打印 SKIP 并 exit 0，CI 不需要密钥也能绿
-```
-
-检查项：流式 usage（token 计量靠它）、tool calling（整个派活链路靠它）、`response_format: json_schema`（worker 的结构化报告靠它）、`reasoning_effort`（唯一真能关掉思考的开关，Super 靠它换延迟）。
-
-只硬断言 `off → reasoning_tokens === 0`。`high` 不保证产生推理 —— 模型觉得简单的问题可以自己跳过，那不是 provider 故障。
-
-### 两个会咬人的地方
-
-1. **`@deepseek-ai/*` 的 `latest` 是旧线**。不带版本号安装会拿到不兼容版本，dsh 的版本门禁会拒绝加载并打印一堆 `requirements`。永远显式写运行时版本（`dsh --version`）。
-2. **`dsh plugin add` 被 pnpm 的 `allowBuilds` 拦下时**，装是装上了但不会被登记进 profile 的 `bundles`。这时要么在 profile 的 `pnpm-workspace.yaml` 里放行（`@google/genai`、`protobufjs` 常见），要么手工把它补进 `package.json` 的 `dsh.profile.bundles`。
+- **微信**：私有 iLink 通道无公开协议文档，随时可能失效。
+- **WhatsApp**：多设备协议依赖 Signal 双棘轮与 Noise 握手，引入重型第三方库后难以维持传输层离线注入测试。
+- **iMessage**：依赖 macOS 本机 `Messages.app`，本仓库主要在 Windows 与 Linux 容器环境下开发运行。
 
 ## 配置
 
-`packages/core/cordis.patch.yml` 里是首次启动的种子值。运行期在 Settings → Plugins 改，或在 profile 的 `cordis.patch.yml` 里按 `id` 覆写（整块替换，要重述全部键）。
+`packages/core/cordis.patch.yml` 提供首次启动的默认种子。运行期可在 WebUI `Settings → Plugins` 中修改，或在 profile 的 `cordis.patch.yml` 中按 `id` 覆写（按 `id` 覆写会整块替换 `config`，需写全该插件的所有配置键）。
 
-凭据一律走 DSH 的凭据 seam，用环境变量名引用，**仓库里不出现任何密钥**：
+所有密钥均通过环境变量名接入 DSH 凭据层（如对话模型网关使用 `SUPER110_LLM_API_KEY`），配置文件与代码仓库中不保存明文凭据。
 
-| 引用名 | 用途 |
-|---|---|
-| `SUPER110_LLM_API_KEY` | 对话模型（OpenAI 兼容 provider） |
+### 准入与监听名单
 
-两个边界值得单独记住：
-
-| 字段 | 管什么 | 空值含义 |
+| 字段 | 作用 | 空值行为 |
 |---|---|---|
-| `listenMode` + `listen` | 名单是「只回应这些」还是「除了这些都回应」 | 白名单空＝什么都不听；黑名单空＝全都听 |
-| `adminOnlyGroups` | 哪些群只有管理员能叫醒它 | 谁都能叫 |
+| `listenMode` + `listen` | 控制名单作为白名单（仅回应列表内会话）或黑名单（回应列表外会话）；入站准入与出站发信共用同一张表 | 白名单为空时不回应任何会话；黑名单为空时回应全部会话 |
+| `adminOnlyGroups` | 指定仅群管理员可唤醒机器人的群聊 | 留空时所有群成员均可唤醒 |
 
-听和说是同一张表。曾经有过第二个白名单 `sendTargets`，它一配就会让所有不在里面的群全哑掉，而解析目标的代码又不认识它列出来的那些会话——于是机器人干了活却一句话也发不出，日志里零报错。
+`listen` 条目只支持两种长度：
+
+1. **完整四段地址** `<platform>:<instance>:<channelType>:<id>`（例如 `feishu:default:private:oc_000000000000`），分别隔离平台、连接实例、会话类型（群聊与私聊可能同号）和会话 ID。第三个冒号后的全部字符均归入会话 ID，不会截断 `owner/repo#12` 或 `!abc:server`。
+2. **裸会话 ID** `<id>`，对所有平台和会话类型生效，适合单平台部署。
+
+不支持两段或三段的省略写法，避免跨平台同号时产生歧义。
 
 ### 单进程运行多个 Bot
 
-在核心配置行 `super110-core` 添加 `bots`，然后在相应适配器配置行添加
-`instances`。例如，以下是分别合入核心和 Slack 两行的配置片段：
+在 `super110-core` 中声明 `bots`，并在各适配器的 `instances` 中将连接实例绑定到对应的 `botId`：
 
 ```yaml
 # super110-core
 bots:
   - id: support
-    persona: 负责支持
+    persona: 负责用户支持与排障
     sources: [slack/support-app]
   - id: triage
-    persona: 负责分类
+    persona: 负责工单分类
     sources: [slack/triage-app]
+
 # super110-slack
 instances:
   - id: support-app
@@ -295,14 +151,84 @@ instances:
       appToken: ${TRIAGE_SLACK_APP_TOKEN}
 ```
 
-每个连接实例只绑定一个 Bot。Bot 可以覆盖 `model: { provider, model }`
-和 `permissions: { preset, policy }`，省略则沿用部署配置。各 Bot 有独立
-的常驻会话、工作目录、看板、记忆和 Worker 池；在面板中选择要查看的 Bot。
-多 Bot 的部署级设置仍从 profile 修改，不通过单个 Bot 的面板写入。
-没有配置 `bots` 和 `instances` 时，原有连接和状态继续由默认 Bot 使用。
+每个连接实例只绑定一个 Bot。单个 Bot 可单独覆盖 `model: { provider, model }` 与 `permissions: { preset, policy }`，未指定时继承全局部署配置。各 Bot 拥有独立的常驻会话、工作目录、票据板、长期记忆和 Worker 池，可在 WebUI 看板中切换查看；未配置 `bots` 与 `instances` 时自动退回单默认 Bot 模式。
+
+## 开发
+
+```sh
+pnpm install
+pnpm check          # typecheck + vitest
+pnpm run build
+```
+
+### 启动本地开发实例
+
+本地开发必须使用独立的 `DSH_HOME`（仓库默认使用 `.dsh-dev/`，已加入 `.gitignore`），避免与宿主机的 `~/.dsh` 争抢凭据、状态目录与监听端口。
+
+```sh
+pnpm run link:dev   # 首次执行：将 packages/* 链接进 .dsh-dev 的 dev profile
+pnpm dev            # 先执行增量构建，再以前台模式启动实例（Ctrl-C 停止）
+```
+
+`pnpm dev`（`scripts/dev-run.mjs`）会自动完成四步：先执行 `build` 更新 `lib/`、固定 `DSH_HOME=.dsh-dev`、读取 `.dsh-dev/.credentials.yaml` 中的 `refs:` 注入为环境变量、自动生成 `hmr` 监听配置，并以 `--expose-internals` 参数启动 Node 进程。启动后从终端日志读取 `dsh web: http://127.0.0.1:3100/?token=…` 打开管理界面（每次重启会生成新 token）。
+
+不经脚本手动启动的等价命令：
+
+```sh
+export DSH_HOME="$PWD/.dsh-dev"        # PowerShell: $env:DSH_HOME = "$PWD\.dsh-dev"
+export SUPER110_LLM_API_KEY='…'
+dsh --profile dev --no-open
+```
+
+### 热重载（HMR）与后台启停
+
+实例运行期间修改代码后，只需执行：
+
+```sh
+pnpm run build
+```
+
+DSH 的原生 HMR 会在不重启进程、不刷新 WebUI token 的情况下重载变更插件。`scripts/dev-run.mjs` 会在每次启动时为 dev profile 写入 `hmr.root`（仅监听各包的 `lib/` 目录）与 `ignored`：
+
+```yaml
+- id: hmr
+  config:
+    root:
+      - 'D:/Projects/Super-110/packages/core/lib'
+      # ... 其余 packages/*/lib
+    # DSH 默认 ignored 含 '**/.*'，而跨出 profile 目录的相对路径形如 '../../../packages/...'，
+    # 会因 '..' 以点号开头被误判为隐藏路径忽略，因此必须显式覆盖 ignored。
+    ignored: ['**/node_modules', 'cache', 'data']
+```
+
+仅在首次启动或修改了 `hmr`、`scripts/dev-run.mjs` 等启动期配置时才需要重启进程。Windows PowerShell 下后台运行与停止：
+
+```powershell
+# 后台启动（日志输出至 .dsh-dev/）
+Start-Process node -ArgumentList 'scripts/dev-run.mjs' -WindowStyle Hidden `
+  -RedirectStandardOutput '.dsh-dev/dev.out.log' -RedirectStandardError '.dsh-dev/dev.err.log'
+
+# 按端口停止
+Get-NetTCPConnection -LocalPort 3100 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
+### 验证模型网关兼容性
+
+Super-110 依赖上游模型网关的四项能力：流式 `usage` 返回、Tool Calling、`response_format: json_schema`（Worker 结构化报告）以及 `reasoning_effort`（Super 关闭思考以降低回话延迟）。可通过脚本一键核验：
+
+```sh
+SUPER110_LLM_API_KEY=… node scripts/verify-gateway.mjs
+```
+
+未设置密钥时脚本输出 `SKIP` 并以退出码 `0` 结束。对于推理开关，脚本仅硬性断言 `off` 时 `reasoning_tokens === 0`（简单问题在 `high` 档位下模型也可能自行跳过思考）。
+
+### 常见问题
+
+1. **`@deepseek-ai/*` 版本门禁报错**：该命名空间下的新版通常发布在 `next` 或 `alpha` dist-tag，`latest` 仍指向旧线。安装或声明依赖时必须显式写清当前 `dsh --version` 对应的版本号（例如 `0.2.3-alpha.3`）。
+2. **`dsh plugin add` 安装后插件未生效**：若依赖包含安装期构建脚本（如 `protobufjs`、`@google/genai`）并被 pnpm 的 `allowBuilds` 拦截，包虽落盘但不会写入 profile 的 `bundles`。在 profile 的 `pnpm-workspace.yaml` 中放行对应包，或手动将其补入 profile `package.json` 的 `dsh.profile.bundles` 即可。
 
 ## 文档
 
-- [实现计划](docs/plans/2026-11-08-super-110-superagent-qq-bot.md)
-- [架构](docs/architecture.md) · [部署](docs/deploy.md) · [容器部署](docs/deploy-docker.md) · [实现状态与陷阱清单](docs/STATUS.md)
-- 新增 Source：[cookbook-add-source.md](docs/cookbook-add-source.md) · 新增工具：[cookbook-add-tool.md](docs/cookbook-add-tool.md)
+- 架构与设计：[架构说明](docs/architecture.md) · [实现状态与排障记录](docs/STATUS.md) · [早期设计计划](docs/plans/2026-11-08-super-110-superagent-qq-bot.md)
+- 部署指南：[裸机部署](docs/deploy.md) · [Docker 容器部署](docs/deploy-docker.md)
+- 扩展开发：[新增接入平台（Source）](docs/cookbook-add-source.md) · [新增工具](docs/cookbook-add-tool.md)

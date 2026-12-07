@@ -1,0 +1,7 @@
+# LF in the working tree, on every platform.
+#
+# Some tests read a patch file as text and look for a row by its exact
+# `- id: x` line, and a CRLF checkout makes every one of those lookups miss.
+# The deployment runs on Linux and the operator's machine is Windows; one
+# checkout rule keeps the two reading the same file.
+* text=auto eol=lf

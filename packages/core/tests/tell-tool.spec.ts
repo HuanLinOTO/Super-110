@@ -308,6 +308,7 @@ describe('Dispatcher.tell', () => {
       board: h.board,
       superRunning: () => false,
       wakeSuper: () => {},
+      announceTerminated: () => {},
       progressOf: async () => undefined,
       now: () => NOW + 700_000,
     }, {

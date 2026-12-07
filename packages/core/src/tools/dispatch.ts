@@ -205,7 +205,7 @@ export function cancelTool(options: DispatchToolOptions) {
   return defineTool({
     name: 'super110_cancel',
     description:
-      '叫停一张票据，它下面的下属代理会立刻停下。用户说「别查了」「停」的时候用它，或者你发现这件事根本不用做时用。',
+      '叫停一张票据，它下面的下属代理会立刻停下。用户说「别查了」「停」的时候用它，或者你发现这件事根本不用做时用。叫停之后票据和它的下属会话都还在，要接着做就用 super110_retry 接续。',
     parameters: {
       ticket_id: { type: 'string', required: true, description: '要叫停的票据号。' },
       reason: { type: 'string', description: '为什么停，一句话。会记录下来。' },

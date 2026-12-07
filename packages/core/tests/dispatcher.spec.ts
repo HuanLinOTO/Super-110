@@ -522,6 +522,7 @@ describe('Dispatcher resume', () => {
       board,
       superRunning: () => false,
       wakeSuper: () => {},
+      announceTerminated: () => {},
       progressOf: async () => undefined,
       now: () => now,
     }, { heartbeatTimeoutMs: 60_000, workerStallTimeoutMs: 180_000 })

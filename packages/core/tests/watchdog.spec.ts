@@ -27,6 +27,7 @@ function harness(
 ) {
   const board = new TicketBoard()
   const woke: string[][] = []
+  const terminated: { id: string; reason: string }[][] = []
   /** What a worker's session cursor says; a test moves it to mean "still working". */
   const cursor: { at?: number } = { at: options.progress }
   let clock = T0
@@ -36,6 +37,9 @@ function harness(
       superRunning: () => options.superRunning ?? false,
       wakeSuper: (tickets) => {
         woke.push(tickets.map((ticket) => ticket.id))
+      },
+      announceTerminated: (stopped) => {
+        terminated.push(stopped.map(({ ticket, reason }) => ({ id: ticket.id, reason })))
       },
       // Undefined unless a test says otherwise: a deployment that cannot read
       // session history still has to be able to run this loop.
@@ -48,6 +52,7 @@ function harness(
     board,
     watchdog,
     woke,
+    terminated,
     setProgress(at: number | undefined) {
       cursor.at = at
     },
@@ -295,5 +300,28 @@ describe('Watchdog stability', () => {
     h.board.end('tk-1', 'person', 'done', T0)
     h.advance(10_000_000)
     expect(await h.watchdog.sweep()).toEqual([])
+  })
+})
+
+describe('Watchdog terminations', () => {
+  it('tells Super once about a ticket that was stopped', async () => {
+    const h = harness()
+    h.board.create(draft(), T0)
+    h.board.end('tk-1', 'person', '先停一下', T0)
+    h.watchdog.noteTerminated(h.board.get('tk-1')!, '先停一下')
+    await h.watchdog.sweep()
+    expect(h.terminated).toEqual([[{ id: 'tk-1', reason: '先停一下' }]])
+    h.advance(5000)
+    await h.watchdog.sweep()
+    expect(h.terminated).toHaveLength(1)
+  })
+
+  it('waits for a busy Super instead of interrupting it', async () => {
+    const h = harness({ superRunning: true })
+    h.board.create(draft(), T0)
+    h.board.end('tk-1', 'person', '停', T0)
+    h.watchdog.noteTerminated(h.board.get('tk-1')!, '停')
+    await h.watchdog.sweep()
+    expect(h.terminated).toEqual([])
   })
 })

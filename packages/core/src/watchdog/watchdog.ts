@@ -75,6 +75,14 @@ export interface WatchdogDeps {
    * is not, and that log is the only progress channel a subagent has.
    */
   readonly progressOf: (sessionId: string) => Promise<number | undefined>
+  /**
+   * Tell the resident session which tickets stopped, and why.
+   *
+   * A stopped ticket is not a result: there is nothing to deliver, but a person
+   * or Super has to decide whether to resume it. Said once per ticket, and only
+   * while Super is idle — the same rule the result announcement follows.
+   */
+  readonly announceTerminated: (stopped: readonly { ticket: Ticket; reason: string }[]) => void
   readonly now?: () => number
 }
 
@@ -90,6 +98,8 @@ export class Watchdog {
   private readonly progress = new Map<string, { seq: number; since: number }>()
   /** Tickets already reported as stuck, so the warning is said once. */
   private readonly stalled = new Set<string>()
+  /** Tickets stopped since the last announcement, keyed so a repeat changes nothing. */
+  private readonly terminated = new Map<string, { ticket: Ticket; reason: string }>()
 
   private get now(): number {
     return this.deps.now?.() ?? Date.now()
@@ -117,7 +127,18 @@ export class Watchdog {
     const nudged = this.nudge(actions)
     if (nudged !== undefined) this.deps.wakeSuper(nudged)
 
+    if (this.terminated.size > 0 && !this.deps.superRunning()) {
+      const stopped = [...this.terminated.values()]
+      this.terminated.clear()
+      this.deps.announceTerminated(stopped)
+    }
+
     return actions
+  }
+
+  /** Record a ticket that stopped, to be announced when Super is free. */
+  noteTerminated(ticket: Ticket, reason: string): void {
+    this.terminated.set(ticket.id, { ticket, reason })
   }
 
   /**
@@ -247,6 +268,7 @@ export class Watchdog {
           reports: [...current.reports, report],
           heartbeatAt: now,
         }), undefined, now)
+        if (action.to === 'dropped') this.noteTerminated(board.get(ticket.id) ?? ticket, action.reason)
         return
       }
       case 'stalled':

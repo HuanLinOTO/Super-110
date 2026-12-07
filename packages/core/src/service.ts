@@ -232,6 +232,14 @@ export class Orchestrator {
    * exists to distrust.
    */
   private readonly stalls = new Map<string, string>()
+  /**
+   * Tickets whose cancellation must not be announced.
+   *
+   * A reset or a shutdown ends every ticket at once: there is nothing to resume
+   * and nobody left to decide, so waking Super about each one would be noise on
+   * the way out the door.
+   */
+  private readonly quietTerminations = new Set<string>()
   /** Packages watching every inbound event, including the ones nothing woke for. */
   private readonly observers = new Set<(trigger: Trigger, outcome: IngestOutcome) => void>()
   /** Every message in and out, written by the two paths that see them all. */
@@ -325,6 +333,10 @@ export class Orchestrator {
           answer,
         )
       },
+      onTerminated: (ticket, reason) => {
+        if (this.quietTerminations.delete(ticket.id)) return
+        this.watchdog.noteTerminated(ticket, reason)
+      },
     })
 
     this.watchdog = new Watchdog(
@@ -334,6 +346,7 @@ export class Orchestrator {
         wakeSuper: (tickets) => {
           this.nudgeSuper(tickets)
         },
+        announceTerminated: (stopped) => this.announceTerminated(stopped),
         includeFailures: this.spawner.remote === true,
         progressOf: (sessionId) => this.spawner.remote ? Promise.resolve(undefined) : this.workerSessions.progress(sessionId),
       },
@@ -1217,6 +1230,31 @@ export class Orchestrator {
   }
 
   /**
+   * Tell the resident session that tickets stopped, so it can resume or drop them.
+   *
+   * Not a result and not a failure: the work simply is not running any more. The
+   * notice names the way back (`super110_retry`), because a stopped ticket keeps
+   * its id, its history and its worker session.
+   *
+   * @param stopped - tickets that stopped since the last announcement.
+   */
+  private announceTerminated(stopped: readonly { ticket: Ticket; reason: string }[]): void {
+    const lines = stopped.map(({ ticket, reason }) => ticket.id + '（' + ticket.goal + '）停了：' + reason)
+    const threads = new Map<string, ThreadRef>()
+    for (const { ticket } of stopped) {
+      for (const { thread, contextOnly } of ticket.threads) {
+        if (!contextOnly) threads.set(replyAddress(thread), thread)
+      }
+    }
+    this.notifyForThreads(
+      '<notice>这些票停了：' + lines.join('、') +
+        '。要接着做就用 super110_retry 接续（原票号、历史回报、验收标准和下属会话都保留）；确实不做了就用 super110_reply 告诉人。</notice>',
+      '票据已停 ' + stopped.map(({ ticket }) => ticket.id).join('、'),
+      [...threads.values()],
+    )
+  }
+
+  /**
    * One line from a running worker.
    *
    * The line always lands on the ticket — the board, the panel and the next
@@ -1518,6 +1556,7 @@ export class Orchestrator {
    */
   async resetSession(): Promise<{ sessionId: string; tickets: number }> {
     for (const ticket of this.board.list({ status: 'open' })) {
+      this.quietTerminations.add(ticket.id)
       await this.dispatcher.cancel(ticket.id, '对话已重置').catch(() => undefined)
     }
     const dropped = this.board.clear()
@@ -1529,6 +1568,7 @@ export class Orchestrator {
     this.lastAttachments = []
     this.lastThread = undefined
     this.startTurn([])
+    this.quietTerminations.clear()
     const sessionId = await this.superSession.reset()
     await this.superSession.ensure()
     this.hostLog('info', `conversation reset; ${dropped.length} ticket(s) dropped, new session ${sessionId}`)
@@ -2018,6 +2058,7 @@ export class Orchestrator {
     else for (const ticket of this.board.list({ status: 'open' })) {
       // Unload is not a person's decision, so the tickets end as watched, not
       // as called off.
+      this.quietTerminations.add(ticket.id)
       await this.dispatcher.cancel(ticket.id, 'super110 is shutting down', 'watchdog')
     }
     await this.superSession.dispose()

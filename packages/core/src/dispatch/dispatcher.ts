@@ -73,6 +73,8 @@ export interface DispatcherDeps {
   readonly beforeSpawn?: () => Promise<void>
   /** Called when a worker settles, so the session can tell a person. */
   readonly onSettled?: (ticket: Ticket) => void
+  /** Called when a ticket stops for good, so Super can decide to resume it. */
+  readonly onTerminated?: (ticket: Ticket, reason: string) => void
   readonly onQueuedAnswerFailed?: (ticketId: string, answer: ThreadRef) => void
   /** Clock injection point. */
   readonly now?: () => number
@@ -210,7 +212,9 @@ export class Dispatcher {
       const woken = board.get(id)?.workerSessionId
       if (woken !== undefined) await this.deps.spawner.interrupt(woken)
     }
-    return board.end(id, by, reason, this.now)
+    const stopped = board.end(id, by, reason, this.now)
+    this.deps.onTerminated?.(stopped, reason)
+    return stopped
   }
 
   private async cancelRemote(ticket: Ticket, reason: string, by: 'person' | 'watchdog'): Promise<Ticket> {
@@ -232,7 +236,9 @@ export class Dispatcher {
       pool.forget(id)
       this.release(id)
     }
-    return board.end(id, by, reason, this.now)
+    const stopped = board.end(id, by, reason, this.now)
+    this.deps.onTerminated?.(stopped, reason)
+    return stopped
   }
 
   private async stopRemoteAttempt(ticket: Ticket): Promise<string | undefined> {

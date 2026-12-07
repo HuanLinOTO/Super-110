@@ -369,11 +369,11 @@ function BotPanelPage({ botId }: { botId: string }): ReactElement {
   // with an empty board instead of failing the whole view.
   const refreshImpressions = useCallback(async (): Promise<void> => {
     try {
-      setDossiers(await fetchImpressions())
+      setDossiers(await fetchImpressions(botId))
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
-  }, [])
+  }, [botId])
 
   // A dream is a whole model session, so the button stays disabled until it
   // answers; the debug read that follows is what turns the fresh memory state

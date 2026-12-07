@@ -226,8 +226,8 @@ export interface ImpressionBoard {
  *
  * @returns the dossiers, newest first.
  */
-export async function fetchImpressions(): Promise<ImpressionBoard> {
-  return readJson<ImpressionBoard>(await fetch(BASE + '/api/impressions'), '读取人物档案')
+export async function fetchImpressions(botId: string): Promise<ImpressionBoard> {
+  return readJson<ImpressionBoard>(await fetch(botUrl('/api/impressions', botId)), '读取人物档案')
 }
 
 /**

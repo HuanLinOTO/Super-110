@@ -336,6 +336,11 @@ export class Super110 extends Service {
     this.core.notify(text, summary, thread)
   }
 
+  /** Put an aside nobody asked for in front of Super, now or at the next turn. */
+  hold(text: string, summary?: string, thread?: ThreadRef): void {
+    this.core.hold(text, summary, thread)
+  }
+
   /** One line from a running worker: filed on its ticket and Super woken for it. */
   reportFromWorker(input: {
     readonly sessionId: string

@@ -229,6 +229,49 @@ describe('Super110 ingest', () => {
   })
 })
 
+describe('Proactive asides', () => {
+  it('interrupts at once when the deployment asked for that', async () => {
+    const { service, record } = makeService({ config: { proactiveDelivery: 'immediate' } })
+    await service.ingest('onebot', 'default', event())
+    service.hold('<notice>那边白屏了</notice>', '投机', group)
+    expect(record.followups).toHaveLength(2)
+  })
+
+  it('holds an aside until a person starts the next turn, then says it once', async () => {
+    const { service, record } = makeService({ config: { proactiveDelivery: 'next-turn' } })
+    service.hold('<notice>那边白屏了</notice>', '投机', group)
+    expect(record.followups).toHaveLength(0)
+
+    await service.ingest('onebot', 'default', event())
+    expect(record.followups).toHaveLength(1)
+    const text = (record.followups[0]?.content as { text: string }[])[0]?.text ?? ''
+    expect(text).toContain('那边白屏了')
+    // The person's own message is still what the turn is for.
+    expect(text).toContain('这个页面白屏了')
+
+    await service.ingest('onebot', 'default', event({ eventId: 'msg-2' }))
+    const later = (record.followups[1]?.content as { text: string }[])[0]?.text ?? ''
+    expect(later).not.toContain('那边白屏了')
+  })
+
+  it('does not ride a wake this deployment raised itself', async () => {
+    const { service, record } = makeService({ config: { proactiveDelivery: 'next-turn' } })
+    service.hold('<notice>那边白屏了</notice>', '投机', group)
+    await service.ingest('onebot', 'default', event({ origin: 'wake' }))
+    const text = (record.followups[0]?.content as { text: string }[])[0]?.text ?? ''
+    expect(text).not.toContain('那边白屏了')
+  })
+
+  it('keeps a bounded handful, so a silent week is not an essay', async () => {
+    const { service, record } = makeService({ config: { proactiveDelivery: 'next-turn' } })
+    for (let index = 0; index < 20; index += 1) service.hold('<notice>第 ' + String(index) + ' 条</notice>', '投机')
+    await service.ingest('onebot', 'default', event())
+    const text = (record.followups[0]?.content as { text: string }[])[0]?.text ?? ''
+    expect(text).toContain('第 19 条')
+    expect(text).not.toContain('第 0 条')
+  })
+})
+
 function sourceOf(onDeliver: (text: string) => void, onStart?: () => void) {
   return (instance: string) => ({
     kind: 'onebot',

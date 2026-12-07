@@ -114,6 +114,16 @@ export interface Config {
    * the read off entirely and costs no round trip.
    */
   leadUpCount: number
+  /**
+   * When an aside nobody asked for is allowed to speak.
+   *
+   * A package watching a conversation nobody addressed the bot in can decide
+   * something there is worth saying. Said the moment it decides, that lands in
+   * a room that has moved on — the bot talking to itself. Said at the next
+   * turn, the same words ride along with whatever made somebody speak, and
+   * cost that person nothing extra to ignore.
+   */
+  proactiveDelivery: 'immediate' | 'next-turn'
   /** Output token ceiling per request. Reasoning spends from the same budget. */
   maxOutputTokens: number
   /**
@@ -256,6 +266,10 @@ export const Config: Schema<Config> = Schema.object({
     .description('上文条数')
     .comment('叫醒我时带回前几句；0 表示不带')
     .default(8),
+  proactiveDelivery: Schema.union(['immediate', 'next-turn'])
+    .description('主动发言')
+    .comment('没人叫它时攒下的结论：一有就说，还是等下次有人叫它时一起说')
+    .default('immediate'),
   maxOutputTokens: Schema.natural()
     .min(1)
     .description('输出上限')
@@ -342,7 +356,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
       'watchdogIntervalMs',
     ],
   },
-  { row: name, title: '回话', fields: ['md2imgMaxMarkdownChars', 'leadUpCount'] },
+  { row: name, title: '回话', fields: ['md2imgMaxMarkdownChars', 'leadUpCount', 'proactiveDelivery'] },
   { row: name, title: '人设', fields: ['persona'] },
   {
     row: name,

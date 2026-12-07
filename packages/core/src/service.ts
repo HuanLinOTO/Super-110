@@ -143,6 +143,14 @@ export const SUPERVISOR_ALLOW: readonly string[] = [
  */
 const RESERVED_RUN_CODE = 'run_code'
 
+/**
+ * How many parked asides one deployment carries into its next turn.
+ *
+ * Bounded because the other end of it is a bot nobody spoke to all week
+ * greeting the first person who does with an essay.
+ */
+const HELD_ASIDE_LIMIT = 8
+
 export interface OrchestratorOptions {
   readonly ctx: Context
   readonly config: Config
@@ -244,6 +252,12 @@ export class Orchestrator {
   private readonly unhandledWakes = new Map<string, UserMessage['id']>()
   private readonly settledReplies = new SeenTriggers()
   private readonly outgoingReplies = new Map<string, readonly { id: string; report: Report }[]>()
+  /**
+   * Asides nobody asked for, parked until a turn somebody did ask for.
+   *
+   * Only ever filled under `proactiveDelivery: 'next-turn'`; see `hold`.
+   */
+  private readonly held: { readonly text: string; readonly threads: readonly ThreadRef[] }[] = []
 
   constructor(private readonly options: OrchestratorOptions) {
     const { ctx, config, bot, legacy } = options
@@ -1048,10 +1062,14 @@ export class Orchestrator {
 
     const peer = trigger.origin === 'peer'
     const peerRequest = peer && trigger.thread.replyToMessageId !== undefined
-    const notice = scheduled ? '<notice>Authenticated scheduled wake from the source; not a new message from the user.</notice>\n'
+    // Parked asides join a turn a person started, never one this deployment
+    // raised itself: a wake, a worker report or a panel poke is not somebody
+    // asking to hear them.
+    const held = trigger.origin === 'person' ? this.takeHeld() : ''
+    const notice = held + (scheduled ? '<notice>Authenticated scheduled wake from the source; not a new message from the user.</notice>\n'
       : !peer ? '' : !peerRequest
       ? '<notice>Peer Bot response; no reply is expected.</notice>\n'
-      : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`
+      : `<notice>Peer Bot request. Reply with plain text using super110_reply to=${JSON.stringify(replyAddress(trigger.thread))}. If replying with a Worker result or clarification, also specify ticket_id.</notice>\n`)
     const wake = createUserMessage(
       {
         content: [
@@ -1390,6 +1408,48 @@ export class Orchestrator {
    */
   notify(text: string, summary?: string, thread?: ThreadRef): void {
     this.notifyForThreads(text, summary, thread === undefined ? [] : [thread])
+  }
+
+  /**
+   * Put an aside in front of Super — now, or when somebody next speaks.
+   *
+   * The seam a package uses for something nobody asked it to look at. Whether
+   * that interrupts is the deployment's choice, not the package's: a guess
+   * delivered into silence is the bot talking to itself, and the same words
+   * cost nothing when they ride along with the next turn.
+   *
+   * @param text - the aside, already phrased for the model.
+   * @param summary - one line for the transcript row.
+   * @param thread - the conversation it is about, when it is about one.
+   */
+  hold(text: string, summary?: string, thread?: ThreadRef): void {
+    if (thread?.botId !== undefined && thread.botId !== this.botId) {
+      throw new Error('super110: aside belongs to another Bot')
+    }
+    if ((this.options.config.proactiveDelivery ?? 'immediate') === 'immediate') {
+      this.notify(text, summary, thread)
+      return
+    }
+    this.held.push({ text, threads: thread === undefined ? [] : [thread] })
+    if (this.held.length > HELD_ASIDE_LIMIT) this.held.shift()
+    this.hostLog('info', 'held an aside for the next turn: ' + (summary ?? text).slice(0, 60))
+  }
+
+  /**
+   * Everything `hold` parked, as one block for the turn now starting.
+   *
+   * Emptied on read: an aside is news once, and a bot that repeats last
+   * night's guess in every conversation it is woken in is worse than one that
+   * said it to nobody.
+   */
+  private takeHeld(): string {
+    if (this.held.length === 0) return ''
+    const taken = this.held.splice(0)
+    this.hostLog('info', 'released ' + String(taken.length) + ' held aside(s) into this turn')
+    const lines = taken.map((entry) => entry.threads[0] === undefined
+      ? entry.text
+      : entry.text + '\n（要回就 to=' + JSON.stringify(replyAddress(entry.threads[0])) + '）')
+    return '<notice>这些是没人叫它的时候攒下的，现在有人说话了，一并处理。</notice>\n' + lines.join('\n')
   }
 
   private notifyForThreads(text: string, summary: string | undefined, threads: readonly ThreadRef[]): void {

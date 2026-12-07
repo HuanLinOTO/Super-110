@@ -13,8 +13,9 @@
  * something (`dueReason`); one worker then reads the window and decides whether
  * there is a real problem, and is explicitly allowed — expected — to conclude
  * there is not. Only a "worth saying" verdict reaches Super, and even then it is
- * a notice rather than a reply: the person still decides whether it was worth
- * interrupting them.
+ * an aside rather than a reply: `hold` hands it over, and the deployment decides
+ * whether that interrupts a conversation or waits for the next turn — the person
+ * still decides whether it was worth answering.
  *
  * Nothing here lands on the ticket board. A guess that took a slot could starve
  * a request somebody actually made, and a guess on the board would read as work
@@ -126,7 +127,7 @@ export function apply(ctx: Context, config: Config): void {
     : watch(core, config))
 }
 
-type SpeculationBot = Pick<Orchestrator, 'observe' | 'spawnDetached' | 'notify'>
+type SpeculationBot = Pick<Orchestrator, 'observe' | 'spawnDetached' | 'hold'>
 
 function watch(core: SpeculationBot, config: Config): () => void {
   const windows = new AmbientWindows()
@@ -169,6 +170,7 @@ function watch(core: SpeculationBot, config: Config): () => void {
       core,
       key,
       where: trigger.thread.channelName ?? trigger.thread.channel + ' ' + trigger.thread.channelId,
+      thread: trigger.thread,
       lines,
       reason,
       maxChars: config.maxWindowChars,
@@ -191,6 +193,8 @@ interface SpeculationInput {
   readonly core: SpeculationBot
   readonly key: string
   readonly where: string
+  /** The conversation the window came from, so a held aside knows where it belongs. */
+  readonly thread: Trigger['thread']
   readonly lines: readonly import('./window.ts').AmbientLine[]
   readonly reason: string
   readonly maxChars: number
@@ -225,8 +229,9 @@ async function speculate(input: SpeculationInput): Promise<void> {
     return
   }
 
-  input.core.notify(
+  input.core.hold(
     renderNotice({ where: input.where, trigger: input.reason, finding: verdict.text }),
     '投机：' + input.where,
+    input.thread,
   )
 }

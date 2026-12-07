@@ -108,14 +108,14 @@ describe('apply', () => {
   interface Harness {
     readonly ctx: Context
     readonly spawned: { label: string; task: string }[]
-    readonly notices: string[]
+    readonly asides: string[]
     readonly emit: (trigger: Trigger, outcome: string) => void
     readonly settle: (output: string) => void
   }
 
   function harness(overrides: Partial<Config> = {}): Harness {
     const spawned: { label: string; task: string }[] = []
-    const notices: string[] = []
+    const asides: string[] = []
     let observer: ((trigger: Trigger, outcome: string) => void) | undefined
     let resolveRun: ((value: { ok: boolean; output: string }) => void) | undefined
 
@@ -132,8 +132,8 @@ describe('apply', () => {
           resolveRun = resolve
         })
       },
-      notify: (text: string) => {
-        notices.push(text)
+      hold: (text: string) => {
+        asides.push(text)
       },
     }
 
@@ -153,7 +153,7 @@ describe('apply', () => {
     return {
       ctx,
       spawned,
-      notices,
+      asides,
       emit: (value, outcome) => observer?.(value, outcome),
       settle: (output) => resolveRun?.({ ok: true, output }),
     }
@@ -174,7 +174,7 @@ describe('apply', () => {
     h.settle('不值得说')
     await Promise.resolve()
     await Promise.resolve()
-    expect(h.notices).toEqual([])
+    expect(h.asides).toEqual([])
   })
 
   it('tells Super when there is something worth saying', async () => {
@@ -183,8 +183,8 @@ describe('apply', () => {
     h.settle('值得说\n缓存没失效，清一下就好')
     await Promise.resolve()
     await Promise.resolve()
-    expect(h.notices).toHaveLength(1)
-    expect(h.notices[0]).toContain('缓存没失效')
+    expect(h.asides).toHaveLength(1)
+    expect(h.asides[0]).toContain('缓存没失效')
   })
 
   // Guessing on top of a message somebody already got answered would be a

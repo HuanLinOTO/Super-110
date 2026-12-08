@@ -76,6 +76,8 @@ export SUPER110_LLM_API_KEY=…      # 对话 provider
     # 叫醒时带回前几句，0 表示不带（省一次平台往返）
     leadUpCount: 8
     # 没有第二个发信名单：能发到哪就是上面这两张表
+    # 机器人自称；人设里的 {{name}} 会换成它
+    botName: '十一灵'
     # 非空则替换内置人设
     persona: ''
     workerReasoningEffort: 'high'

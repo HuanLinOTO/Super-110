@@ -83,6 +83,8 @@
     # 公开了。
     owners: []
     adminOnlyGroups: []
+    # 机器人自称，以及人设里 {{name}} 换成的名字；人设本身留空就用内置那份。
+    botName: 十一灵
     persona: ""
     # allowlist：只回应下面列出的会话。名单之外的入站消息在内核就被丢掉，
     # 不进模型、不进票据板——日志里那行 dropped not-listening 就是它。

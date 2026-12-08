@@ -33,6 +33,8 @@ export interface DreamPromptOptions {
   readonly date: string
   /** Owner entries, so the dream can tell whose word counts. */
   readonly owners: readonly string[]
+  /** What the bot calls itself, so the dream is introduced as the same character. */
+  readonly botName: string
 }
 
 /**
@@ -45,7 +47,7 @@ export function renderDreamPrompt(options: DreamPromptOptions): string {
   return [
     '# 做梦',
     '',
-    '你是十一灵的离线巩固进程。这一次你不和任何人说话，只做一件事：把过去这段时间里发生的事，',
+    '你是' + options.botName + '的离线巩固进程。这一次你不和任何人说话，只做一件事：把过去这段时间里发生的事，',
     '提炼成**下次遇到同样情形时能照着做的一条指令**，写成候选交给人过目。',
     '',
     '窗口已经导出好了：`' + options.inputPath + '`',

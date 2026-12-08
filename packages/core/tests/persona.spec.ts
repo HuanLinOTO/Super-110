@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   CHAT_NEGATIVE_RULES,
   IDENTITY_RULE,
+  NAME_PLACEHOLDER,
   PERSONA,
   SEND_RULES,
   SENSITIVE_RULE,
+  fillName,
   renderChannelStyle,
   renderInbound,
   renderOwnerRule,
@@ -29,6 +31,16 @@ describe('PERSONA', () => {
   it('names the owner without hard-coding a uid, so config stays the single source', () => {
     expect(PERSONA).toContain('小明同学')
     expect(PERSONA).not.toContain('10001')
+  })
+
+  it('leaves the name to configuration instead of baking it in', () => {
+    // A deployment that renames the bot used to end up with a prompt that
+    // introduced it as 十一灵 and a panel that said something else. The name is
+    // one field, and the prose asks for it.
+    expect(PERSONA).toContain(NAME_PLACEHOLDER)
+    const renamed = fillName(PERSONA, '阿灵')
+    expect(renamed).not.toContain(NAME_PLACEHOLDER)
+    expect(renamed).toContain('你是阿灵')
   })
 
   it('asks for short replies without turning that into a ceiling', () => {
@@ -61,6 +73,13 @@ describe('renderChannelStyle', () => {
     expect(text).toContain('Markdown')
     expect(text).toContain('不要卖萌')
     expect(text).not.toContain('颜文字可以')
+  })
+
+  it('still names the character under whatever name configuration gave it', () => {
+    expect(renderChannelStyle('github', '阿灵')).toContain('你还是阿灵')
+    // Nothing configured, nothing claimed: an unnamed bot must not be called
+    // after a name this file happens to know.
+    expect(renderChannelStyle('github', '')).not.toContain('你还是')
   })
 
   it('keeps chat chats, with the verbal tics that belong there', () => {

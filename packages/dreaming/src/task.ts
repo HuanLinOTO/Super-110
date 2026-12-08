@@ -49,6 +49,8 @@ export interface DreamTaskContext {
   /** Collected once per night and handed to every task that runs. */
   readonly window: DreamWindow
   readonly owners: readonly string[]
+  /** What the bot calls itself; a task's prompt speaks as the same character. */
+  readonly botName: string
   /** This task's own folder: `<memory>/dreams/<date>/<id>/`. */
   readonly dir: string
 }
@@ -223,6 +225,7 @@ export function topicsTask(options: TopicsTaskOptions): DreamTask {
         tombstonesPath: options.tombstonesPath,
         date: ctx.date,
         owners: ctx.owners,
+        botName: ctx.botName,
       })
     },
     apply(text, ctx) {

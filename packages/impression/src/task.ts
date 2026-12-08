@@ -164,7 +164,7 @@ function renderTaskPrompt(ctx: DreamTaskPromptContext, options: ImpressionTaskOp
   return [
     '# 记住这些人',
     '',
-    '你是十一灵的离线巩固进程。这一轮你不和任何人说话，只做一件事：把窗口里出现的人，',
+    '你是' + ctx.botName + '的离线巩固进程。这一轮你不和任何人说话，只做一件事：把窗口里出现的人，',
     '各自整理成一份档案——他是谁、最近在干什么、怎么跟他说话、什么会惹到他。',
     '',
     '- 窗口：' + ctx.inputPath,

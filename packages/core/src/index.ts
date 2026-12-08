@@ -15,6 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { Super110 } from './super110.ts'
 import { BotConfig } from './bot-config.ts'
+import { PERSONA } from './prompt/persona.ts'
 import { reportTool } from './tools/report.ts'
 import { claimSettingsSection, type SettingsGroupClaim } from './settings-slot.ts'
 
@@ -167,8 +168,25 @@ export interface Config {
   permissionPolicy: Record<string, string>
   /** Groups where only an admin (or an owner) may wake the bot. */
   adminOnlyGroups: string[]
-  /** Replaces the built-in persona when non-empty. */
+  /**
+   * The character the bot speaks as. Defaults to {@link PERSONA}, the text this
+   * deployment shipped with; a deployment that wants another character rewrites
+   * it here instead of publishing a patched package.
+   *
+   * `{{name}}` is replaced with {@link Config.botName}, so the prose does not
+   * have to be edited to rename the bot.
+   */
   persona: string
+  /**
+   * What the bot calls itself: in the persona, in the channel rules and in the
+   * prompts of its offline processes.
+   *
+   * One field rather than a name per prompt: a bot introduced as one thing while
+   * its own dreaming process calls it another is the same inconsistency the
+   * owner uid exists to prevent for people. A Bot's own `name` wins over this
+   * when it is set, because that is the name its platforms show.
+   */
+  botName: string
   /**
    * Which way {@link Config.listen} is read.
    *
@@ -302,9 +320,13 @@ export const Config: Schema<Config> = Schema.object({
     .default([]),
   persona: Schema.string()
     .description('人设')
-    .comment('留空用内置人设')
+    .comment('留空用内置人设；{{name}} 会替换成名字')
     .role('multiline')
-    .default(''),
+    .default(PERSONA),
+  botName: Schema.string()
+    .description('名字')
+    .comment('机器人的自称，人设与面板里的名字都从这里来')
+    .default('十一灵'),
   listenMode: Schema.union(['allowlist', 'denylist'])
     .description('名单模式')
     .comment('白名单：只回应名单里的会话；黑名单：名单之外都回应')
@@ -341,7 +363,7 @@ export const CONFIG_GROUPS: readonly SettingsGroupClaim[] = [
     ],
   },
   { row: name, title: '回话', fields: ['md2imgMaxMarkdownChars', 'leadUpCount', 'proactiveDelivery'] },
-  { row: name, title: '人设', fields: ['persona'] },
+  { row: name, title: '人设', fields: ['botName', 'persona'] },
   {
     row: name,
     title: '谁能用',

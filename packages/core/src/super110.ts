@@ -96,6 +96,7 @@ export class Super110 extends Service {
       const config = BotConfig({ ...entry.config, ...changes, id })
       await entry.core.session.updateProfile({
         botName: config.name,
+        selfName: config.name?.trim() || this.options.config.botName,
         persona: config.persona ?? this.options.config.persona,
         model: config.model,
       })
@@ -118,6 +119,17 @@ export class Super110 extends Service {
 
   get legacyState(): boolean {
     return this.legacy && this.entries.size === 1 && this.entries.has(DEFAULT_BOT_ID)
+  }
+
+  /**
+   * The name a Bot calls itself when its own config says nothing.
+   *
+   * Exposed on the container as well as on each Orchestrator because packages
+   * that mount before the Bot registry does (or a profile running a single
+   * unnamed Bot) still need one place to read it from.
+   */
+  get botName(): string {
+    return this.entries.get(DEFAULT_BOT_ID)?.core.botName ?? this.options.config.botName
   }
 
   private mutate<T>(operation: () => Promise<T>): Promise<T> {

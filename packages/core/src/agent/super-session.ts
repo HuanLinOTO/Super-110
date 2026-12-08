@@ -28,6 +28,7 @@ import {
   PERSONA_SECTION,
   SEND_RULES,
   SENSITIVE_RULE,
+  fillName,
   renderOwnerRule,
   renderSelfRule,
 } from '../prompt/persona.ts'
@@ -113,7 +114,13 @@ export interface SuperSessionOptions {
   readonly ctx: Context
   readonly stateDir: string
   readonly botId?: string | undefined
+  /** The name its platforms show, and the one a session is titled with. */
   readonly botName?: string | undefined
+  /**
+   * What the bot calls itself in the persona. `{{name}}` in that text becomes
+   * this, so a deployment renames itself in one field instead of editing prose.
+   */
+  readonly selfName?: string | undefined
   readonly model?: { provider: string; model: string } | undefined
 
   readonly maxTokens: number
@@ -168,7 +175,7 @@ export class SuperSession {
   private handle: AgentHandle | undefined
   private opening: Promise<AgentHandle> | undefined
   private disposal: Promise<void> | undefined
-  private profile: Pick<SuperSessionOptions, 'botName' | 'persona' | 'model'>
+  private profile: Pick<SuperSessionOptions, 'botName' | 'selfName' | 'persona' | 'model'>
 
   /**
    * Plugins that contribute to the resident agent's own scope.
@@ -230,7 +237,7 @@ export class SuperSession {
     return this.handle?.agent
   }
 
-  async updateProfile(profile: Pick<SuperSessionOptions, 'botName' | 'persona' | 'model'>): Promise<void> {
+  async updateProfile(profile: Pick<SuperSessionOptions, 'botName' | 'selfName' | 'persona' | 'model'>): Promise<void> {
     const agent = (this.handle ?? await this.opening)?.agent
     if (agent !== undefined) {
       if (profile.model?.provider !== this.profile.model?.provider || profile.model?.model !== this.profile.model?.model) {
@@ -440,7 +447,9 @@ export class SuperSession {
     prompt.section({
       name: PERSONA_SECTION,
       order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-      text: () => this.profile.persona?.trim() || PERSONA,
+      // Read per request: a rename takes effect on the next turn, and the
+      // placeholder keeps the prose saying the same name everything else says.
+      text: () => fillName(this.profile.persona?.trim() || PERSONA, this.profile.selfName),
     })
     prompt.section({ name: 'super110:sensitive', order: ORDER.sensitive, text: SENSITIVE_RULE })
     prompt.section({ name: 'super110:send-rules', order: ORDER.send, text: SEND_RULES })

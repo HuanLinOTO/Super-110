@@ -304,6 +304,8 @@ export interface DreamHost {
   readonly stateDirOf: () => string
   readonly sessionIdOf: () => string
   readonly ownersOf: () => readonly string[]
+  /** The name the bot calls itself, read per run so a rename lands in the next prompt. */
+  readonly botNameOf: () => string
   events(sessionId: string, since: number, until: number): Promise<readonly RawEvent[]>
   /**
    * Why the session log contributed nothing, when it could not be read at all.
@@ -522,6 +524,7 @@ export class DreamEngine {
           until: now,
           window,
           owners: this.host.ownersOf(),
+          botName: this.host.botNameOf(),
           dir: entry.paths.dir,
         }),
       )
@@ -799,6 +802,8 @@ type Super110Like = {
   modelRoute?(): { provider: string; model: string } | undefined
   readonly stateDir: string
   readonly owners: readonly string[]
+  /** The Bot's own name; see core's `Config.botName`. */
+  readonly botName: string
   /** The deployment's permission answer; absent on an older core. */
   readonly permissionPreset?: string
   readonly session: { readonly sessionId: string }
@@ -862,6 +867,7 @@ function mountBot(ctx: Context, config: Config, super110: Super110Like): () => v
       memoryOf: memoryTree,
       sessionIdOf: () => super110.session.sessionId,
       ownersOf: () => super110.owners,
+      botNameOf: () => super110.botName,
       logProblem: () => hostService<SessionQuery>(ctx, 'sessionQuery') === undefined
         ? '读不到会话日志：这个部署没有 sessionQuery 服务'
         : undefined,

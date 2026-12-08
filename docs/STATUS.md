@@ -143,7 +143,7 @@ turn 331: They keep asking me to read a quoted image. I can't see.
 | Super 侧能力边界 | `SUPERVISOR_ALLOW`（默认空）+ 在 `setup` 内一次 `ctx.tools.restrict({deny})`，集合来自当刻的全局层；不可用时只告警不阻拦启动 |
 | 发信目标 | `Orchestrator.addressable()`：见过的会话 ∪ `listen` 名单里写全了地址的条目。`findThread` 搜索它，拒绝提示也列它——一张表。`sendTargets` 已删除：两张平行表一配就错配，且它列出的目标当时根本解析不出来 |
 | `adminOnlyGroups` | `gate.maySpeak()`：仅群 owner/admin 或配置里的 owner 能唤醒；与实际 store 覆盖合并 |
-| `persona` 可覆盖 | `SuperSession` 的 `persona` 选项，空则用内置十一灵 |
+| `persona` / `botName` 可配置 | `Config.persona` 默认为内置人设全文，`Config.botName` 默认为「十一灵」；人设里的 `{{name}}` 与信道说明、做梦 / 印象进程的提示词都取同一个名字 |
 | 启动恢复 | `Orchestrator.recover()` + `Dispatcher.retry()`：按票据里保存的原任务文本重新派发（worker 是 activation，活不过进程） |
 | 票据持久化 | `BoardPersistence`（`super110_ticket` / `super110_group` 两个域，写链串行，失败只告警）；没有 storage domain 时退化为内存 |
 | 待答问题注入情境 | `situationalContext()` 有「卡在等人回答」段，但 `report.questioned` **至今没有写入点**（工人没有回报工具，见陷阱 57），所以这段永远不会触发 |

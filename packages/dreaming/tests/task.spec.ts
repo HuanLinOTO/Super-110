@@ -15,6 +15,7 @@ function hostAt(stateDir: string, over: Partial<DreamHost> = {}): DreamHost {
     stateDirOf: () => stateDir,
     sessionIdOf: () => 'super110-super',
     ownersOf: () => ['onebot:10001'],
+    botNameOf: () => '十一灵',
     events: async (): Promise<RawEvent[]> => [
       { seq: 1, at: NOW - 1000, type: 'user', text: 'sender="小明(10001)" 太长了' },
     ],

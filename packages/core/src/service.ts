@@ -361,6 +361,7 @@ export class Orchestrator {
       stateDir: options.stateDir,
       botId: legacy ? undefined : bot?.id,
       botName: bot?.name,
+      selfName: this.botName,
       model: bot?.model,
 
       maxTokens: config.maxOutputTokens,
@@ -372,7 +373,7 @@ export class Orchestrator {
       channelStyle: () => {
         const thread = this.lastThread
         const source = thread === undefined ? undefined : this.sources.get(thread.source, thread.instance)
-        return source?.channelStyle ?? renderChannelStyle(thread?.source)
+        return source?.channelStyle ?? renderChannelStyle(thread?.source, this.botName)
       },
       selfIdentity: () => this.selfIdentities(),
       installTools: (agentCtx) => {
@@ -490,6 +491,17 @@ export class Orchestrator {
 
   get botId(): string {
     return this.options.bot?.id ?? DEFAULT_BOT_ID
+  }
+
+  /**
+   * What this bot calls itself.
+   *
+   * A Bot's own `name` wins, because that is the name its platforms show; the
+   * deployment field is the fallback a single-Bot profile relies on. Read per
+   * call so a rename reaches the prompt and the channel rules on the next turn.
+   */
+  get botName(): string {
+    return this.options.bot?.name?.trim() || this.options.config.botName
   }
 
   get stateDir(): string {

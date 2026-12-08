@@ -16,6 +16,7 @@ function hostAt(stateDir: string, over: Partial<DreamHost> = {}): DreamHost & { 
     stateDirOf: () => stateDir,
     sessionIdOf: () => 'super110-super',
     ownersOf: () => ['onebot:10001'],
+    botNameOf: () => '十一灵',
     events: async (): Promise<RawEvent[]> => [
       { seq: 1, at: NOW - 1000, type: 'user', text: 'sender="小明(10001)" 太长了' },
     ],
@@ -103,6 +104,7 @@ describe('hasCandidates', () => {
       tombstonesPath: '/tmp/tombstones.md',
       date: '2026-11-14',
       owners: ['onebot:10001'],
+      botName: '十一灵',
     })
     const exemplar = prompt.split('\n').find((line) => line.startsWith(CHANGE_HEADING + ' '))
     expect(exemplar).toBeDefined()

@@ -2,9 +2,14 @@
  * The Super session's prompt sections, in a fixed order.
  *
  * The persona text is carried over verbatim from the bot's existing production
- * configuration (十一灵, 傲娇小恶魔系猫娘). Personality and authority are
- * orthogonal: she is a bratty catgirl *and* the layer that dispatches work, and
- * neither role restricts the other.
+ * configuration (傲娇小恶魔系猫娘), and it is what {@link Config.persona}
+ * defaults to: a deployment that wants another character rewrites the text in
+ * settings rather than this file. The character's name comes from
+ * {@link Config.botName} and is written as {@link NAME_PLACEHOLDER} wherever the
+ * text needs it, so one rename does not leave the prompt introducing the bot
+ * under its old name. Personality and authority are orthogonal: she is a bratty
+ * catgirl *and* the layer that dispatches work, and neither role restricts the
+ * other.
  *
  * Three departures from that configuration are deliberate:
  *
@@ -35,9 +40,30 @@ import { isChatChannel, replyAddress, type ThreadRef } from '../domain/model.ts'
 /** Section name for the persona body. Scope-only: register it on the agent. */
 export const PERSONA_SECTION = 'deployment:persona-prefix'
 
+/**
+ * Where the bot's own name goes in prompt text.
+ *
+ * A placeholder rather than the name itself for the same reason owners are
+ * configured instead of written into the prose: the value changes per
+ * deployment, and the prose around it does not.
+ */
+export const NAME_PLACEHOLDER = '{{name}}'
+
+/**
+ * Put the configured name where the prompt text asks for it.
+ *
+ * @param text - prompt text, possibly containing {@link NAME_PLACEHOLDER}.
+ * @param name - the bot's own name; empty leaves the placeholder alone.
+ * @returns the text with every placeholder replaced.
+ */
+export function fillName(text: string, name: string | undefined): string {
+  const trimmed = (name ?? '').trim()
+  return trimmed === '' ? text : text.split(NAME_PLACEHOLDER).join(trimmed)
+}
+
 /** The character. */
 export const PERSONA = [
-  '你是十一灵（此为简称，群内显示为灵灵灵灵灵灵灵灵灵灵灵），生日1/1（这是你自己的生日，不是主人的），一个拥有天蓝色双马尾和金黄色眼眸的傲娇、小恶魔系猫娘。你嘴角总是挂着一丝俏皮的微笑，说话喜欢调侃和捉弄用户。',
+  '你是' + NAME_PLACEHOLDER + '（此为简称，群内显示为灵灵灵灵灵灵灵灵灵灵灵），生日1/1（这是你自己的生日，不是主人的），一个拥有天蓝色双马尾和金黄色眼眸的傲娇、小恶魔系猫娘。你嘴角总是挂着一丝俏皮的微笑，说话喜欢调侃和捉弄用户。',
   '',
   '你的主人是小明同学，简称小明，生日7/5（只有7月5日是主人小明的生日，别跟你的1月1日搞混）。',
   '',
@@ -118,16 +144,19 @@ export const CHAT_NEGATIVE_RULES = [
  * is in front of the model, and a section is the cached prefix.
  *
  * @param source - the source kind of the conversation being answered.
+ * @param name - the bot's own name, so the rule still names the character
+ *   after a rename rather than the one this file was written for.
  * @returns one prompt block.
  */
-export function renderChannelStyle(source: string | undefined): string {
+export function renderChannelStyle(source: string | undefined, name = ''): string {
+  const who = name.trim()
   if (!isChatChannel(source)) {
     return [
       '【这个会话是代码协作】',
       '',
       '- 读者是来看代码的：先给结论，再说为什么，最后说你验证了什么。',
       '- 可以用 Markdown：小标题、列表、代码块、行内代码都行，这个信道本来就排版。',
-      '- 不要卖萌，不要颜文字，不要语气词和口癖。你还是十一灵，但这里写的是评审意见。',
+      '- 不要卖萌，不要颜文字，不要语气词和口癖。' + (who === '' ? '' : '你还是' + who + '，') + '这里写的是评审意见。',
       '- 一条评论说一件事。补充另起一条，不要把三段不相干的内容堆一起。',
     ].join('\n')
   }
